@@ -54,9 +54,10 @@ export function buildOnboardingStatus({ display, install, push, wechatPersonal }
   const computerReady = uuRunning;
   const phoneReady = uuSessionActive;
   const wechatReady = pushConfigured;
+  const wechatReminderReady = channel === 'wechat-personal' && pushConfigured;
   let currentStep = 1;
   if (computerReady) currentStep = 2;
-  if (computerReady && phoneReady) currentStep = 3;
+  if (computerReady && (phoneReady || wechatReminderReady)) currentStep = 3;
 
   return {
     platform: typeof install?.platform === 'string' ? install.platform : null,
@@ -75,7 +76,9 @@ export function buildOnboardingStatus({ display, install, push, wechatPersonal }
     pushChannelLabel: channel === 'off' ? '' : channelLabel(channel),
     wechatPersonal: wechatPersonal || null,
     currentStep,
-    allComplete: computerReady && phoneReady && wechatReady,
+    // Phone streaming is an optional second step: a confirmed WeChat
+    // reminder works independently and must not be held back by it.
+    allComplete: computerReady && pushConfigured && (phoneReady || wechatReminderReady),
     steps: {
       computer: computerReady,
       phone: phoneReady,

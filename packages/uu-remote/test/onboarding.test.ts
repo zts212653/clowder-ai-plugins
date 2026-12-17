@@ -261,6 +261,33 @@ test('UU launcher accepts only a resolved GameViewer executable and starts detac
   assert.equal(spawned?.options.stdio, 'ignore');
 });
 
+test('a ready WeChat reminder is complete without phone streaming, while other channels still need it', () => {
+  const base = onboardingBase();
+  const displayReady = {
+    ...base.display,
+    displays: [],
+    uuRuntime: { daemonRunning: true, muxProcessActive: false, visibleUuWindows: [] },
+    presence: { uuSessionActive: false },
+  };
+  const wechatWithoutPhone = buildOnboardingStatus({
+    ...base,
+    display: displayReady,
+    push: { channel: 'wechat-personal', target: '', secret: '' },
+    wechatPersonal: { known: true, installed: true, enabled: true, running: true, configReady: true, ready: true },
+  });
+  assert.equal(wechatWithoutPhone.currentStep, 3);
+  assert.equal(wechatWithoutPhone.allComplete, true);
+  assert.equal(wechatWithoutPhone.steps.phone, false);
+
+  const ntfyWithoutPhone = buildOnboardingStatus({
+    ...base,
+    display: displayReady,
+    push: { channel: 'ntfy', target: 'https://ntfy.sh/clowder-test', secret: '' },
+  });
+  assert.equal(ntfyWithoutPhone.currentStep, 2);
+  assert.equal(ntfyWithoutPhone.allComplete, false);
+});
+
 test('the onboarding guide declares its rail entry and assets', () => {
   const pdl = parse(readFileSync(new URL('../console/pdl.yaml', import.meta.url), 'utf8'));
   const guide = pdl.inserts.find((insert: { id: string }) => insert.id === 'uu-remote-guide');
@@ -280,6 +307,20 @@ test('the onboarding guide declares its rail entry and assets', () => {
   assert.ok(pushOptions.includes('serverchan3'));
   const wechatThread = manifest.configuration.find((field: { key: string }) => field.key === 'wechatThread');
   assert.equal(wechatThread?.kind, 'thread');
+  assert.equal(wechatThread?.hidden, true, 'legacy thread routing must no longer be a live setting');
+  const targetRef = manifest.configuration.find((field: { key: string }) => field.key === 'wechatTargetRef');
+  const generation = manifest.configuration.find(
+    (field: { key: string }) => field.key === 'wechatTargetGeneration',
+  );
+  const timing = manifest.configuration.find((field: { key: string }) => field.key === 'pushTiming');
+  assert.equal(targetRef?.hidden, true);
+  assert.equal(generation?.hidden, true);
+  assert.deepEqual(timing?.options.map((option: { value: string }) => option.value), ['leaving', 'always']);
+  for (const key of ['pushOnConfirmations', 'pushOnMentions', 'pushOnDone']) {
+    const field = manifest.configuration.find((candidate: { key: string }) => candidate.key === key);
+    assert.equal(field?.kind, 'boolean', key);
+    assert.equal(field?.default, true, key);
+  }
   const identity = manifest.contributions.find(
     (contribution: { type: string; id: string }) =>
       contribution.type === 'identity' && contribution.id === 'uu-remote-reminder',
@@ -300,21 +341,35 @@ test('console onboarding script parses and keeps the guide/rpc/config hooks', ()
     'plugin:official.uu-remote/uu-remote-guide',
     'onboarding-status',
     'onboarding-launch-uu',
-    'onboarding-test-wechat-personal',
-    'onboarding-test-current',
-    'contributions/configuration',
+    'onboarding-wechat-inspect',
+    'onboarding-wechat-login-start',
+    'onboarding-wechat-login-poll',
+    'onboarding-wechat-pair-start',
+    'onboarding-wechat-pair-poll',
+    'onboarding-wechat-test',
+    'onboarding-wechat-test-status',
+    'onboarding-wechat-confirm',
+    'onboarding-wechat-save-preferences',
+    'onboarding-wechat-disable',
+    'onboarding-wechat-recheck-save',
     'pushChannel',
-    'wechatThread',
     'wechat-personal',
     'WeChat Personal Connector',
-    "'send-wechat-test'",
-    "'confirm-wechat'",
+    "'wechat-send-test'",
+    "'wechat-test-received'",
+    "'wechat-check'",
+    '已找到你的微信',
+    '微信里收到这条消息了吗？',
+    '微信提醒已暂停',
+    '不会自动改发到其他微信',
     'clowder.uuRemote.setup.v1',
   ];
   for (const hook of hooks) assert.ok(script.includes(hook), `missing onboarding hook: ${hook}`);
   assert.doesNotMatch(script, /Server酱|serverchan|SCT/);
   assert.doesNotMatch(script, /localStorage\.[A-Za-z]+\([^)]*wechatThread/i);
   assert.doesNotMatch(script, /console\.log\([^)]*wechatThread/i);
+  assert.doesNotMatch(script, /onboarding-test-wechat-personal|'send-wechat-test'|'confirm-wechat'/);
+  assert.doesNotMatch(script, /\/api\/threads|wechatThread/);
   const chatScript = readFileSync(new URL('../console/components/02-uu-remote.js', import.meta.url), 'utf8');
   assert.match(chatScript, /closest\('\.uu-setup-overlay'\)/);
 });

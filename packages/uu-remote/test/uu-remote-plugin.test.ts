@@ -39,6 +39,23 @@ function createMockUpstreamApi() {
   const calls: Array<{ method: string; url: string; body: unknown }> = [];
   let proposalPending = true;
   let runtimePending = true;
+  const config = new Map<string, string>();
+  let configRevision = 1;
+  const behavior = { configWriteMode: 'apply' as 'apply' | 'ignore' | 'conflict' };
+  const notification = {
+    generation: 'generation-1',
+    targetRef: 'wt_AAAA',
+    label: '微信私聊 · AAAA',
+    confirmed: false,
+    lastTest: null as null | {
+      testId: string;
+      code: string;
+      targetRef: string;
+      generation: string;
+      state: string;
+      expiresAt: number;
+    },
+  };
 
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
@@ -117,13 +134,133 @@ function createMockUpstreamApi() {
     if (method === 'GET' && url === '/api/plugin-manager/plugins/official.connector.weixin') {
       return json(200, {
         plugin: {
-          installedVersion: '0.1.0-alpha.8',
+          installedVersion: '0.1.0-alpha.10',
           intent: 'enabled',
           live: 'running',
           config: 'ready',
           bindings: [],
         },
       });
+    }
+
+    if (
+      method === 'POST' &&
+      url === '/api/plugins/official.connector.weixin/actions/weixin_reminder/inspect'
+    ) {
+      const input = (body ?? {}) as Record<string, unknown>;
+      let binding: { state: string } | null = null;
+      if (typeof input.targetRef === 'string') {
+        binding = {
+          state:
+            input.targetRef !== notification.targetRef
+              ? 'target_missing'
+              : input.generation !== notification.generation
+                ? 'auth_changed'
+                : notification.confirmed
+                  ? 'active'
+                  : 'not_confirmed',
+        };
+      }
+      return json(200, {
+        ok: true,
+        render: 'text',
+        data: {
+          text: 'ok',
+          result: {
+            loggedIn: true,
+            authInvalid: false,
+            generation: notification.generation,
+            targets: [
+              {
+                targetRef: notification.targetRef,
+                label: notification.label,
+                shortId: 'AAAA',
+                available: true,
+              },
+            ],
+            binding,
+            test:
+              notification.lastTest && input.testId === notification.lastTest.testId
+                ? {
+                    state: notification.lastTest.state,
+                    expiresAt: notification.lastTest.expiresAt,
+                    confirmed: notification.confirmed,
+                  }
+                : null,
+          },
+        },
+      });
+    }
+
+    if (
+      method === 'POST' &&
+      url === '/api/plugins/official.connector.weixin/actions/weixin_reminder/test'
+    ) {
+      const input = (body ?? {}) as Record<string, unknown>;
+      notification.lastTest = {
+        testId: `test-${String(input.requestId ?? 'unknown')}`,
+        code: '4242',
+        targetRef: String(input.targetRef ?? ''),
+        generation: String(input.generation ?? ''),
+        state: 'accepted',
+        expiresAt: Date.now() + 600_000,
+      };
+      return json(200, {
+        ok: true,
+        render: 'text',
+        data: { text: 'ok', result: { ...notification.lastTest, state: 'accepted' } },
+      });
+    }
+
+    if (
+      method === 'POST' &&
+      url === '/api/plugins/official.connector.weixin/actions/weixin_reminder/confirm'
+    ) {
+      notification.confirmed = true;
+      return json(200, {
+        ok: true,
+        render: 'text',
+        data: {
+          text: 'ok',
+          result: {
+            state: 'active',
+            targetRef: notification.targetRef,
+            label: notification.label,
+          },
+        },
+      });
+    }
+
+    if (method === 'GET' && url === '/api/plugin-manager/plugins/official.uu-remote') {
+      return json(200, {
+        plugin: {
+          lifecycleRevision: configRevision,
+          configFields: [...config.entries()].map(([key, currentValue]) => ({ key, currentValue })),
+        },
+      });
+    }
+
+    if (
+      method === 'POST' &&
+      url === '/api/plugin-manager/plugins/official.uu-remote/contributions/configuration'
+    ) {
+      const input = (body ?? {}) as {
+        expectedRevision?: number;
+        updates?: Array<{ key: string; value: string | null }>;
+      };
+      if (behavior.configWriteMode === 'conflict') {
+        return json(409, { error: 'settings changed elsewhere' });
+      }
+      if (behavior.configWriteMode === 'ignore') return json(200, { ok: true });
+      if (input.expectedRevision !== configRevision) {
+        return json(409, { error: 'settings changed elsewhere' });
+      }
+      for (const update of input.updates ?? []) {
+        if (update.value === null) config.delete(update.key);
+        else config.set(update.key, update.value);
+      }
+      configRevision += 1;
+      return json(200, { ok: true });
     }
 
     if (method === 'GET' && url === '/api/threads/thread-1') {
@@ -264,6 +401,9 @@ function createMockUpstreamApi() {
 
   return {
     calls,
+    config,
+    behavior,
+    notification,
     async listen() {
       await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
       const addr = server.address();
@@ -374,8 +514,9 @@ test('official.uu-remote 0.1.9 delivers the four push channel payload contracts'
   assert.equal(wxBody.appToken, 'AT_test');
   assert.deepEqual(wxBody.uids, ['UID_one', 'UID_two']);
   assert.equal(wxBody.contentType, 3);
-  assert.match(wxBody.summary, /远程工作台改造 · 待你拍板/);
-  assert.match(wxBody.content, /布偶猫 等 1 项待确认/);
+  assert.match(wxBody.summary, /猫猫需要你确认/);
+  assert.match(wxBody.content, /请回到 Clowder 查看/);
+  assert.doesNotMatch(wxBody.content, /布偶猫|远程工作台改造|申请执行测试命令/);
 
   const ntfy = jsonFetchSpy({});
   await deliverPush(
@@ -396,12 +537,13 @@ test('official.uu-remote 0.1.9 delivers the four push channel payload contracts'
   }
   const ntfyBody = JSON.parse(String(ntfy.calls[0]?.init?.body));
   assert.equal(ntfyBody.topic, 'clowder-test');
-  assert.match(ntfyBody.title, /远程工作台改造 · 待你拍板/);
+  assert.match(ntfyBody.title, /猫猫需要你确认/);
   assert.equal(ntfyBody.icon, 'https://raw.githubusercontent.com/zts212653/clowder-ai/main/desktop/assets/icon.png');
   assert.equal(ntfyBody.tags, undefined);
   assert.equal(ntfyBody.click, 'uuremote://');
   assert.equal(ntfyBody.actions[0].url, 'uuremote://');
-  assert.match(ntfyBody.message, /布偶猫 等 1 项待确认：申请执行测试命令/);
+  assert.match(ntfyBody.message, /请回到 Clowder 查看/);
+  assert.doesNotMatch(ntfyBody.message, /布偶猫|远程工作台改造|申请执行测试命令/);
 
   const scTurbo = jsonFetchSpy({ code: 0 });
   await deliverPush(
@@ -411,8 +553,9 @@ test('official.uu-remote 0.1.9 delivers the four push channel payload contracts'
   );
   assert.equal(scTurbo.calls[0]?.url, 'https://12345.push.ft07.com/send/sctp12345tAbCd.send');
   const scBody = JSON.parse(String(scTurbo.calls[0]?.init?.body));
-  assert.match(scBody.title, /远程工作台改造 · 待你拍板/);
-  assert.match(scBody.desp, /布偶猫 等 1 项待确认/);
+  assert.match(scBody.title, /猫猫需要你确认/);
+  assert.match(scBody.desp, /请回到 Clowder 查看/);
+  assert.doesNotMatch(scBody.desp, /布偶猫|远程工作台改造|申请执行测试命令/);
 
   const scLegacy = jsonFetchSpy({ code: 0 });
   await deliverPush(readPushConfigFromValues({ pushChannel: 'serverchan3' }, 'SCTlegacy'), payload, scLegacy.fetchImpl);
@@ -427,7 +570,8 @@ test('official.uu-remote 0.1.9 delivers the four push channel payload contracts'
   assert.equal(wecom.calls[0]?.url, 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=test-key');
   const wecomBody = JSON.parse(String(wecom.calls[0]?.init?.body));
   assert.equal(wecomBody.msgtype, 'markdown');
-  assert.match(wecomBody.markdown.content, /布偶猫/);
+  assert.match(wecomBody.markdown.content, /猫猫需要你确认/);
+  assert.doesNotMatch(wecomBody.markdown.content, /布偶猫|远程工作台改造|申请执行测试命令/);
 });
 
 test('push icon follows the cats involved', () => {
@@ -491,7 +635,9 @@ test('official.uu-remote push monitor: silent baseline, one edge notification, c
     await monitor.tick();
     assert.equal(spy.calls.length, 1, 'new decision produces exactly one push');
     const body = JSON.parse(String(spy.calls[0]?.init?.body));
-    assert.match(body.message, /新事项/);
+    assert.equal(body.title, '猫猫需要你确认');
+    assert.match(body.message, /请回到 Clowder 查看/);
+    assert.doesNotMatch(JSON.stringify(body), /新事项|新待办|缅因猫/);
 
     await monitor.tick();
     assert.equal(spy.calls.length, 1, 'unchanged decision is deduplicated');
@@ -509,8 +655,9 @@ test('official.uu-remote push monitor: silent baseline, one edge notification, c
     await monitor.tick();
     assert.equal(spy.calls.length, 2, 'completion notification fires once');
     const doneBody = JSON.parse(String(spy.calls[1]?.init?.body));
-    assert.match(doneBody.title, /长任务 · 已完成/);
-    assert.match(doneBody.message, /布偶猫 刚刚收工/);
+    assert.equal(doneBody.title, '猫猫完成了长任务');
+    assert.match(doneBody.message, /请回到 Clowder 查看结果/);
+    assert.doesNotMatch(JSON.stringify(doneBody), /布偶猫|长任务 · 已完成|刚刚收工/);
 
     await monitor.tick();
     assert.equal(spy.calls.length, 2, 'completion notification is not repeated');
@@ -524,6 +671,7 @@ test('official.uu-remote push monitor delivers wechat-personal through the conne
   let snapshot = { decisions: baseline, activeExecutions: [] };
   let now = 1_700_300_000_000;
   const delivered: Array<Record<string, any>> = [];
+  const requestIds: string[] = [];
   const host = pushHost({
     pushChannel: 'wechat-personal',
     pushEvents: 'decisions_and_done',
@@ -532,8 +680,9 @@ test('official.uu-remote push monitor delivers wechat-personal through the conne
     host,
     service: {
       snapshotForPush: async () => snapshot,
-      deliverWechatNotice: async (payload: Record<string, any>) => {
+      deliverWechatNotice: async (payload: Record<string, any>, options: { requestId?: string } = {}) => {
         delivered.push(payload);
+        requestIds.push(String(options.requestId ?? ''));
         return { sent: true };
       },
     },
@@ -552,8 +701,9 @@ test('official.uu-remote push monitor delivers wechat-personal through the conne
     };
     await monitor.tick();
     assert.equal(delivered.length, 1);
-    assert.match(delivered[0]?.wechatText, /【UU 远程】新待办 · 待你拍板/);
-    assert.match(delivered[0]?.wechatText, /新事项/);
+    assert.equal(delivered[0]?.wechatText, '【UU 远程】猫猫需要你确认，请回到 Clowder 查看。');
+    assert.doesNotMatch(delivered[0]?.wechatText, /新事项|新待办|缅因猫/);
+    assert.match(requestIds[0] ?? '', /^uu-decision-[a-f0-9]{32}$/);
     await monitor.tick();
     assert.equal(delivered.length, 1, 'decision is not repeated');
   } finally {
@@ -607,16 +757,16 @@ test('single-run completion mode notifies each long task as it finishes', async 
     await monitor.tick();
     assert.equal(spy.calls.length, 1, 'finished run A produces one push while B keeps running');
     const firstBody = JSON.parse(String(spy.calls[0]?.init?.body));
-    assert.match(firstBody.title, /任务A · 已完成/);
-    assert.match(firstBody.message, /鲸鲸 刚刚收工/);
+    assert.equal(firstBody.title, '猫猫完成了长任务');
+    assert.doesNotMatch(JSON.stringify(firstBody), /任务A|鲸鲸/);
 
     now += 12_000;
     snapshot = { decisions: [], activeExecutions: [] };
     await monitor.tick();
     assert.equal(spy.calls.length, 2, 'finished run B produces a second push');
     const secondBody = JSON.parse(String(spy.calls[1]?.init?.body));
-    assert.match(secondBody.title, /任务B · 已完成/);
-    assert.match(secondBody.message, /墨墨 刚刚收工/);
+    assert.equal(secondBody.title, '猫猫完成了长任务');
+    assert.doesNotMatch(JSON.stringify(secondBody), /任务B|墨墨/);
 
     await monitor.tick();
     assert.equal(spy.calls.length, 2, 'no duplicate pushes');
@@ -817,25 +967,19 @@ test('official.uu-remote test-push action sends a test notification and reports 
   assert.equal(spy.calls.length, 2);
 });
 
-test('official.uu-remote test-push routes WeChat Personal through the host bridge', async () => {
+test('official.uu-remote has no unconfirmed WeChat test shortcut', async () => {
   const spy = jsonFetchSpy({});
-  let delivered: Record<string, any> | null = null;
   const host = pushHost({ pushChannel: 'wechat-personal' });
-  const message = await sendTestPush(host, spy.fetchImpl, {
-    wechatDeliver: async (payload: Record<string, any>) => {
-      delivered = payload;
-    },
-  });
-  assert.match(message, /微信个人连接器/);
-  assert.equal(spy.calls.length, 0, 'test push must not call an external notify endpoint');
-  assert.ok(delivered);
-  assert.match(delivered.wechatText, /通知测试 · 已连通/);
-  assert.match(delivered.wechatText, /微信个人连接器/);
-
   await assert.rejects(
     () => sendTestPush(host, spy.fetchImpl),
-    /当前无法使用微信个人连接器发送测试提醒/,
+    /带猫出门/,
   );
+  assert.equal(spy.calls.length, 0, 'WeChat tests never call an external notify endpoint');
+  const plugin = createUuRemotePlugin({ fetchImpl: spy.fetchImpl }).create();
+  const result = await plugin.settings(host).actions['uu-remote.test-push']();
+  assert.equal(result.render, 'text');
+  assert.match(result.data.text, /带猫出门|确认接收微信/);
+  assert.equal(spy.calls.length, 0);
 });
 
 test('official.uu-remote is a local-archive package with valid PDL console assets', () => {
@@ -854,7 +998,7 @@ test('official.uu-remote is a local-archive package with valid PDL console asset
   assert.match(css, /--uu-bg-raised:\s*var\(--bg-raised/);
   assert.match(css, /--uu-accent-fg:\s*var\(--accent-fg/);
   const onboardingJs = readFileSync(new URL(root + '/console/components/03-onboarding.js', import.meta.url), 'utf8');
-  assert.match(onboardingJs, /onboarding-test-wechat-personal/);
+  assert.match(onboardingJs, /onboarding-wechat-test/);
   assert.match(onboardingJs, /plugin:official\.uu-remote\/uu-remote-guide/);
   assert.match(onboardingJs, /data:image\/png;base64,/);
   const onboardingCss = readFileSync(new URL(root + '/console/components/uu-onboarding.css', import.meta.url), 'utf8');
@@ -862,7 +1006,7 @@ test('official.uu-remote is a local-archive package with valid PDL console asset
   const readme = readFileSync(new URL(root + '/README.md', import.meta.url), 'utf8');
   assert.match(readme, /网易 UU 远程/);
   assert.match(readme, /WeChat Personal Connector/);
-  assert.match(readme, /0\.1\.30/);
+  assert.match(readme, /0\.1\.31/);
 });
 
 test('official.uu-remote serves loopback /remote and PDL activity/IME RPC', async () => {
@@ -1096,7 +1240,7 @@ test('official.uu-remote onboarding RPC detects UU, launches the client, and tes
       return { launched: true };
     },
   }).create();
-  const config = new Map<string, string>();
+  const config = upstreamMock.config;
   const host = {
     pluginInstanceId: 'inst-onboarding-1',
     external: { endpoint: '', token: '' },
@@ -1139,8 +1283,12 @@ test('official.uu-remote onboarding RPC detects UU, launches the client, and tes
     assert.equal(initial.body.result.uuRunning, false);
     assert.equal(initial.body.result.currentStep, 1);
     assert.equal(initial.body.result.pushConfigured, false);
-    assert.equal(initial.body.result.wechatPersonal?.ready, true);
-    assert.equal(initial.body.result.wechatPersonal?.selectedThreadId, 'thread-wechat-1');
+    assert.equal(initial.body.result.wechatPersonal?.ready, false);
+    assert.equal(initial.body.result.wechatPersonal?.installed, true);
+    assert.equal(initial.body.result.wechatPersonal?.capability, 'supported');
+    assert.equal(initial.body.result.wechatPersonal?.loggedIn, true);
+    assert.equal(initial.body.result.wechatPersonal?.targets.length, 1);
+    assert.equal(initial.body.result.wechatPersonal?.binding.state, 'off');
 
     const launch = await rpc('onboarding-launch-uu');
     assert.equal(launch.body.result.launched, true);
@@ -1161,20 +1309,95 @@ test('official.uu-remote onboarding RPC detects UU, launches the client, and tes
     assert.equal(again.body.result.alreadyRunning, true);
     assert.equal(launched.length, 1);
 
-    const testPush = await rpc('onboarding-test-wechat-personal', { threadId: 'thread-wechat-1' });
+    const inspect = await rpc('onboarding-wechat-inspect');
+    assert.equal(inspect.body.result.ready, false);
+    const target = inspect.body.result.targets[0];
+    assert.equal(target.targetRef, 'wt_AAAA');
+    const testPush = await rpc('onboarding-wechat-test', {
+      targetRef: target.targetRef,
+      generation: target.generation,
+      requestId: 'uu-test-integration-1',
+    });
     assert.equal(testPush.status, 200);
     assert.equal(testPush.body.ok, true);
-    assert.equal(wechatMessages.length, 1);
-    assert.equal(wechatMessages[0]?.threadId, 'thread-wechat-1');
-    assert.equal(wechatMessages[0]?.identity, 'uu-remote-reminder');
-    assert.equal('wake' in wechatMessages[0]!, false);
-    assert.match(
-      wechatMessages[0]?.payload?.elements?.[0]?.payload?.text,
-      /【UU 远程】通知测试 · 已连通/,
-    );
-    assert.equal(config.get('pushChannel'), undefined, 'testing a candidate thread must not save it');
+    assert.equal(testPush.body.result.state, 'accepted');
+    assert.equal(testPush.body.result.code, '4242');
+    assert.equal(testPush.body.result.targetRef, 'wt_AAAA');
+    assert.equal(wechatMessages.length, 0, 'the new path never writes a normal Clowder conversation');
+    assert.equal(config.get('pushChannel'), undefined, 'sending a test must not enable reminders');
     assert.equal(config.get('pushSecret'), undefined);
     assert.equal(config.get('wechatThread'), undefined);
+
+    const confirmed = await rpc('onboarding-wechat-confirm', {
+      testId: testPush.body.result.testId,
+      targetRef: target.targetRef,
+      generation: target.generation,
+      preferences: { timing: 'leaving', confirmations: true, mentions: false, done: true },
+    });
+    assert.equal(confirmed.body.ok, true);
+    assert.equal(confirmed.body.result.state, 'saved');
+    assert.equal(config.get('pushChannel'), 'wechat-personal');
+    assert.equal(config.get('wechatTargetRef'), 'wt_AAAA');
+    assert.equal(config.get('wechatTargetGeneration'), 'generation-1');
+    assert.equal(config.get('wechatTargetLabel'), '微信私聊 · AAAA');
+    assert.equal(config.get('pushTiming'), 'leaving');
+    assert.equal(config.get('pushOnConfirmations'), 'true');
+    assert.equal(config.get('pushOnMentions'), 'false');
+    assert.equal(config.get('pushOnDone'), 'true');
+    assert.equal(config.get('wechatThread'), undefined, 'never stores a conversation id');
+    const savedStatus = await rpc('onboarding-status', { force: true });
+    assert.equal(savedStatus.body.result.pushConfigured, true);
+    assert.equal(savedStatus.body.result.wechatPersonal.ready, true);
+    assert.equal(savedStatus.body.result.wechatPersonal.binding.state, 'active');
+    assert.equal(savedStatus.body.result.wechatPersonal.targets.length, 1);
+    assert.equal(
+      savedStatus.body.result.wechatPersonal.timingKnown,
+      false,
+      'missing screen-presence data is exposed so the UI can show the always-on fallback',
+    );
+    assert.equal(wechatMessages.length, 0);
+
+    upstreamMock.behavior.configWriteMode = 'ignore';
+    const pendingSave = await rpc('onboarding-wechat-save-preferences', {
+      timing: 'always',
+      confirmations: true,
+      mentions: false,
+      done: true,
+    });
+    assert.equal(pendingSave.body.ok, true);
+    assert.equal(pendingSave.body.result.state, 'pending', 'a write without readback is not success');
+    assert.equal(config.get('pushTiming'), 'leaving', 'pending save performed no optimistic write locally');
+    const pendingCheck = await rpc('onboarding-wechat-recheck-save', {
+      targetRef: target.targetRef,
+      expect: 'on',
+      expectedPreferences: { timing: 'always', confirmations: true, mentions: false, done: true },
+    });
+    assert.equal(
+      pendingCheck.body.result.state,
+      'pending',
+      'recheck compares preferences, not just the still-correct recipient',
+    );
+
+    upstreamMock.behavior.configWriteMode = 'conflict';
+    const conflictSave = await rpc('onboarding-wechat-save-preferences', {
+      timing: 'always',
+      confirmations: true,
+      mentions: false,
+      done: true,
+    });
+    assert.equal(conflictSave.body.result.state, 'conflict');
+    assert.equal(config.get('pushTiming'), 'leaving');
+
+    upstreamMock.behavior.configWriteMode = 'apply';
+    const retriedSave = await rpc('onboarding-wechat-save-preferences', {
+      timing: 'always',
+      confirmations: true,
+      mentions: false,
+      done: true,
+    });
+    assert.equal(retriedSave.body.result.state, 'saved');
+    assert.equal(config.get('pushTiming'), 'always');
+    assert.equal(config.get('pushOnMentions'), 'false');
   } finally {
     await activation.stop({ reason: 'test-cleanup' });
     await upstreamMock.close();

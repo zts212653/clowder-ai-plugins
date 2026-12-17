@@ -3,17 +3,19 @@ import test from 'node:test';
 import {
   buildWechatReminderText,
   deliverWechatPersonalNotice,
+  pollWeixinLogin,
   readWechatPersonalOverview,
+  startWeixinLogin,
   WECHAT_CONNECTOR_PLUGIN_ID,
-  WECHAT_REMINDER_IDENTITY,
 } from '../runtime/wechat-personal.js';
 
-const PLUGIN_DETAIL = `/api/plugin-manager/plugins/${WECHAT_CONNECTOR_PLUGIN_ID}`;
+const DETAIL_PATH = `/api/plugin-manager/plugins/${WECHAT_CONNECTOR_PLUGIN_ID}`;
+const ACTION_PREFIX = `/api/plugins/${WECHAT_CONNECTOR_PLUGIN_ID}/actions/`;
 
 function connectorDetail(overrides: Record<string, unknown> = {}) {
   return {
     plugin: {
-      installedVersion: '0.1.0-alpha.8',
+      installedVersion: '0.1.0-alpha.10',
       intent: 'enabled',
       live: 'running',
       config: 'ready',
@@ -22,158 +24,242 @@ function connectorDetail(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function fakeUpstream(
-  options: { connector?: ReturnType<typeof connectorDetail> | null; threads?: unknown[] } = {},
-) {
-  const connector = options.connector === undefined ? connectorDetail() : options.connector;
-  const threads = options.threads ?? [];
+function inspection(overrides: Record<string, unknown> = {}) {
   return {
-    async json(method: string, url: string) {
-      if (method === 'GET' && url === PLUGIN_DETAIL) {
-        if (connector === null) throw new Error('HTTP 404');
-        return connector;
+    loggedIn: true,
+    authInvalid: false,
+    generation: 'generation-1',
+    targets: [
+      { targetRef: 'wt_AAAA', label: '微信私聊 · AAAA', shortId: 'AAAA', available: true },
+    ],
+    binding: { state: 'active' },
+    test: null,
+    ...overrides,
+  };
+}
+
+function config(overrides: Record<string, unknown> = {}) {
+  return {
+    channel: 'wechat-personal',
+    targetRef: 'wt_AAAA',
+    generation: 'generation-1',
+    targetLabel: '微信私聊 · AAAA',
+    legacyThread: '',
+    timing: 'leaving',
+    notifyConfirmations: true,
+    notifyMentions: true,
+    notifyDone: true,
+    ...overrides,
+  };
+}
+
+type ActionHandler = (body: Record<string, unknown>) => unknown;
+
+function fakeUpstream(
+  options: {
+    detail?: ReturnType<typeof connectorDetail> | null;
+    inspect?: ReturnType<typeof inspection>;
+    actions?: Record<string, ActionHandler>;
+  } = {},
+) {
+  const calls: Array<{ method: string; path: string; body?: unknown }> = [];
+  const detail = options.detail === undefined ? connectorDetail() : options.detail;
+  return {
+    calls,
+    async json(method: string, path: string, body?: unknown) {
+      calls.push({ method, path, ...(body === undefined ? {} : { body }) });
+      if (method === 'GET' && path === DETAIL_PATH) {
+        if (detail === null) throw Object.assign(new Error('HTTP 404'), { status: 404 });
+        return detail;
       }
-      if (method === 'GET' && url.startsWith('/api/threads?')) return { threads };
-      throw new Error(`unexpected upstream request: ${method} ${url}`);
+      if (method === 'POST' && path.startsWith(ACTION_PREFIX)) {
+        const parts = path.slice(ACTION_PREFIX.length).split('/');
+        const action = parts[parts.length - 1];
+        if (parts[0] === 'weixin_reminder' && action === 'inspect' && !options.actions) {
+          return { ok: true, render: 'text', data: { text: 'ok', result: options.inspect ?? inspection() } };
+        }
+        const handler = options.actions?.[action];
+        if (!handler) {
+          throw Object.assign(new Error(`HTTP 404 Action '${action}' is not declared`), { status: 404 });
+        }
+        const result = handler((body ?? {}) as Record<string, unknown>);
+        if (parts[0] === 'weixin_qr_login') return result;
+        return { ok: true, render: 'text', data: { text: 'ok', result } };
+      }
+      throw new Error(`unexpected upstream request: ${method} ${path}`);
     },
   };
 }
 
-function fakeHost() {
-  const sent: Array<Record<string, unknown>> = [];
-  const host = {
-    pluginInstanceId: 'inst-uu-1',
-    messaging: {
-      async send(input: Record<string, unknown>) {
-        sent.push(input);
-        return { messageId: 'msg-notice-1', threadId: input.threadId, revision: 1 };
+test('overview trusts connector authorization and never reads ordinary conversation titles', async () => {
+  const upstream = fakeUpstream();
+  const overview = await readWechatPersonalOverview(upstream, { config: config() });
+  assert.equal(overview.ready, true);
+  assert.equal(overview.capability, 'supported');
+  assert.equal(overview.binding.state, 'active');
+  assert.equal(overview.binding.targetRef, 'wt_AAAA');
+  assert.equal(overview.targets.length, 1);
+  assert.equal(
+    upstream.calls.some((call) => call.path.includes('/api/threads')),
+    false,
+    'no ordinary thread list is consulted for WeChat notification binding',
+  );
+  assert.equal(
+    upstream.calls.some((call) => call.method === 'POST' && call.path.includes('/weixin_reminder/inspect')),
+    true,
+  );
+});
+
+test('legacy Thread settings pause and never fall back to a latest conversation', async () => {
+  const upstream = fakeUpstream({
+    inspect: inspection({
+      targets: [
+        { targetRef: 'wt_AAAA', label: '微信私聊 · AAAA', shortId: 'AAAA', available: true },
+        { targetRef: 'wt_BBBB', label: '微信私聊 · BBBB', shortId: 'BBBB', available: true },
+      ],
+    }),
+  });
+  const legacy = await readWechatPersonalOverview(upstream, {
+    config: config({ targetRef: '', generation: '', legacyThread: 'thread-ordinary' }),
+  });
+  assert.equal(legacy.ready, false);
+  assert.equal(legacy.binding.state, 'paused');
+  assert.equal(legacy.binding.reason, 'legacy_unconfirmed');
+  assert.equal(legacy.binding.targetRef, '');
+  assert.equal(
+    upstream.calls.some((call) => call.method === 'POST' && call.path.includes('/weixin_reminder/send')),
+    false,
+  );
+  const empty = await readWechatPersonalOverview(fakeUpstream(), {
+    config: config({ targetRef: '', generation: '', legacyThread: '' }),
+  });
+  assert.equal(empty.binding.reason, 'needs_target');
+  assert.equal(empty.ready, false);
+});
+
+test('a changed login or vanished target pauses the old binding even when another target exists', async () => {
+  for (const state of ['auth_changed', 'target_missing', 'needs_login']) {
+    const upstream = fakeUpstream({ inspect: inspection({ binding: { state } }) });
+    const overview = await readWechatPersonalOverview(upstream, { config: config() });
+    assert.equal(overview.ready, false, state);
+    assert.equal(overview.binding.state, 'paused', state);
+    assert.equal(overview.binding.targetRef, 'wt_AAAA', state);
+    assert.equal(
+      upstream.calls.some((call) => call.method === 'POST' && call.path.includes('/weixin_reminder/test')),
+      false,
+      'overview must not start a test or choose a replacement target',
+    );
+  }
+});
+
+test('an older connector or a failed inspection is not reported as ready', async () => {
+  const old = fakeUpstream({ actions: {} });
+  const oldOverview = await readWechatPersonalOverview(old, { config: config() });
+  assert.equal(oldOverview.capability, 'unsupported');
+  assert.equal(oldOverview.needsUpdate, true);
+  assert.equal(oldOverview.ready, false);
+  assert.equal(oldOverview.binding.reason, 'needs_update');
+
+  const unavailable = fakeUpstream({
+    actions: {
+      inspect: () => {
+        const error = new Error('Action failed: 暂时不可用');
+        (error as Error & { status?: number }).status = 502;
+        throw error;
       },
     },
-    log() {},
-  };
-  return { host, sent };
-}
-
-const wechatThreads = [
-  { id: 'thread-wechat-old', title: 'WeChat wxid-old', updatedAt: 100 },
-  { id: 'thread-regular', title: '日常巡检', updatedAt: 900 },
-  { id: 'thread-wechat-new', title: 'WeChat wxid-new', updatedAt: 300 },
-];
-
-test('WeChat Personal overview finds the newest connector-created thread without private connector state', async () => {
-  const overview = await readWechatPersonalOverview(fakeUpstream({ threads: wechatThreads }));
-  assert.equal(overview.known, true);
-  assert.equal(overview.installed, true);
-  assert.equal(overview.enabled, true);
-  assert.equal(overview.running, true);
-  assert.equal(overview.ready, true);
-  assert.deepEqual(
-    overview.threads.map((thread: { threadId: string }) => thread.threadId),
-    ['thread-wechat-new', 'thread-wechat-old'],
-  );
-  assert.equal(overview.selectedThreadId, 'thread-wechat-new');
+  });
+  const unavailableOverview = await readWechatPersonalOverview(unavailable, { config: config() });
+  assert.equal(unavailableOverview.ready, false);
+  assert.equal(unavailableOverview.binding.reason, 'temporarily_unavailable');
+  assert.equal(unavailableOverview.running, true, 'a reachable plugin is not mislabeled as missing');
 });
 
-test('WeChat Personal overview exposes explicit target and connector blockers', async () => {
-  const configured = await readWechatPersonalOverview(
-    fakeUpstream({ threads: [] }),
-    { configuredThreadId: 'thread-custom' },
+test('a missing connector is known-missing, while an unreadable status stays unknown', async () => {
+  const missing = await readWechatPersonalOverview(fakeUpstream({ detail: null }), {
+    config: config({ targetRef: '', generation: '' }),
+  });
+  assert.equal(missing.known, true);
+  assert.equal(missing.installed, false);
+  assert.equal(missing.ready, false);
+  const unreadable = await readWechatPersonalOverview(
+    {
+      async json() {
+        throw new Error('fetch failed');
+      },
+    },
+    { config: config() },
   );
-  assert.equal(configured.threads[0]?.threadId, 'thread-custom');
-  assert.equal(configured.selectedThreadId, 'thread-custom');
-  assert.equal(configured.ready, true);
-
-  const disabled = await readWechatPersonalOverview(
-    fakeUpstream({ connector: connectorDetail({ intent: 'disabled', live: 'stopped' }), threads: wechatThreads }),
-  );
-  assert.equal(disabled.enabled, false);
-  assert.equal(disabled.running, false);
-  assert.equal(disabled.ready, false);
-
-  const missingThread = await readWechatPersonalOverview(fakeUpstream({ threads: [] }));
-  assert.equal(missingThread.installed, true);
-  assert.equal(missingThread.ready, false);
-  assert.equal(missingThread.selectedThreadId, '');
-
-  const unknown = await readWechatPersonalOverview(fakeUpstream({ connector: null, threads: [] }));
-  assert.equal(unknown.known, false);
-  assert.equal(unknown.installed, false);
-  assert.equal(unknown.ready, false);
+  assert.equal(unreadable.known, false);
+  assert.equal(unreadable.ready, false);
+  assert.equal(unreadable.binding.state, 'paused');
 });
 
-test('deliverWechatPersonalNotice sends a plugin-authored message without waking cats', async () => {
-  const { host, sent } = fakeHost();
+test('auto reminders use the connector exact-target send action and carry only category text', async () => {
+  const upstream = fakeUpstream({
+    actions: {
+      inspect: () => inspection(),
+      send: () => ({ state: 'accepted' }),
+    },
+  });
   const result = await deliverWechatPersonalNotice({
-    host,
-    upstream: fakeUpstream({ threads: wechatThreads }),
-    payload: { kind: 'decision', wechatText: '【UU 远程】通知测试\n打开 UU 处理。' },
+    upstream,
+    config: config(),
+    payload: { kind: 'decision', title: 'Secret task title', summary: 'secret details', wechatText: undefined },
+    requestId: 'uu-decision-12345678',
   });
-
   assert.equal(result.sent, true);
-  assert.equal(result.threadId, 'thread-wechat-new');
-  assert.equal(result.messageId, 'msg-notice-1');
-  assert.equal(sent.length, 1);
-  const input = sent[0]!;
-  assert.equal(input.threadId, 'thread-wechat-new');
-  assert.equal(input.identity, WECHAT_REMINDER_IDENTITY);
-  assert.equal('wake' in input, false, 'notification bridge must not wake any cat');
-  assert.match(String(input.idempotencyKey), /^uu-remote:decision:/);
-  const payload = input.payload as {
-    provenance: { origin: { kind: string; instanceId: string }; epistemicStatus: string };
-    elements: Array<{ kind: string; payload: { text: string } }>;
-  };
-  assert.deepEqual(payload.provenance.origin, { kind: 'plugin', instanceId: 'inst-uu-1' });
-  assert.equal(payload.provenance.epistemicStatus, 'observation');
-  assert.equal(payload.elements[0]?.kind, 'text');
-  assert.equal(payload.elements[0]?.payload.text, '【UU 远程】通知测试\n打开 UU 处理。');
+  const sendCall = upstream.calls.find((call) => call.path.endsWith('/weixin_reminder/send'));
+  assert.ok(sendCall);
+  const body = sendCall.body as Record<string, unknown>;
+  assert.equal(body.targetRef, 'wt_AAAA');
+  assert.equal(body.generation, 'generation-1');
+  assert.equal(body.requestId, 'uu-decision-12345678');
+  assert.equal(body.text, '【UU 远程】猫猫在等你，请回到 Clowder 查看。');
+  assert.doesNotMatch(String(body.text), /Secret task title|secret details/);
+  assert.equal(
+    upstream.calls.some((call) => call.path.includes('/messages') || call.path.includes('/threads')),
+    false,
+    'delivery does not write a normal thread or depend on Host thread broadcasts',
+  );
 });
 
-test('deliverWechatPersonalNotice can use an explicit thread and falls back to plain text', async () => {
-  const { host, sent } = fakeHost();
-  await deliverWechatPersonalNotice({
-    host,
-    upstream: fakeUpstream({ threads: wechatThreads }),
-    threadId: 'thread-wechat-old',
-    payload: { kind: 'done', title: '任务 · 已完成', summary: '猫猫 刚刚收工' },
+test('delivery refuses legacy/empty configurations without touching the connector', async () => {
+  const upstream = fakeUpstream();
+  await assert.rejects(
+    () =>
+      deliverWechatPersonalNotice({
+        upstream,
+        config: config({ targetRef: '', generation: '' }),
+        payload: { kind: 'done' },
+        requestId: 'uu-done-12345678',
+      }),
+    /确认接收微信/,
+  );
+  assert.equal(upstream.calls.length, 0);
+  assert.match(buildWechatReminderText({ kind: 'done', title: '私有任务' }), /【UU 远程】/);
+  assert.doesNotMatch(buildWechatReminderText({ kind: 'done', title: '私有任务' }), /私有任务/);
+});
+
+test('QR login uses the connector declared operation and keeps its token out of UU data', async () => {
+  const upstream = fakeUpstream({
+    actions: {
+      'qr-generate': () => ({ ok: true, render: 'img', data: { url: 'data:image/png;base64,AA==' } }),
+      'qr-status': () => ({
+        ok: true,
+        render: 'status',
+        data: { status: 'confirmed' },
+        targetValues: { botToken: 'secret-token' },
+      }),
+    },
   });
-  assert.equal(sent[0]?.threadId, 'thread-wechat-old');
-  const text = (sent[0]?.payload as { elements: Array<{ payload: { text: string } }> }).elements[0]?.payload.text;
-  assert.match(text, /^【UU 远程】任务 · 已完成/);
-  assert.match(text, /猫猫 刚刚收工/);
-  assert.match(buildWechatReminderText({}), /【UU 远程】/);
-});
-
-test('deliverWechatPersonalNotice fails clearly when the connector is not ready', async () => {
-  const { host, sent } = fakeHost();
-  await assert.rejects(
-    () =>
-      deliverWechatPersonalNotice({
-        host,
-        upstream: fakeUpstream({ connector: connectorDetail({ intent: 'disabled', live: 'stopped' }) }),
-        payload: { kind: 'test', title: '测试' },
-      }),
-    /启用 WeChat Personal Connector/,
-  );
-  assert.equal(sent.length, 0);
-
-  await assert.rejects(
-    () =>
-      deliverWechatPersonalNotice({
-        host,
-        upstream: fakeUpstream({ threads: [] }),
-        payload: { kind: 'test', title: '测试' },
-      }),
-    /发一条消息/,
-  );
-  assert.equal(sent.length, 0);
-
-  await assert.rejects(
-    () =>
-      deliverWechatPersonalNotice({
-        host: { pluginInstanceId: 'inst-uu-1', messaging: undefined },
-        upstream: fakeUpstream({ threads: wechatThreads }),
-        payload: { kind: 'test', title: '测试' },
-      }),
-    /不支持插件消息投递/,
+  const login = await startWeixinLogin(upstream);
+  assert.equal(login.qrDataUrl, 'data:image/png;base64,AA==');
+  const polled = await pollWeixinLogin(upstream);
+  assert.deepEqual(polled, { state: 'confirmed' });
+  assert.equal(JSON.stringify(login).includes('secret-token'), false);
+  assert.equal(
+    upstream.calls.some((call) => call.path.includes('/weixin_qr_login/qr-generate')),
+    true,
   );
 });

@@ -10,9 +10,9 @@ The **带猫出门** (“Take the cat out”) guide in the sidebar walks through
 
 1. **PC**: detect UU Remote for Windows, launch it when installed, or open the official download page when missing.
 2. **Phone**: scan the Android or iPhone QR code, log in with the same account, and connect to this PC; the guide detects the UU session automatically.
-3. **WeChat**: enable **WeChat Personal Connector** in Clowder and complete its WeChat QR login, then send a message from WeChat to the connector so it binds a `WeChat …` thread. Pick that thread in the guide, send a test reminder, and confirm receipt. No ServerChan account, SendKey, daily 5-message limit, or ntfy app is required.
+3. **WeChat reminders**: connect **WeChat Personal Connector** from the guide (open plugin settings when it needs installing or updating). Complete its QR login, then send the one-time pairing code from the private WeChat chat that should receive reminders. The guide shows that recipient and a test message with a short verification code. Automatic reminders start only after you confirm receipt. From then on, only that tested private chat is used; a changed login or missing recipient pauses reminders instead of choosing another chat.
 
-The guide opens once when notifications are not configured yet. Existing notification configurations are left untouched, and skipping notifications does not affect the portrait workspace.
+Phone streaming and WeChat reminders work independently: step 2 can be skipped, and reminders do not require a connected phone session. The guide opens once when notifications are not configured yet. Existing notification configurations are left untouched, and skipping notifications does not affect the portrait workspace.
 
 ## Capabilities
 
@@ -21,8 +21,8 @@ The guide opens once when notifications are not configured yet. Existing notific
 - **Embedded upright Rime keyboard**: full-pinyin/short-pinyin input, Chinese/English/number switching, cat selection, and one-tap send.
 - **Finger scrolling**: maps UU Remote’s drag-style touch input for smooth scrolling over the chat and composer.
 - **First-run setup guide**: three guided steps for the Windows client, phone QR installation and connection, and notification binding.
-- **WeChat notifications without ServerChan**: **WeChat Personal Connector** (iLink) relays reminders to a bound WeChat conversation. The connector must stay logged in and running, and a bound `WeChat …` thread must exist. No ServerChan account, SendKey, or daily 5-message limit is involved. ntfy and WxPusher remain available; ServerChan channels are kept only for old configurations.
-- **Outbound mobile notifications**: sends only for decisions, mentions, or completed long-running work, with deduplication and presence gating. WeChat reminders are authored as “UU 远程提醒” plugin messages in the bound Clowder thread and relayed by the connector; no cat is woken.
+- **WeChat notifications without ServerChan**: **WeChat Personal Connector** (iLink) delivers reminders to the private WeChat chat you tested and confirmed. The connector must stay logged in and running. No ServerChan account, SendKey, or daily 5-message limit is involved. ntfy and WxPusher remain available; ServerChan channels are kept only for old configurations.
+- **Outbound mobile notifications**: sends for confirmations, mentions, or completed long-running work, with deduplication. The default “when away” timing does not send while any screen is on and unlocked, and does not replay a suppressed event later; a locked or fully off display allows delivery. Manual tests ignore screen timing. Automatic text on every channel contains only the reminder category and a request to return to Clowder, not task names, summaries, or approval credentials. WeChat reminders do not create or wake a Clowder conversation.
 - **Theme-aware UI**: control bar, scrim, composer, and keyboard consume the active PDL theme tokens.
 
 ## Configuration
@@ -31,10 +31,12 @@ The guide opens once when notifications are not configured yet. Existing notific
 - **`autoRotateMode`**: `phone-aspect` (default: only phone-aspect virtual displays), `auto` (compatibility: every UU virtual display, may misfire), or `off`.
 - **`holdToApproveMs`**: hold duration for approval safety, default `600`; `0` enables a two-step confirmation bar.
 - **`quickPhrases`**: comma-separated one-tap progression chips.
-- **WeChat notifications (`wechat-personal`)**: the guide walks through WeChat Personal Connector and selects its bound `WeChat …` thread. No key is required. The connector must be installed, enabled, and running; use a dedicated WeChat conversation for notifications when possible.
-- **WeChat notification thread (`wechatThread`)**: optional manual selection of the Clowder thread bound by WeChat Personal Connector. When empty, the newest `WeChat …` thread is used. Re-select it or re-run the guide after using `/new` to switch the connector's thread.
+- **WeChat notifications (`wechat-personal`)**: the guide handles login, pairing, and test confirmation without asking for keys or internal IDs. The connector must be installed, enabled, running, and support the reminder operation (`0.1.0-alpha.10` or newer). Only a connector-confirmed opaque recipient reference and authorization generation are stored; conversation titles are never used to infer a recipient.
+- **Recipient fields (`wechatTargetRef` / `wechatTargetGeneration` / `wechatTargetLabel`)**: stored by the guide, not shown to users. Re-test after migrating machines or changing the WeChat login.
+- **Legacy `wechatThread`**: disabled and hidden. An old thread ID or title was never confirmed as a private WeChat recipient, so upgraded configurations pause with “confirm recipient” and never select the newest conversation or keep sending to an unconfirmed thread.
 - **Other channels**: `ntfy`, `wxpusher`, `wecom`, and the legacy `serverchan` / `serverchan3` channels remain available via manual `pushTarget` / `pushSecret` configuration.
-- **`pushEvents`**: `decisions_only` or `decisions_and_done` (default).
+- **Timing (`pushTiming`)**: `leaving` (default) or `always`. If screen probing is unavailable, automatic reminders send as “always” and the guide says so.
+- **Event switches**: `pushOnConfirmations`, `pushOnMentions`, and `pushOnDone` (all on by default). Keep at least one. Ordinary chat is not a long task. The legacy `pushEvents` combination is mapped once and then hidden.
 
 ## Phone Setup
 
@@ -49,8 +51,17 @@ The guide opens once when notifications are not configured yet. Existing notific
 
 - Strictly binds to `127.0.0.1`, default port `48125`; never listens on LAN or the public internet.
 - Every local write validates `Host`, `Origin`, and a per-boot CSRF token.
-- Notifications contain only cat names, thread titles, and truncated summaries; never source blocks or secrets.
-- WeChat notifications use the local Clowder plugin messaging channel. UU never reads WeChat Personal Connector's botToken or private thread mappings. Reminders also appear in the bound Clowder thread, with no `wake` and therefore no cat invocation.
+- Automatic reminders on every channel contain only a category hint and a request to return to Clowder, without task names, summaries, source blocks, or secrets. Test messages add a 4-digit code.
+- UU calls only the connector's public owner-local reminder operation. It never reads the connector's botToken, raw WeChat identifiers, or private mappings, and cannot choose an arbitrary recipient. The connector rechecks authorization and the exact recipient for every test and automatic send. No plugin-message broadcast is used.
+
+## 0.1.31
+
+- Pair a private WeChat chat with a one-time code, test with a connector-issued verification code, and enable only after explicit receipt confirmation. Event delivery is idempotent and rechecks authorization at send time.
+- Pause on changed login, missing recipient, or invalid authorization. Never infer recipients from `WeChat …` thread titles or fall back to the newest conversation, and never write reminders into ordinary conversations.
+- Add a focused recipient/settings screen with a direct plugin-settings link, automatic QR/pairing continuation, test/check, change recipient, close, and save readback. A submitted save that has not been read back is not shown as success.
+- Add `pushTiming` and three independent event switches; default WeChat text contains only a category hint. Old WeChat settings require re-confirmation.
+
+> Compatibility: targeted WeChat reminders require WeChat Personal Connector `0.1.0-alpha.10` and the Host's existing owner-local plugin operation route. These local package versions have not been published to the catalog; until the connector is installed or updated, the guide reports “update WeChat connector” instead of using the old broadcast path.
 
 ## 0.1.30
 
@@ -58,7 +69,7 @@ The guide opens once when notifications are not configured yet. Existing notific
 - Reworked the setup guide's third step to detect the connector and its `WeChat …` notification thread, send a test reminder, and enable notifications after confirmation.
 - Added the `wechat-personal` channel and optional `wechatThread` setting. Legacy channels remain compatible; ServerChan is no longer recommended by the guide.
 
-> Compatibility note: the current Clowder Host includes a `reason` field on plugin message-subscription deliveries. The catalog WeChat Personal Connector `0.1.0-alpha.8` validates deliveries with an older SDK that rejects that field, causing a `TypeError` on send. This machine has the compatibility bridge installed in connector `0.1.0-alpha.9`; reinstalling `0.1.0-alpha.8` from the catalog will break WeChat delivery again.
+> 0.1.30 compatibility note: the old implementation depended on a local WeChat Personal Connector `0.1.0-alpha.9` with a message-subscription `reason` compatibility bridge. Version 0.1.31 uses the connector's targeted reminder operation instead.
 
 ## 0.1.29 (historical)
 

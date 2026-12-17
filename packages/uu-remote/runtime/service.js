@@ -1,7 +1,22 @@
 import { decideHubApproval, listPendingDecisions, resolveUserMention, respondRuntimeInteraction } from './decisions.js';
 import { createDisplayProbe } from './display-probe.js';
 import { focusClowderWindow, maximizeClowderWindow } from './window-focus.js';
-import { deliverWechatPersonalNotice, readWechatPersonalOverview } from './wechat-personal.js';
+import { readPushConfig } from './notifier.js';
+import {
+  confirmWeixinReminderTest,
+  deliverWechatPersonalNotice,
+  pollWeixinLogin,
+  pollWeixinPairing,
+  readPluginConfigValues,
+  readWechatPersonalOverview,
+  readWeixinReminderInspection,
+  startWeixinLogin,
+  startWeixinPairing,
+  startWeixinReminderTest,
+  UU_REMOTE_PLUGIN_ID,
+  WECHAT_CONNECTOR_PLUGIN_ID,
+} from './wechat-personal.js';
+import { randomUUID } from 'node:crypto';
 
 export const DEFAULT_REMOTE_PORT = 48125;
 export const FORBIDDEN_PORTS = new Set([3001, 3002, 3003, 3004, 3011, 3012, 5102, 6379, 6397, 6398, 6399]);
@@ -251,6 +266,7 @@ export class RemoteWorkspaceService {
     return {
       decisions: decisions.map((decision) => ({
         id: decision.id,
+        kind: decision.kind,
         catId: decision.catId ?? null,
         catName: decision.catName ?? decision.catId ?? '猫猫',
         threadId: decision.threadId ?? null,
@@ -472,31 +488,269 @@ export class RemoteWorkspaceService {
     return this.#fetchAvatarBytes(avatarPath);
   }
 
-  async #wechatThreadSetting() {
-    const value = await this.host.config.get('wechatThread').catch(() => undefined);
-    return typeof value === 'string' ? value.trim() : '';
-  }
-
-  /** Public connector + bound-thread state for the setup wizard. */
-  async wechatPersonalOverview() {
+  /** Public connector state and the exact binding stored in our own config. */
+  async wechatPersonalOverview(options = {}) {
+    const config = await readPushConfig(this.host);
+    let timingKnown = options.timingKnown;
+    if (typeof timingKnown !== 'boolean') {
+      if (config.timing === 'always') {
+        timingKnown = true;
+      } else {
+        try {
+          const probe = typeof this.displayProbe === 'function' ? await this.displayProbe() : null;
+          timingKnown = typeof probe?.presence?.anyScreenUnlockedAndOpen === 'boolean';
+        } catch {
+          timingKnown = false;
+        }
+      }
+    }
     return readWechatPersonalOverview(this.upstream, {
-      configuredThreadId: await this.#wechatThreadSetting(),
+      config,
+      timingKnown,
     });
   }
 
-  /** Deliver one already-redacted reminder through WeChat Personal Connector. */
+  /** Deliver one already-redacted reminder through the connector's exact target. */
   async deliverWechatNotice(payload, options = {}) {
-    const configuredThread = await this.#wechatThreadSetting();
-    const threadId =
-      typeof options.threadId === 'string' && options.threadId.trim()
-        ? options.threadId.trim()
-        : configuredThread;
+    const config = await readPushConfig(this.host);
     return deliverWechatPersonalNotice({
-      host: this.host,
       upstream: this.upstream,
+      config,
       payload,
-      threadId,
+      ...(typeof options.requestId === 'string' ? { requestId: options.requestId } : {}),
     });
+  }
+
+  async startWechatLogin() {
+    return startWeixinLogin(this.upstream);
+  }
+
+  async pollWechatLogin() {
+    return pollWeixinLogin(this.upstream);
+  }
+
+  async startWechatPairing() {
+    return startWeixinPairing(this.upstream);
+  }
+
+  async pollWechatPairing(pairingId) {
+    return pollWeixinPairing(this.upstream, pairingId);
+  }
+
+  async startWechatTest(input = {}) {
+    const targetRef = typeof input.targetRef === 'string' ? input.targetRef.trim() : '';
+    const generation = typeof input.generation === 'string' ? input.generation.trim() : '';
+    if (!targetRef || !generation) throw new Error('请先选择要接收提醒的微信');
+    const requestId =
+      typeof input.requestId === 'string' && input.requestId.trim() ? input.requestId.trim() : randomUUID();
+    return startWeixinReminderTest(this.upstream, { targetRef, generation, requestId });
+  }
+
+  async checkWechatTest(input = {}) {
+    const targetRef = typeof input.targetRef === 'string' ? input.targetRef.trim() : '';
+    const generation = typeof input.generation === 'string' ? input.generation.trim() : '';
+    const testId = typeof input.testId === 'string' ? input.testId.trim() : '';
+    if (!targetRef || !generation || !testId) return { test: null };
+    const inspected = await readWeixinReminderInspection(this.upstream, { targetRef, generation, testId });
+    return { test: inspected?.test ?? null };
+  }
+
+  #wechatPreferencesFromInput(input, current) {
+    const read = (key, fallback) => (typeof input?.[key] === 'boolean' ? input[key] : fallback);
+    return {
+      timing: input?.timing === 'always' || input?.timing === 'leaving' ? input.timing : current.timing,
+      confirmations: read('confirmations', current.confirmations !== false),
+      mentions: read('mentions', current.mentions !== false),
+      done: read('done', current.done !== false),
+    };
+  }
+
+  #wechatPreferenceUpdates(preferences) {
+    if (!preferences.confirmations && !preferences.mentions && !preferences.done) {
+      throw new Error('至少选择一项提醒，或关闭微信提醒。');
+    }
+    return [
+      { key: 'pushTiming', value: preferences.timing },
+      { key: 'pushOnConfirmations', value: String(preferences.confirmations) },
+      { key: 'pushOnMentions', value: String(preferences.mentions) },
+      { key: 'pushOnDone', value: String(preferences.done) },
+    ];
+  }
+
+  async #readOwnConfig() {
+    const detail = await this.upstream.json('GET', `/api/plugin-manager/plugins/${UU_REMOTE_PLUGIN_ID}`);
+    const plugin = detail?.plugin;
+    const revision = plugin && Number.isInteger(plugin.lifecycleRevision) ? plugin.lifecycleRevision : null;
+    if (!Number.isInteger(revision)) throw new Error('无法读取设置版本，请稍后重试');
+    return { revision, values: readPluginConfigValues(detail) };
+  }
+
+  async #readBackOwnConfig(updates) {
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 250));
+      let values = {};
+      try {
+        values = (await this.#readOwnConfig()).values;
+      } catch {
+        /* fall through to this process's live config below */
+      }
+      for (const update of updates) {
+        if (String(values[update.key] ?? '') !== String(update.value ?? '')) {
+          const live = await this.host.config.get(update.key).catch(() => undefined);
+          if (String(live ?? '') !== String(update.value ?? '')) continue;
+        }
+        values[update.key] = update.value;
+      }
+      if (updates.every((update) => String(values[update.key] ?? '') === String(update.value ?? ''))) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Commit our own configuration with the Host's revision fence, then read it
+   * back. A submitted write whose result cannot be verified is "pending", not
+   * success and not a rollback.
+   */
+  async #commitWechatConfig(updates, { verifyActive = false, targetRef = '' } = {}) {
+    let detail;
+    try {
+      detail = await this.#readOwnConfig();
+    } catch {
+      return { state: 'failed', message: '保存前无法读取设置版本，请稍后重试。' };
+    }
+    try {
+      await this.upstream.json(
+        'POST',
+        `/api/plugin-manager/plugins/${UU_REMOTE_PLUGIN_ID}/contributions/configuration`,
+        { expectedRevision: detail.revision, updates },
+      );
+    } catch (error) {
+      const status = Number(error?.status ?? 0);
+      if (status === 409) {
+        return { state: 'conflict', message: '设置已在别处修改。请重新检查当前设置后再保存。' };
+      }
+      if (status >= 400 && status < 500) {
+        return { state: 'failed', message: '没有保存成功，请检查设置后重试。' };
+      }
+      return { state: 'pending', message: '保存请求已发出，但还没有确认结果。正在重新读取设置…' };
+    }
+    const matched = await this.#readBackOwnConfig(updates);
+    if (!matched) {
+      return { state: 'pending', message: '保存请求已提交，但还没有读到新的设置。可以重新检查保存结果。' };
+    }
+    if (verifyActive) {
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 300));
+        const overview = await this.wechatPersonalOverview().catch(() => null);
+        if (overview?.ready && (!targetRef || overview.binding.targetRef === targetRef)) {
+          return { state: 'saved', binding: overview.binding, overview };
+        }
+      }
+      return {
+        state: 'pending',
+        message: '设置已保存，正在等待微信连接器确认可用。可以重新检查保存结果。',
+      };
+    }
+    return { state: 'saved' };
+  }
+
+  async saveWechatPreferences(input = {}) {
+    const config = await readPushConfig(this.host);
+    const preferences = this.#wechatPreferencesFromInput(input, {
+      timing: config.timing,
+      confirmations: config.notifyConfirmations,
+      mentions: config.notifyMentions,
+      done: config.notifyDone,
+    });
+    const result = await this.#commitWechatConfig(this.#wechatPreferenceUpdates(preferences));
+    if (result.state !== 'saved') return result;
+    const overview = await this.wechatPersonalOverview().catch(() => null);
+    return { ...result, binding: overview?.binding ?? null };
+  }
+
+  async confirmWechatReminder(input = {}) {
+    const targetRef = typeof input.targetRef === 'string' ? input.targetRef.trim() : '';
+    const generation = typeof input.generation === 'string' ? input.generation.trim() : '';
+    const testId = typeof input.testId === 'string' ? input.testId.trim() : '';
+    if (!targetRef || !generation || !testId) {
+      return { state: 'failed', message: '请先发送一条测试提醒，收到后再确认。' };
+    }
+    let confirmed;
+    try {
+      confirmed = await confirmWeixinReminderTest(this.upstream, { testId, targetRef, generation });
+    } catch (error) {
+      return { state: 'failed', message: this.#friendlyWechatError(error) };
+    }
+    if (confirmed.state !== 'active' || confirmed.targetRef !== targetRef) {
+      return { state: 'failed', message: '测试确认已失效，请重新发送测试提醒。' };
+    }
+    const config = await readPushConfig(this.host);
+    let preferences;
+    try {
+      preferences = this.#wechatPreferencesFromInput(input.preferences, {
+        timing: config.timing,
+        confirmations: config.notifyConfirmations,
+        mentions: config.notifyMentions,
+        done: config.notifyDone,
+      });
+      const updates = [
+        { key: 'pushChannel', value: 'wechat-personal' },
+        { key: 'wechatTargetRef', value: targetRef },
+        { key: 'wechatTargetGeneration', value: generation },
+        { key: 'wechatTargetLabel', value: confirmed.label || '微信私聊' },
+        ...this.#wechatPreferenceUpdates(preferences),
+      ];
+      return await this.#commitWechatConfig(updates, { verifyActive: true, targetRef });
+    } catch (error) {
+      return { state: 'failed', message: error instanceof Error ? error.message : '保存设置失败，请重试。' };
+    }
+  }
+
+  async disableWechatReminder() {
+    return this.#commitWechatConfig([{ key: 'pushChannel', value: 'off' }]);
+  }
+
+  async recheckWechatSave(input = {}) {
+    const targetRef = typeof input.targetRef === 'string' ? input.targetRef.trim() : '';
+    const expect = input.expect === 'off' ? 'off' : 'on';
+    let overview;
+    try {
+      overview = await this.wechatPersonalOverview();
+    } catch {
+      return { state: 'pending', message: '暂时无法读取保存结果，请稍后重试。' };
+    }
+    const expected = input.expectedPreferences;
+    const preferencesMatch =
+      !expected ||
+      typeof expected !== 'object' ||
+      (overview.preferences.timing === (expected.timing === 'always' ? 'always' : 'leaving') &&
+        overview.preferences.confirmations === (expected.confirmations !== false) &&
+        overview.preferences.mentions === (expected.mentions !== false) &&
+        overview.preferences.done === (expected.done !== false));
+    const stored =
+      expect === 'off'
+        ? !overview.inUse
+        : overview.inUse &&
+          (!targetRef || overview.binding.targetRef === targetRef) &&
+          preferencesMatch;
+    return {
+      state: stored ? 'saved' : 'pending',
+      binding: overview.binding,
+      overview,
+      message: stored ? '' : '还没有读到新的设置。可以继续检查，或回到上一步。',
+    };
+  }
+
+  #friendlyWechatError(error) {
+    const message = String(error?.message ?? '');
+    if (/not confirmed|尚未通过测试/.test(message)) return '接收微信还没有通过测试确认，请重新发送测试提醒。';
+    if (/test_invalid|test_expired|测试已失效|测试已过期/.test(message)) return '这条测试已失效，请重新发送测试提醒。';
+    if (/needs_login|登录已失效/.test(message)) return '微信登录已失效，请重新扫码。';
+    if (/auth_changed|登录已变化/.test(message)) return '微信登录已变化，请重新选择接收微信并测试。';
+    if (/target_missing|接收微信已失效/.test(message)) return '接收微信已失效，请重新选择。';
+    if (/temporarily_unavailable|暂时无法连接/.test(message)) return '暂时无法连接这个微信，请稍后再试。';
+    if (/not declared|needs_update|版本过旧/.test(message)) return '微信连接器需要更新，请更新后再试。';
+    return message ? message.split(/[\r\n]/, 1)[0].slice(0, 180) : '微信提醒操作没有完成，请稍后重试。';
   }
 
   dispose() {

@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto';
+
 /**
  * Outbound-only mobile notifications for official.uu-remote.
  *
- * The notifier never opens a listener and never forwards the Host API. It sends
- * a small, redacted event summary either to an explicitly configured external
- * HTTPS endpoint, or through the already-bound WeChat Personal Connector thread
- * (handled by the Host messaging bridge, not by an HTTP fetch here).
+ * The notifier never opens a listener and never forwards the Host API. WeChat
+ * reminders call the connector's owner-local, exact-target operation; other
+ * channels keep their explicit external HTTPS/API configuration.
  */
 
 const CHANNELS = new Set([
@@ -87,6 +88,9 @@ export function readPushConfigFromValues(values, secret) {
   const rawChannel = text(values?.pushChannel) || 'off';
   const channel = CHANNELS.has(rawChannel) ? rawChannel : 'off';
   const pushEvents = text(values?.pushEvents) || 'decisions_and_done';
+  const legacyAllowsDone = pushEvents !== 'decisions_only';
+  const readBoolean = (key, fallback) =>
+    typeof values?.[key] === 'boolean' ? values[key] : fallback;
   return {
     channel,
     target: text(values?.pushTarget),
@@ -95,12 +99,33 @@ export function readPushConfigFromValues(values, secret) {
       pushEvents === 'decisions_only' || pushEvents === 'decisions_and_single_done'
         ? pushEvents
         : 'decisions_and_done',
+    targetRef: text(values?.wechatTargetRef),
+    generation: text(values?.wechatTargetGeneration),
+    targetLabel: text(values?.wechatTargetLabel),
+    legacyThread: text(values?.wechatThread),
+    timing: text(values?.pushTiming) === 'always' ? 'always' : 'leaving',
+    notifyConfirmations: readBoolean('pushOnConfirmations', true),
+    notifyMentions: readBoolean('pushOnMentions', true),
+    notifyDone: readBoolean('pushOnDone', legacyAllowsDone),
     uuDeepLink: text(values?.uuDeepLink) || DEFAULT_DEEP_LINK,
   };
 }
 
 export async function readPushConfig(host) {
-  const keys = ['pushChannel', 'pushTarget', 'pushEvents', 'uuDeepLink'];
+  const keys = [
+    'pushChannel',
+    'pushTarget',
+    'pushEvents',
+    'uuDeepLink',
+    'pushTiming',
+    'pushOnConfirmations',
+    'pushOnMentions',
+    'pushOnDone',
+    'wechatTargetRef',
+    'wechatTargetGeneration',
+    'wechatTargetLabel',
+    'wechatThread',
+  ];
   const values = {};
   for (const key of keys) {
     values[key] = await host.config.get(key).catch(() => undefined);
@@ -273,54 +298,42 @@ export async function deliverPush(config, payload, fetchImpl = globalThis.fetch)
 
 export function buildDecisionPayload(decisions) {
   const items = decisions.slice(0, 3);
-  const names = [...new Set(items.map((item) => oneLine(item.catName, 40)).filter(Boolean))];
-  const who = names.length > 0 ? names.join(' · ') : '猫猫';
-  const count = decisions.length;
-  const first = items[0];
-  const thread = oneLine(first?.threadTitle || first?.threadId || '当前会话', 80);
-  const firstSummary = oneLine(first?.summary || '需要你的确认', 100);
-  const title = `✦ ${thread} · 待你拍板`;
-  const wechatText = [
-    `【UU 远程】${thread} · 待你拍板`,
-    `${who} 等 ${count} 项待确认：`,
-    ...items.map((item) => {
-      const itemThread = oneLine(item.threadTitle || item.threadId || '当前会话', 60);
-      const summary = oneLine(item.summary || '需要你的确认', 100);
-      return `· ${itemThread}：${summary}`;
-    }),
-    '打开手机 UU 远程处理。',
-  ].join('\n');
-  const markdown = [
-    `### ${thread} · 待你拍板`,
-    `**${who} 等 ${count} 项待确认：**`,
-    ...items.map((item) => {
-      const itemThread = oneLine(item.threadTitle || item.threadId || '当前会话', 80);
-      const summary = oneLine(item.summary || '需要你的确认', 100);
-      return `- **会话**：${itemThread}\n- **内容**：${summary}`;
-    }),
-    '',
-    '> 请打开手机「网易 UU 远程」进入竖屏会话处理。',
-  ].join('\n');
+  const hasConfirmation = items.some((item) => !item.kind || item.kind === 'approval' || item.kind === 'question');
+  const hasMention = items.some((item) => item.kind === 'mention');
+  // Every channel gets only the category and a generic return instruction.
+  // Task names, summaries and approval credentials stay in Clowder.
+  const categoryText =
+    hasConfirmation && hasMention
+      ? '【UU 远程】猫猫需要你确认，并在一条消息里 @ 了你。请回到 Clowder 查看。'
+      : hasMention
+        ? '【UU 远程】猫猫 @ 了你，请回到 Clowder 查看。'
+        : '【UU 远程】猫猫需要你确认，请回到 Clowder 查看。';
+  const title =
+    hasConfirmation && hasMention
+      ? '猫猫需要你确认，并 @ 了你'
+      : hasMention
+        ? '猫猫 @ 了你'
+        : '猫猫需要你确认';
+  const summary = '请回到 Clowder 查看。';
   return {
     kind: 'decision',
     title,
-    summary: `${who} 等 ${count} 项待确认：${firstSummary}`,
-    markdown,
-    wechatText,
+    summary,
+    markdown: `### ${title}\n${summary}`,
+    wechatText: categoryText,
     icon: pushIconFor(items.map((item) => item.catId).filter(Boolean)),
   };
 }
 
 export function buildDonePayload(meta) {
-  const who = oneLine(meta.catNames?.join(' · ') || meta.catName || '猫猫', 80);
-  const thread = oneLine(meta.threadTitle || '当前会话', 80);
-  const title = `✦ ${thread} · 已完成`;
+  const title = '猫猫完成了长任务';
+  const summary = '请回到 Clowder 查看结果。';
   return {
     kind: 'done',
     title,
-    summary: `${who} 刚刚收工`,
-    markdown: `### ${thread} · 已完成\n${who} 刚刚收工\n\n> 打开手机「网易 UU 远程」查看完整结果。`,
-    wechatText: `【UU 远程】${thread} · 已完成\n${who} 刚刚收工\n打开手机 UU 远程查看完整结果。`,
+    summary,
+    markdown: `### ${title}\n${summary}`,
+    wechatText: '【UU 远程】猫猫完成了长任务，请回到 Clowder 查看结果。',
     icon: pushIconFor(meta.catIds),
   };
 }
@@ -331,7 +344,7 @@ export function buildTestPayload(config) {
     kind: 'test',
     title: '✦ 推送测试 · 已连通',
     summary: '手机推送通道已连通，点开 UU 远程继续。',
-    wechatText: `【UU 远程】通知测试 · 已连通\n通过 ${label} 发送\n打开手机 UU 远程继续。`,
+    wechatText: '【UU 远程】这是一条测试提醒。请回到 Clowder 确认是否收到。',
     markdown: [
       '### 推送测试 · 已连通',
       `- **通道**：${label}`,
@@ -429,15 +442,15 @@ export class PushMonitor {
     return this.service.snapshotForPush();
   }
 
-  async #notify(payload) {
+  async #notify(payload, requestId) {
     if (!this.config || this.config.channel === 'off') return false;
     try {
       if (this.config.channel === 'wechat-personal') {
         if (typeof this.service?.deliverWechatNotice !== 'function') {
           throw new Error('微信个人连接器发送器不可用');
         }
-        await this.service.deliverWechatNotice(payload);
-        return true;
+        const delivery = await this.service.deliverWechatNotice(payload, { requestId });
+        return delivery?.sent === true;
       }
       await deliverPush(this.config, payload, this.fetchImpl);
       return true;
@@ -450,14 +463,29 @@ export class PushMonitor {
     }
   }
 
-  async #autoPushSuppressed() {
-    if (typeof this.displayProbe !== 'function') return false;
+  async #autoTiming() {
+    if (this.config?.timing === 'always') return { suppressed: false, known: true };
+    if (typeof this.displayProbe !== 'function') return { suppressed: false, known: false };
     try {
       const probe = await this.displayProbe();
-      return probe?.presence?.anyScreenUnlockedAndOpen === true;
+      const unlockedAndOpen = probe?.presence?.anyScreenUnlockedAndOpen;
+      if (typeof unlockedAndOpen !== 'boolean') return { suppressed: false, known: false };
+      return { suppressed: unlockedAndOpen, known: true };
     } catch {
-      return false;
+      // An unavailable screen probe must not silently make the user think
+      // notifications are suppressed. Send, and expose the unknown state.
+      return { suppressed: false, known: false };
     }
+  }
+
+  #wantsDecision(decision) {
+    if (decision?.kind === 'mention') return this.config?.notifyMentions !== false;
+    return this.config?.notifyConfirmations !== false;
+  }
+
+  #requestId(kind, values) {
+    const digest = createHash('sha256').update(values.join('\0'), 'utf8').digest('hex').slice(0, 32);
+    return `uu-${kind}-${digest}`;
   }
 
   #resetBusy() {
@@ -489,17 +517,21 @@ export class PushMonitor {
       const fresh = decisions.filter((decision) => decision?.id && !this.seenDecisionIds.has(String(decision.id)));
       for (const decision of fresh) this.seenDecisionIds.add(String(decision.id));
       trimSeen(this.seenDecisionIds);
+      const wanted = fresh.filter((decision) => this.#wantsDecision(decision));
 
-      if (fresh.length > 0 && this.config?.channel !== 'off') {
-        const suppressed = await this.#autoPushSuppressed();
-        if (suppressed) {
+      if (wanted.length > 0 && this.config?.channel !== 'off') {
+        const timing = await this.#autoTiming();
+        if (timing.suppressed) {
           this.#resetBusy();
         } else {
-          await this.#notify(buildDecisionPayload(fresh));
+          await this.#notify(
+            buildDecisionPayload(wanted),
+            this.#requestId('decision', wanted.map((decision) => String(decision.id)).sort()),
+          );
         }
       }
 
-      if (this.config?.pushEvents === 'decisions_and_single_done') {
+      if (this.config?.notifyDone !== false && this.config?.pushEvents === 'decisions_and_single_done') {
         await this.#flushFinishedRuns(active, now);
       }
       this.#trackRuns(active, now);
@@ -523,7 +555,8 @@ export class PushMonitor {
       if (this.idleSince === null) this.idleSince = now;
       if (now - this.idleSince < DONE_QUIESCENCE_MS) return;
 
-      const shouldNotifyDone = this.config?.pushEvents === 'decisions_and_done';
+      const shouldNotifyDone =
+        this.config?.notifyDone !== false && this.config?.pushEvents !== 'decisions_and_single_done';
       const busyMs = now - this.busyRunStartedAt;
       const threadKeys = this.busyMeta.threadKeys.size > 0 ? [...this.busyMeta.threadKeys] : ['unknown'];
       const coolingDown = threadKeys.some((key) => {
@@ -532,14 +565,15 @@ export class PushMonitor {
       });
 
       if (shouldNotifyDone && busyMs >= MIN_DONE_BUSY_MS && !coolingDown) {
-        const suppressed = await this.#autoPushSuppressed();
-        if (!suppressed) {
+        const timing = await this.#autoTiming();
+        if (!timing.suppressed) {
           const delivered = await this.#notify(
             buildDonePayload({
               catNames: [...this.busyMeta.catNames],
               catIds: [...this.busyMeta.catIds],
               threadTitle: this.busyMeta.threadTitle,
             }),
+            this.#requestId('done', [String(this.busyRunStartedAt), ...threadKeys].sort()),
           );
           if (delivered) {
             for (const key of threadKeys) this.lastDonePushAt.set(key, now);
@@ -591,6 +625,7 @@ export class PushMonitor {
   }
 
   async #flushFinishedRuns(active, now) {
+    if (this.config?.notifyDone === false) return;
     const current = new Set(active.map((execution) => this.#runKey(execution)).filter(Boolean));
     for (const [key, tracked] of [...this.runs]) {
       if (current.has(key)) continue;
@@ -599,14 +634,15 @@ export class PushMonitor {
       const threadKey = tracked.threadKey || `run:${key}`;
       const lastDoneAt = this.lastDonePushAt.get(threadKey);
       if (typeof lastDoneAt === 'number' && now - lastDoneAt < DONE_COOLDOWN_MS) continue;
-      const suppressed = await this.#autoPushSuppressed();
-      if (suppressed) continue;
+      const timing = await this.#autoTiming();
+      if (timing.suppressed) continue;
       const delivered = await this.#notify(
         buildDonePayload({
           catNames: [...tracked.catNames],
           catIds: [...tracked.catIds],
           threadTitle: tracked.threadTitle,
         }),
+        this.#requestId('done', [key, String(tracked.startedAt)]),
       );
       if (delivered) this.lastDonePushAt.set(threadKey, now);
     }
@@ -634,15 +670,13 @@ export class PushMonitor {
   }
 }
 
-export async function sendTestPush(host, fetchImpl = globalThis.fetch, options = {}) {
+export async function sendTestPush(host, fetchImpl = globalThis.fetch) {
   const config = await readPushConfig(host);
   const payload = buildTestPayload(config);
   if (config.channel === 'wechat-personal') {
-    if (typeof options.wechatDeliver !== 'function') {
-      throw new Error('当前无法使用微信个人连接器发送测试提醒，请确认插件已启动');
-    }
-    await options.wechatDeliver(payload);
-    return '✅ 测试提醒已发送到微信个人连接器绑定的会话，请在微信里查看！';
+    // WeChat tests carry a one-time code and must be confirmed in the
+    // connector flow. There is no unconfirmed test shortcut here.
+    throw new Error('请打开左侧「带猫出门」发送微信测试提醒，并在收到后确认。');
   }
   await deliverPush(config, payload, fetchImpl);
   return `✅ 测试推送已发送至 ${channelLabel(config.channel)}，请查看手机通知栏！`;

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
-import { buildTestPayload, PushMonitor, readPushConfig, sendTestPush } from './notifier.js';
+import { PushMonitor, readPushConfig, sendTestPush } from './notifier.js';
 import { buildOnboardingStatus } from './onboarding.js';
 import { createSessionSettler } from './session-settler.js';
 import { LoopbackRemoteServer } from './server.js';
@@ -30,17 +30,39 @@ export function createUuRemotePlugin(options = {}) {
       let pushMonitor = null;
 let sessionSettler = null;
 
-      const wechatDeliver = (payload) => {
-        if (!activeService) {
-          throw new Error('UU 远程插件尚未启动，无法通过微信个人连接器发送提醒');
+      const testPushAction = async (host) => {
+        const push = await readPushConfig(host);
+        if (push.channel === 'wechat-personal') {
+          if (!push.targetRef || !push.generation) {
+            return {
+              render: 'text',
+              data: { text: '请先打开左侧「带猫出门」，确认接收微信后再发送测试。' },
+            };
+          }
+          if (!activeService) {
+            return { render: 'text', data: { text: 'UU 远程插件尚未启动，无法发送微信测试。' } };
+          }
+          const result = await activeService.startWechatTest({
+            targetRef: push.targetRef,
+            generation: push.generation,
+          });
+          return {
+            render: 'text',
+            data: {
+              text:
+                result.state === 'accepted'
+                  ? '测试提醒已提交给微信。请打开「带猫出门」核对核对码并确认收到。'
+                  : result.state === 'unknown'
+                    ? '暂时无法确认测试是否送达。请打开「带猫出门」检查或重新发送。'
+                    : '测试提醒没有发出。请打开「带猫出门」检查微信连接。',
+            },
+          };
         }
-        return activeService.deliverWechatNotice(payload);
+        return {
+          render: 'text',
+          data: { text: await sendTestPush(host, options.fetchImpl) },
+        };
       };
-
-      const testPushAction = async (host) => ({
-        render: 'text',
-        data: { text: await sendTestPush(host, options.fetchImpl, { wechatDeliver }) },
-      });
 
       const checkConfig = async (host) => {
         const cfg = await readValidatedConfig(host.config, options.listenPort);
@@ -144,22 +166,28 @@ let sessionSettler = null;
           };
 
           const onboardingStatus = async (force = false) => {
-            const [displayResult, install, push, wechatPersonal] = await Promise.all([
-              Promise.resolve(service.displayProbe()).catch((error) => ({
-                supported: false,
-                error: String(error?.message ?? error ?? 'display_probe_failed'),
-              })),
+            const displayResult = await Promise.resolve(service.displayProbe()).catch((error) => ({
+              supported: false,
+              error: String(error?.message ?? error ?? 'display_probe_failed'),
+            }));
+            const timingKnown = typeof displayResult?.presence?.anyScreenUnlockedAndOpen === 'boolean';
+            const [install, push, wechatPersonal] = await Promise.all([
               readUuInstall(force),
               readPushConfig(host).catch(() => ({ channel: 'off' })),
-              service.wechatPersonalOverview().catch(() => ({
+              service.wechatPersonalOverview({ timingKnown }).catch(() => ({
                 known: false,
                 installed: false,
                 enabled: false,
                 running: false,
                 configReady: false,
-                threadsKnown: false,
-                threads: [],
-                selectedThreadId: '',
+                capable: false,
+                capability: 'unknown',
+                loggedIn: false,
+                inspectionAvailable: false,
+                targets: [],
+                generation: '',
+                binding: { state: 'paused', ready: false, reason: 'temporarily_unavailable' },
+                timingKnown,
                 ready: false,
               })),
             ]);
@@ -183,19 +211,21 @@ let sessionSettler = null;
               await (options.launchUuDesktop ?? launchUuDesktop)(install.executable);
               return { launched: true, message: '已启动 UU 远程，请稍候…' };
             }
-            if (op === 'onboarding-test-wechat-personal') {
-              const threadId = typeof payload?.threadId === 'string' ? payload.threadId.trim() : '';
-              await service.deliverWechatNotice(
-                buildTestPayload({ channel: 'wechat-personal' }),
-                threadId ? { threadId } : {},
-              );
-              return {
-                sent: true,
-                message: '测试提醒已提交到微信个人连接器会话，请在微信里查看。收到后再开启提醒。',
-              };
+            if (op === 'onboarding-wechat-inspect') return service.wechatPersonalOverview();
+            if (op === 'onboarding-wechat-login-start') return service.startWechatLogin();
+            if (op === 'onboarding-wechat-login-poll') return service.pollWechatLogin();
+            if (op === 'onboarding-wechat-pair-start') return service.startWechatPairing();
+            if (op === 'onboarding-wechat-pair-poll') {
+              return service.pollWechatPairing(typeof payload?.pairingId === 'string' ? payload.pairingId : '');
             }
+            if (op === 'onboarding-wechat-test') return service.startWechatTest(payload);
+            if (op === 'onboarding-wechat-test-status') return service.checkWechatTest(payload);
+            if (op === 'onboarding-wechat-confirm') return service.confirmWechatReminder(payload);
+            if (op === 'onboarding-wechat-save-preferences') return service.saveWechatPreferences(payload);
+            if (op === 'onboarding-wechat-disable') return service.disableWechatReminder();
+            if (op === 'onboarding-wechat-recheck-save') return service.recheckWechatSave(payload);
             if (op === 'onboarding-test-current') {
-              return { message: await sendTestPush(host, options.fetchImpl, { wechatDeliver }) };
+              return { message: await sendTestPush(host, options.fetchImpl) };
             }
             throw new Error(`未知的首次设置操作: ${String(op)}`);
           };

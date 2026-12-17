@@ -8,7 +8,6 @@
   const STORAGE_KEY = 'clowder.uuRemote.setup.v1';
   const RPC_PATH = '/api/plugins/official.uu-remote/panel/rpc';
   const PLUGIN_PATH = '/api/plugin-manager/plugins/official.uu-remote';
-  const CONFIG_PATH = '/api/plugin-manager/plugins/official.uu-remote/contributions/configuration';
   const POLL_MS = 2500;
   const UU_DOWNLOAD_URL = 'https://uuyc.163.com/download/';
   const UU_WINDOWS_DIRECT_URL = 'https://adl.netease.com/d/g/uuremote/c/gw?type=pc';
@@ -16,7 +15,7 @@
   const UU_IOS_URL = 'https://apps.apple.com/cn/app/id1642306791';
   const QR_ANDROID = 'data:image/png;base64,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';
   const QR_IOS = 'data:image/png;base64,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';
-  const STEP_TITLES = ['电脑准备', '连接手机', '通知设置'];
+  const STEP_TITLES = ['电脑准备', '手机连接', '微信提醒'];
   const STEP_KEYS = ['computer', 'phone', 'wechat'];
 
   if (window.__CLOWDER_UU_SETUP__) {
@@ -33,12 +32,33 @@
     statusError: '',
     actionError: '',
     busy: '',
-    wechatThreadId: '',
-    wechatPhase: 'idle',
-    wechatError: '',
-    wechatNotice: '',
-    wechatTestedThread: '',
-    wechatFormForced: false,
+    wechat: {
+      overview: null,
+      screen: 'loading',
+      intent: 'onboard',
+      selectedTarget: '',
+      requestId: '',
+      test: null,
+      qrDataUrl: '',
+      loginStatus: 'waiting',
+      pairing: null,
+      draft: null,
+      pendingTarget: '',
+      pendingMode: 'on',
+      pendingPrefs: null,
+      notice: '',
+      error: '',
+      checkTitle: '',
+      checkNote: '',
+      busy: '',
+      loading: false,
+      seq: 0,
+      pollSeq: 0,
+      pollToken: 0,
+      pollTimer: null,
+      pollBusy: false,
+      announce: '',
+    },
     reviewing: false,
     testNotice: '',
     testError: '',
@@ -325,51 +345,15 @@
     return state.step >= 1 && state.step <= 3 ? state.step : 1;
   }
 
-  function wechatView() {
-    const status = state.status || {};
-    const allComplete = Boolean(status.allComplete);
-    if (allComplete && !state.reviewing && !state.wechatFormForced) return 'completion';
-    if (status.pushConfigured && !state.wechatFormForced) return 'configured';
-    return 'form';
-  }
-
-  function selectedWechatThreadId(personal) {
-    const threads = Array.isArray(personal && personal.threads) ? personal.threads : [];
-    if (state.wechatThreadId && threads.some(function (thread) {
-      return thread.threadId === state.wechatThreadId;
-    })) {
-      return state.wechatThreadId;
-    }
-    if (personal && personal.selectedThreadId && threads.some(function (thread) {
-      return thread.threadId === personal.selectedThreadId;
-    })) {
-      return personal.selectedThreadId;
-    }
-    return threads[0] ? threads[0].threadId : '';
-  }
-
-  function syncWechatThreadSelection(status) {
-    const personal = status && status.wechatPersonal;
-    const threads = Array.isArray(personal && personal.threads) ? personal.threads : [];
-    if (state.wechatThreadId && !threads.some(function (thread) {
-      return thread.threadId === state.wechatThreadId;
-    })) {
-      state.wechatThreadId = '';
-      if (state.wechatPhase === 'sent') {
-        state.wechatPhase = 'idle';
-        state.wechatNotice = '';
-        state.wechatTestedThread = '';
-      }
-    }
-    if (!state.wechatThreadId) state.wechatThreadId = selectedWechatThreadId(personal);
-  }
-
   function renderHeader() {
     const step = currentStep();
     const steps = (state.status && state.status.steps) || {};
     const tabs = STEP_TITLES.map(function (title, index) {
       const number = index + 1;
-      const done = Boolean(steps[STEP_KEYS[index]]);
+      const done = Boolean(
+        steps[STEP_KEYS[index]] ||
+          (index === 2 && state.wechat.overview && state.wechat.overview.ready === true),
+      );
       const active = step === number;
       return (
         '<li role="none"><button type="button" class="uu-setup-step" role="tab" data-uu-setup-action="goto" data-step="' +
@@ -388,7 +372,7 @@
       '<div class="uu-setup-head">' +
       '<p class="uu-setup-eyebrow">🐾 带猫出门</p>' +
       '<h2 class="uu-setup-title" id="uu-setup-title">三步，把猫猫装进口袋</h2>' +
-      '<p class="uu-setup-subtitle">用 UU 远程把猫猫带到手机，用 WeChat Personal Connector 接收提醒。</p>' +
+      '<p class="uu-setup-subtitle">用手机远程操作电脑，也可以用微信接收提醒。</p>' +
       '<button type="button" class="uu-setup-close" data-uu-setup-action="close" aria-label="稍后设置">×</button>' +
       '<ol class="uu-setup-steps" role="tablist" aria-label="设置步骤">' +
       tabs +
@@ -683,238 +667,440 @@
     );
   }
 
-  function renderCompletion() {
-    const status = state.status || {};
-    const wechat = status.pushChannel === 'wechat-personal';
-    const channel = wechat ? '微信个人连接器' : '手机通知';
-    const channelDetail = wechat
-      ? 'WeChat Personal Connector · 已绑定微信会话'
-      : status.pushChannelLabel || '已开启';
+  const WECHAT_SCREEN_PASSIVE = ['loading', 'install', 'enable', 'waiting', 'login-intro', 'pair-intro', 'error'];
+  const WECHAT_CHANNEL_NAMES = { ntfy: 'ntfy', wxpusher: 'WxPusher', wecom: '企业微信' };
+
+  function wcNewRequestId() {
+    try {
+      if (window.crypto && typeof window.crypto.randomUUID === 'function') return 'uu-' + window.crypto.randomUUID();
+    } catch {
+      /* use the fallback below */
+    }
+    return 'uu-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 14);
+  }
+
+  function wcTarget(overview, targetRef) {
+    const targets = overview && Array.isArray(overview.targets) ? overview.targets : [];
+    return targets.find(function (target) {
+      return target && target.targetRef === targetRef;
+    }) || null;
+  }
+
+  function wcIsCurrent(overview, targetRef) {
+    return Boolean(overview && overview.ready && overview.binding && overview.binding.targetRef === targetRef);
+  }
+
+  function wcHeading(title, lead) {
     return (
-      '<div class="uu-setup-complete">' +
-      '<span class="uu-setup-complete-icon" aria-hidden="true">✓</span>' +
-      '<h3 class="uu-setup-complete-title" tabindex="-1">全部就绪，带猫出门吧</h3>' +
-      '<p class="uu-setup-lead">' +
-      (wechat
-        ? '手机已经连上，猫猫的提醒会通过 WeChat Personal Connector 发到你的微信。以后打开 Clowder 就能直接用，不需要重复设置。'
-        : '手机已经连上，猫猫的提醒也会发到你的手机。以后打开 Clowder 就能直接用，不需要重复设置。') +
-      '</p></div>' +
-      '<div class="uu-setup-status">' +
-      statusRow({
-        state: 'ok',
-        icon: '✓',
-        label: 'UU 远程电脑端',
-        detail: '已安装并运行' + (status.uuVersion ? ' · v' + status.uuVersion : ''),
-        badge: '就绪',
-      }) +
-      statusRow({
-        state: 'ok',
-        icon: '✓',
-        label: '手机连接',
-        detail: 'UU 虚拟屏已经连接',
-        badge: '已连接',
-      }) +
-      statusRow({
-        state: 'ok',
-        icon: '✓',
-        label: channel,
-        detail: channelDetail,
-        badge: '已开启',
-      }) +
-      '</div>' +
-      note('', '猫猫只在需要你拍板、@你或长任务完成时提醒，日常聊天不会刷屏。')
+      '<h3 class="uu-setup-heading" tabindex="-1">' +
+      esc(title) +
+      '</h3>' +
+      (lead ? '<p class="uu-setup-lead">' + esc(lead) + '</p>' : '')
     );
   }
 
-  function renderConfigured() {
+  function wcNotes() {
+    const w = state.wechat;
+    let html = '';
+    if (w.error) html += note('bad', esc(w.error), null, ' data-uu-setup-wechat-error="1"');
+    if (w.notice) html += note(w.screen === 'pending' ? 'warn' : 'ok', esc(w.notice));
+    return html;
+  }
+
+  function wcOtherChannelNote(overview) {
+    if (!overview || !overview.otherChannel) return '';
     const status = state.status || {};
-    const wechat = status.pushChannel === 'wechat-personal';
-    const label = status.pushChannelLabel || (wechat ? '微信个人连接器' : '手机通知');
-    const busyTest = state.busy === 'push-test';
-    const notes = [];
-    if (state.testNotice) {
-      notes.push(note('ok', safeText(state.testNotice)));
+    const name =
+      (status.pushChannel === overview.otherChannel && status.pushChannelLabel) ||
+      WECHAT_CHANNEL_NAMES[overview.otherChannel] ||
+      overview.otherChannel;
+    return note('', '当前还在使用 <strong>' + esc(name) + '</strong> 接收提醒。在下面的测试被确认之前，原来的通知方式保持不变。');
+  }
+
+  function wcDefaultScreen(overview, intent) {
+    const o = overview || {};
+    if (!o.known) return 'error';
+    if (intent === 'manage' && o.inUse) return o.ready ? 'active' : 'paused';
+    if (o.inUse && o.ready && intent !== 'change') return 'active';
+    if (o.inUse && o.binding && o.binding.state === 'paused') return 'paused';
+    if (!o.installed) return 'install';
+    if (!o.enabled) return 'enable';
+    if (!o.running) return 'waiting';
+    if (o.needsUpdate || o.capability === 'unsupported') return 'update';
+    if (o.capability !== 'supported') return 'error';
+    if (!o.loggedIn) return 'login-intro';
+    const targets = Array.isArray(o.targets) ? o.targets : [];
+    if (targets.length === 0) return 'pair-intro';
+    if (targets.length === 1) {
+      state.wechat.selectedTarget = targets[0].targetRef;
+      return 'ready';
     }
-    if (state.testError) {
-      notes.push(note('bad', safeText(state.testError)));
-    }
-    if (state.wechatNotice) {
-      notes.push(note('ok', safeText(state.wechatNotice)));
-    }
-    if (!status.uuSessionActive) {
-      notes.push(note('warn', '手机还没有连接。连接 UU 后，猫猫的提醒会正常发出。'));
-    }
+    state.wechat.selectedTarget = '';
+    return 'choose';
+  }
+
+  function wcStoredSelection(overview) {
+    const selected = wcTarget(overview, state.wechat.selectedTarget);
+    return selected && selected.targetRef ? state.wechat.selectedTarget : '';
+  }
+
+  function wcTimingLabel(timing) {
+    return timing === 'always' ? '始终提醒' : '离开电脑时提醒';
+  }
+
+  function wcEventsLabel(preferences) {
+    const labels = [];
+    if (preferences && preferences.confirmations !== false) labels.push('需要确认');
+    if (preferences && preferences.mentions !== false) labels.push('@ 我');
+    if (preferences && preferences.done !== false) labels.push('长任务完成');
+    return labels.length ? labels.join(' · ') : '未选择提醒事件';
+  }
+
+  function wcMessagePreview(test) {
     return (
-      '<span class="uu-setup-pill">' + (wechat ? '微信个人连接器已开启' : '当前通道：' + esc(label)) + '</span>' +
-      '<h3 class="uu-setup-heading" tabindex="-1">' +
-      (wechat ? '猫猫找你时，微信会响' : '手机通知已经开启') +
-      '</h3>' +
-      '<p class="uu-setup-lead">' +
-      (wechat
-        ? '猫猫需要你拍板、@你或长任务完成时，会通过 WeChat Personal Connector 发到你已绑定的微信会话。'
-        : '当前使用 <strong>' + esc(label) + '</strong> 接收提醒。也可以改用 WeChat Personal Connector，直接在你已有的微信里接收提醒。') +
-      '</p>' +
-      '<div class="uu-setup-card-panel">' +
-      statusRow({
-        state: 'ok',
-        icon: '✓',
-        label: wechat ? '微信个人连接器' : '手机通知',
-        detail: wechat ? 'WeChat Personal Connector · 微信会话已绑定' : label,
-        badge: '已开启',
-      }) +
-      '<div class="uu-setup-actions">' +
-      button(busyTest ? '正在发送测试…' : '发送测试通知', 'send-current-test', {
-        disabled: busyTest || state.saveBusy,
-      }) +
-      button(wechat ? '更换通知会话' : '改用微信个人连接器', 'switch-wechat-form', {
-        quiet: wechat,
-        primary: !wechat,
-        disabled: busyTest || state.saveBusy,
-      }) +
-      '</div>' +
-      notes.join('') +
+      '<div class="uu-setup-wechat-message">' +
+      '<div class="uu-setup-wechat-message-label">测试消息</div>' +
+      '<strong>UU 远程</strong>' +
+      '<p>这是一条测试提醒。<br>请回到 Clowder 确认是否收到。</p>' +
+      '<div class="uu-setup-wechat-code">核对码：<b>' +
+      esc(test && test.code ? test.code : '••••') +
+      '</b></div>' +
       '</div>'
     );
   }
 
-  function renderWechatForm() {
-    const status = state.status || {};
-    const personal = status.wechatPersonal || {};
-    const configured = Boolean(status.pushConfigured);
-    const phase = state.wechatPhase;
-    const sending = phase === 'sending';
-    const sent = phase === 'sent';
-    const saving = state.saveBusy;
-    const threads = Array.isArray(personal.threads) ? personal.threads : [];
-    const selectedId = selectedWechatThreadId(personal);
-    const changingThread =
-      configured && state.wechatFormForced && status.pushChannel === 'wechat-personal';
-    const notes = [];
-    if (state.wechatError) {
-      notes.push(note('bad', safeText(state.wechatError), null, ' data-uu-setup-wechat-error="1"'));
+  function renderWechatScreen(screen) {
+    const w = state.wechat;
+    const overview = w.overview || {};
+    const notes = wcNotes();
+    if (screen === 'loading') {
+      return (
+        wcHeading('正在检查微信连接…', '') +
+        '<div class="uu-setup-wechat-loading" aria-hidden="true"><span></span><span></span><span></span></div>'
+      );
     }
-    if (sent && state.wechatNotice) {
-      notes.push(note('ok', safeText(state.wechatNotice)));
-    }
-    const replaceNote =
-      configured && state.wechatFormForced
-        ? note(
-            'warn',
-            changingThread
-              ? '保存后会更换微信通知会话；提醒会发到选中的新会话。'
-              : '保存后会替换当前的通知通道' +
-                  (status.pushChannelLabel ? '（当前：' + esc(status.pushChannelLabel) + '）' : '') +
-                  '。',
-          )
-        : '';
-    const refreshButton = button('重新检测', 'refresh-status', {
-      small: true,
-      disabled: sending || saving,
-    });
-    let controls = '';
-    if (!personal.known) {
-      controls =
-        note('warn', '暂时无法读取 WeChat Personal Connector 状态。请确认插件已安装并启用，然后重新检测。') +
+    if (screen === 'install') {
+      return (
+        wcHeading('先安装微信连接器', '它负责连接微信并收发消息。安装并启用后，回到这里继续，向导会保留你的进度。') +
+        note('', '在 Clowder「设置 → 插件」中安装并启用 <strong>WeChat Personal Connector</strong>。安装完成后，可以在新标签页中继续，回来再点「重新检查」。') +
         '<div class="uu-setup-actions">' +
-        refreshButton +
-        '</div>';
-    } else if (!personal.installed) {
-      controls =
-        note('warn', '还没有安装 WeChat Personal Connector。') +
-        '<p class="uu-setup-hint">打开 Clowder「设置 → 插件」安装并启用 <strong>WeChat Personal Connector</strong>，按它的说明用微信扫码登录，然后回来点「重新检测」。</p>' +
-        '<div class="uu-setup-actions">' +
-        refreshButton +
-        '</div>';
-    } else if (!personal.enabled) {
-      controls =
-        note('warn', 'WeChat Personal Connector 已安装，但还没有启用。') +
-        '<p class="uu-setup-hint">打开 Clowder「设置 → 插件」启用它，必要时在它的设置里用微信扫码登录；完成后回来点「重新检测」。</p>' +
-        '<div class="uu-setup-actions">' +
-        refreshButton +
-        '</div>';
-    } else if (!personal.configReady) {
-      controls =
-        note('warn', 'WeChat Personal Connector 还没有完成微信登录。') +
-        '<p class="uu-setup-hint">打开它的插件设置，用微信扫码登录并启用，然后回来点「重新检测」。</p>' +
-        '<div class="uu-setup-actions">' +
-        refreshButton +
-        '</div>';
-    } else if (threads.length === 0) {
-      controls =
-        note('warn', '已经连上连接器，但还没有绑定微信会话。') +
-        '<p class="uu-setup-hint">现在用你的微信给 WeChat Personal Connector 发一条消息。收到后这里会自动出现「微信通知会话」，再把提醒发到你的微信。</p>' +
-        '<div class="uu-setup-actions">' +
-        refreshButton +
+        externalButton('打开插件设置', '/settings?s=plugins', { primary: true }) +
+        button('安装好了，重新检查', 'wechat-refresh', { quiet: true }) +
         '</div>' +
-        note('', '正在等待微信绑定；留在此页面即可，检测到会话后会自动更新。');
-    } else {
-      const options = threads
-        .map(function (thread) {
+        notes
+      );
+    }
+    if (screen === 'enable') {
+      return (
+        wcHeading('启用微信连接器', '已经安装好了。请在插件设置里启用 WeChat Personal Connector，然后回来继续。') +
+        '<div class="uu-setup-actions">' +
+        externalButton('打开插件设置', '/settings?s=plugins', { primary: true }) +
+        button('启用好了，重新检查', 'wechat-refresh', { quiet: true }) +
+        '</div>' +
+        notes
+      );
+    }
+    if (screen === 'waiting') {
+      return (
+        wcHeading('正在等待微信连接器就绪', '连接器正在启动。等它就绪后，这里会自动继续；也可以手动重新检查。') +
+        '<div class="uu-setup-actions">' + button('重新检查', 'wechat-refresh', { primary: true }) + '</div>' +
+        notes
+      );
+    }
+    if (screen === 'update') {
+      return (
+        wcHeading('需要更新微信连接器', '当前版本还不能安全地确认接收微信。请先更新 WeChat Personal Connector，再回来继续。') +
+        note('warn', '暂时没有兼容的新版本时，请稍后再试。也可以先使用其他通知方式。') +
+        '<div class="uu-setup-actions">' +
+        externalButton('打开插件设置更新', '/settings?s=plugins', { primary: true }) +
+        button('更新好了，重新检查', 'wechat-refresh', { quiet: true }) +
+        '</div>' +
+        notes
+      );
+    }
+    if (screen === 'error') {
+      return (
+        wcHeading('暂时无法检查微信连接', overview.inspectionError || '没有读到微信连接状态。请确认连接器已安装并启用，稍后再试。') +
+        note('warn', '在确认可用之前，不会把提醒发到不确定的地方。') +
+        '<div class="uu-setup-actions">' + button('重新检查', 'wechat-refresh', { primary: true }) + '</div>' +
+        notes
+      );
+    }
+    if (screen === 'login-intro') {
+      return (
+        wcHeading('用微信扫码登录', '微信连接器需要登录一个微信连接，才能把提醒发给你。不会要求你的微信账号密码。') +
+        note('', '扫码后还需要在要接收提醒的微信里发送一次绑定口令；完成后会发测试提醒，由你确认是否收到。') +
+        '<div class="uu-setup-actions">' + button(w.busy ? '正在获取二维码…' : '用微信扫一扫', 'wechat-login-start', { primary: true, disabled: Boolean(w.busy) }) + '</div>' +
+        notes
+      );
+    }
+    if (screen === 'qr') {
+      return (
+        wcHeading('用微信扫一扫', '扫码后，请在手机上确认登录。登录完成后会自动继续。') +
+        '<div class="uu-setup-wechat-qr"><img alt="微信登录二维码" src="' + esc(w.qrDataUrl) + '"></div>' +
+        note('', w.loginStatus === 'scanned' ? '已扫码，请在手机上确认登录。' : '正在等待扫码…') +
+        '<div class="uu-setup-actions">' +
+        button('换一张二维码', 'wechat-login-start', { quiet: true, disabled: Boolean(w.busy) }) +
+        '</div>' +
+        notes
+      );
+    }
+    if (screen === 'qr-expired') {
+      return (
+        wcHeading('二维码已过期', '为了安全，旧二维码已经不能登录。刷新后会显示一张新的二维码。') +
+        '<div class="uu-setup-actions">' + button('刷新二维码', 'wechat-login-start', { primary: true, disabled: Boolean(w.busy) }) + '</div>' +
+        notes
+      );
+    }
+    if (screen === 'pair-intro') {
+      return (
+        wcHeading('告诉猫猫发到哪里', '用要接收提醒的微信，给刚刚登录的微信连接发一条私聊消息。不要发到群聊。') +
+        note('', '为了保证不会发错人，需要你在微信里发送一个一次性的绑定口令。这条口令只会用于配对，不会唤醒猫猫。') +
+        '<div class="uu-setup-actions">' + button('获取绑定口令', 'wechat-pair-start', { primary: true, disabled: Boolean(w.busy) }) + '</div>' +
+        notes
+      );
+    }
+    if (screen === 'pairing') {
+      const pairing = w.pairing || {};
+      return (
+        wcHeading('在微信里发送口令', '请在要接收提醒的微信私聊中发送下面这条消息。口令 5 分钟内有效，发送后这里会自动继续。') +
+        '<div class="uu-setup-wechat-pairing" role="group" aria-label="绑定口令">绑定 <strong>' + esc(pairing.code || '••••••') + '</strong></div>' +
+        note('', '只会接受你在这个微信里发送的这一次配对，不会把普通聊天当作接收对象。') +
+        '<div class="uu-setup-actions">' +
+        button('换一个新口令', 'wechat-pair-start', { quiet: true, disabled: Boolean(w.busy) }) +
+        '</div>' +
+        notes
+      );
+    }
+    if (screen === 'pair-expired') {
+      return (
+        wcHeading('口令已过期', '绑定口令失效了。重新获取一个新口令，再在微信里发送一次即可。') +
+        '<div class="uu-setup-actions">' + button('重新获取口令', 'wechat-pair-start', { primary: true, disabled: Boolean(w.busy) }) + '</div>' +
+        notes
+      );
+    }
+    if (screen === 'choose') {
+      const targets = Array.isArray(overview.targets) ? overview.targets : [];
+      const selected = wcStoredSelection(overview);
+      const choices = targets
+        .map(function (target) {
           return (
-            '<option value="' +
-            esc(thread.threadId) +
+            '<label class="uu-setup-wechat-choice">' +
+            '<input type="radio" name="uu-wechat-target" data-uu-setup-wechat-target value="' +
+            esc(target.targetRef) +
             '"' +
-            (thread.threadId === selectedId ? ' selected' : '') +
+            (target.targetRef === selected ? ' checked' : '') +
+            (target.available ? '' : ' disabled') +
             '>' +
-            esc(thread.title) +
-            '</option>'
+            '<span><strong>' + esc(target.label) + '</strong><small>' +
+            (target.available ? '微信私聊' : '暂时不可用') +
+            '</small></span></label>'
           );
         })
         .join('');
-      const actions = sent
-        ? button(saving ? '正在保存…' : '我收到了，开启微信提醒', 'confirm-wechat', {
-            primary: true,
-            disabled: saving || sending,
-          }) +
-          button('重新发送测试', 'resend-wechat-test', {
-            quiet: true,
-            disabled: saving || sending,
-          })
-        : button(sending ? '正在发送测试…' : '发送测试提醒', 'send-wechat-test', {
-            primary: true,
-            disabled: sending || saving || !selectedId,
-          });
-      controls =
-        '<label class="uu-setup-field">' +
-        '<span class="uu-setup-label">通知发到这条微信会话</span>' +
-        '<select class="uu-setup-input" data-uu-setup-wechat-thread' +
-        (sending || saving ? ' disabled' : '') +
-        '>' +
-        options +
-        '</select>' +
-        '</label>' +
-        '<p class="uu-setup-hint">WeChat Personal Connector 会把提醒转发到对应的微信聊天。建议单独用一条微信会话接收通知，避免和日常聊天混在一起。</p>' +
+      return (
+        wcHeading('提醒发到哪个微信？', '选一个你要用来接收提醒的微信。选好后会先发测试提醒，确认收到才会开启。') +
+        wcOtherChannelNote(overview) +
+        '<fieldset class="uu-setup-wechat-choices"><legend class="uu-setup-label">选择接收微信</legend>' +
+        choices +
+        '</fieldset>' +
         '<div class="uu-setup-actions">' +
-        actions +
-        '</div>';
-      controls += '<div class="uu-setup-actions">' + refreshButton + '</div>';
+        '<button class="uu-setup-btn uu-setup-btn-primary" type="button" data-uu-setup-action="wechat-select-confirm"' +
+        (selected ? '' : ' disabled') +
+        '>使用这个微信</button>' +
+        button('连接其他微信', 'wechat-pair-intro', { quiet: true, disabled: Boolean(w.busy) }) +
+        '</div>' +
+        (overview.inUse && overview.ready ? '<div class="uu-setup-wechat-links">' + button('取消更换', 'wechat-cancel-change', { quiet: true }) + '</div>' : '') +
+        notes
+      );
     }
-
-    return (
-      '<span class="uu-setup-pill">推荐 · 用已有的微信接收</span>' +
-      '<h3 class="uu-setup-heading" tabindex="-1">' +
-      (changingThread
-        ? '更换微信通知会话'
-        : configured && state.wechatFormForced
-          ? '改用微信个人连接器'
-          : '用微信接收猫猫提醒') +
-      '</h3>' +
-      '<p class="uu-setup-lead">通过 <strong>WeChat Personal Connector</strong>，猫猫的提醒会发到你的微信；不需要额外注册推送服务，也没有每日 5 条额度。需要先让连接器绑定一条微信会话。</p>' +
-      replaceNote +
-      '<div class="uu-setup-card-panel">' +
-      controls +
-      '</div>' +
-      '<div class="uu-setup-form">' +
-      notes.join('') +
-      '</div>'
-    );
+    if (screen === 'ready') {
+      const target = wcTarget(overview, w.selectedTarget);
+      const current = wcIsCurrent(overview, w.selectedTarget);
+      if (!target) {
+        return renderWechatScreen('choose');
+      }
+      const sending = w.busy === 'sending';
+      return (
+        wcHeading(current ? '测试这条微信提醒' : '已找到你的微信', '先发一条测试提醒。确认收到后，再开启自动提醒。') +
+        wcOtherChannelNote(overview) +
+        '<div class="uu-setup-card-panel"><div class="uu-setup-wechat-target"><strong>' +
+        esc(target.label) +
+        '</strong><small>微信私聊</small></div>' +
+        (target.available ? '' : note('warn', '这个微信暂时不可用。请用这个微信给连接器发一条私聊，然后重新检查。')) +
+        '</div>' +
+        '<div class="uu-setup-actions">' +
+        button(sending ? '正在发送测试…' : '发送测试提醒', 'wechat-send-test', { primary: true, disabled: sending || !target.available }) +
+        '</div>' +
+        '<div class="uu-setup-wechat-links">' +
+        (overview.inUse && overview.ready && target.targetRef !== overview.binding.targetRef
+          ? button('取消更换', 'wechat-cancel-change', { quiet: true, disabled: sending })
+          : '') +
+        button(target.targetRef === overview.binding.targetRef ? '换一个微信' : '更换微信', 'wechat-change', { quiet: true, disabled: sending }) +
+        '</div>' +
+        notes
+      );
+    }
+    if (screen === 'sent') {
+      const test = w.test || {};
+      const current = wcIsCurrent(overview, test.targetRef);
+      const replacing = overview.inUse && overview.ready && !current;
+      const busy = Boolean(w.busy);
+      const unknown = test.state === 'unknown';
+      return (
+        wcHeading('微信里收到这条消息了吗？', '已向 ' + (test.targetLabel || '这个微信') + ' 提交测试，请核对消息末尾的数字。') +
+        wcMessagePreview(test) +
+        (unknown
+          ? note('warn', '微信服务没有返回确认，消息可能已经送达。只有你真的看到了这条消息，才点下面确认。')
+          : '') +
+        '<div class="uu-setup-actions">' +
+        button(
+          w.busy === 'confirming'
+            ? '正在确认…'
+            : current
+              ? '收到了'
+              : replacing
+                ? '收到了，换成这个微信'
+                : '收到了，开启提醒',
+          'wechat-test-received',
+          { primary: true, disabled: busy },
+        ) +
+        '</div>' +
+        '<div class="uu-setup-wechat-links">' +
+        button('没收到，帮我检查', 'wechat-check', { quiet: true, disabled: busy }) +
+        button('重新发送', 'wechat-resend-test', { quiet: true, disabled: busy }) +
+        '</div>' +
+        notes
+      );
+    }
+    if (screen === 'check') {
+      return (
+        wcHeading(w.checkTitle || '帮你检查这条测试', w.checkNote || '') +
+        '<div class="uu-setup-actions">' +
+        button('再发一条测试', 'wechat-resend-test', { primary: true, disabled: Boolean(w.busy) }) +
+        '</div>' +
+        '<div class="uu-setup-wechat-links">' +
+        button('返回刚才的核对', 'wechat-back-to-sent', { quiet: true, disabled: Boolean(w.busy) }) +
+        button('更换微信', 'wechat-change', { quiet: true, disabled: Boolean(w.busy) }) +
+        button('重新检查连接', 'wechat-refresh', { quiet: true, disabled: Boolean(w.busy) }) +
+        '</div>' +
+        notes
+      );
+    }
+    if (screen === 'retry-send') {
+      return (
+        wcHeading('暂时无法确认测试是否发出', '刚才的网络请求没有得到结果。检查发送结果不会把同一条测试重复发出。') +
+        '<div class="uu-setup-actions">' +
+        button(w.busy ? '正在检查…' : '检查测试结果', 'wechat-send-retry', { primary: true, disabled: Boolean(w.busy) }) +
+        '</div>' +
+        '<div class="uu-setup-wechat-links">' +
+        button('换一个微信', 'wechat-change', { quiet: true, disabled: Boolean(w.busy) }) +
+        '</div>' +
+        notes
+      );
+    }
+    if (screen === 'pending') {
+      return (
+        wcHeading('还在确认是否保存成功', '保存请求已经提交，正在核对实际设置。不用再发测试消息，也不用重复点击。') +
+        note('', '只有读到新的设置后才会显示成功。如果设置没有变化，原来的提醒方式不会被当作已经更换。') +
+        '<div class="uu-setup-actions">' +
+        button(w.busy ? '正在检查保存结果…' : '重新检查保存结果', 'wechat-recheck-save', { primary: true, disabled: Boolean(w.busy) }) +
+        '</div>' +
+        '<div class="uu-setup-wechat-links">' +
+        button('刷新当前设置', 'wechat-refresh', { quiet: true, disabled: Boolean(w.busy) }) +
+        '</div>' +
+        notes
+      );
+    }
+    if (screen === 'active') {
+      const preferences = overview.preferences || {};
+      const busy = Boolean(w.busy);
+      return (
+        wcHeading('微信提醒已开启', '接收微信：' + (overview.binding.label || '微信私聊')) +
+        note('', '自动提醒按下面设置发送。屏幕亮着且已解锁时默认不打扰；手动测试不受影响。') +
+        '<div class="uu-setup-card-panel uu-setup-wechat-summary">' +
+        '<div class="uu-setup-wechat-summary-row"><span>什么时候提醒</span><strong>' + esc(wcTimingLabel(preferences.timing)) + '</strong></div>' +
+        '<div class="uu-setup-wechat-summary-row"><span>提醒哪些事</span><strong>' + esc(wcEventsLabel(preferences)) + '</strong></div>' +
+        '</div>' +
+        (overview.timingKnown === false
+          ? note('warn', '暂时无法检测屏幕是否锁定，自动提醒会按「始终提醒」发送。修复后会自动恢复按屏幕状态判断。')
+          : '') +
+        '<div class="uu-setup-actions">' +
+        button('调整提醒设置', 'wechat-manage-prefs', { primary: true, disabled: busy }) +
+        '</div>' +
+        '<div class="uu-setup-wechat-links">' +
+        button('测试提醒', 'wechat-test-current', { quiet: true, disabled: busy }) +
+        button('更换微信', 'wechat-change', { quiet: true, disabled: busy }) +
+        button('关闭提醒', 'wechat-close', { quiet: true, disabled: busy }) +
+        '</div>' +
+        notes
+      );
+    }
+    if (screen === 'preferences') {
+      const draft = w.draft || {};
+      return (
+        wcHeading('提醒设置', '测试提醒不受影响。') +
+        '<div class="uu-setup-wechat-prefs">' +
+        '<fieldset><legend class="uu-setup-label">什么时候提醒我？</legend>' +
+        '<label class="uu-setup-wechat-pref"><input type="radio" name="uu-wechat-timing" data-uu-setup-wechat-timing value="leaving"' +
+        (draft.timing !== 'always' ? ' checked' : '') +
+        '><span><strong>离开电脑时提醒</strong><small>任一屏幕亮着且已解锁时，不自动打扰。</small></span></label>' +
+        '<label class="uu-setup-wechat-pref"><input type="radio" name="uu-wechat-timing" data-uu-setup-wechat-timing value="always"' +
+        (draft.timing === 'always' ? ' checked' : '') +
+        '><span><strong>始终提醒</strong><small>电脑使用中也会发送自动提醒。</small></span></label>' +
+        '</fieldset>' +
+        '<fieldset><legend class="uu-setup-label">提醒哪些事？至少保留一项。</legend>' +
+        '<label class="uu-setup-wechat-pref"><input type="checkbox" data-uu-setup-wechat-event="confirmations"' +
+        (draft.confirmations !== false ? ' checked' : '') +
+        '><span><strong>猫猫需要我确认</strong><small>待审批、需要回答的问题。</small></span></label>' +
+        '<label class="uu-setup-wechat-pref"><input type="checkbox" data-uu-setup-wechat-event="mentions"' +
+        (draft.mentions !== false ? ' checked' : '') +
+        '><span><strong>猫猫 @ 我</strong></span></label>' +
+        '<label class="uu-setup-wechat-pref"><input type="checkbox" data-uu-setup-wechat-event="done"' +
+        (draft.done !== false ? ' checked' : '') +
+        '><span><strong>长任务完成</strong><small>普通聊天不会触发。</small></span></label>' +
+        '</fieldset></div>' +
+        '<div class="uu-setup-actions">' +
+        button(w.busy ? '正在保存…' : '保存设置', 'wechat-save-prefs', { primary: true, disabled: Boolean(w.busy) }) +
+        button('取消', 'wechat-cancel-prefs', { quiet: true, disabled: Boolean(w.busy) }) +
+        '</div>' +
+        notes
+      );
+    }
+    if (screen === 'close-confirm') {
+      return (
+        wcHeading('关闭微信提醒？', '只停止带猫出门的自动提醒，不会退出微信，也不会断开手机远控。') +
+        '<div class="uu-setup-actions">' +
+        button(w.busy ? '正在关闭…' : '确认关闭', 'wechat-close-confirm', { primary: true, disabled: Boolean(w.busy) }) +
+        button('取消', 'wechat-close-cancel', { quiet: true, disabled: Boolean(w.busy) }) +
+        '</div>' +
+        notes
+      );
+    }
+    if (screen === 'paused') {
+      const binding = overview.binding || {};
+      const reason = binding.reason || 'temporarily_unavailable';
+      const loginReason = reason === 'needs_login';
+      const temporary = reason === 'temporarily_unavailable' || reason === 'connector_stopped';
+      return (
+        wcHeading('微信提醒已暂停', binding.message || '原来的提醒设置暂时不能使用。') +
+        '<div class="uu-setup-card-panel"><div class="uu-setup-wechat-target"><strong>' +
+        esc(binding.label || '原来的接收微信') +
+        '</strong><small>暂停期间不会自动发提醒</small></div></div>' +
+        note('warn', '不会自动改发到其他微信。重新确认接收对象并测试后，才会恢复。') +
+        '<div class="uu-setup-actions">' +
+        button(loginReason ? '重新扫码登录' : temporary ? '重新检查' : '重新选择微信', loginReason ? 'wechat-login-intro' : temporary ? 'wechat-refresh' : 'wechat-change', { primary: true, disabled: Boolean(w.busy) }) +
+        '</div>' +
+        (temporary ? '' : '<div class="uu-setup-wechat-links">' + button('更换微信', 'wechat-change', { quiet: true, disabled: Boolean(w.busy) }) + '</div>') +
+        '<div class="uu-setup-wechat-links">' + button('关闭提醒', 'wechat-close', { quiet: true, disabled: Boolean(w.busy) }) + '</div>' +
+        notes
+      );
+    }
+    return renderWechatScreen('loading');
   }
 
   function renderStepThree() {
-    const view = wechatView();
-    if (view === 'completion') return renderCompletion();
-    if (view === 'configured') return renderConfigured();
-    return renderWechatForm();
+    return '<div class="uu-setup-wechat">' + renderWechatScreen(state.wechat.screen) + '<div class="uu-setup-live" role="status" aria-live="polite">' + esc(state.wechat.announce) + '</div></div>';
   }
 
   function renderFooter() {
@@ -936,46 +1122,24 @@
         '<span class="uu-setup-foot-note">' +
         (status.uuSessionActive
           ? hasPush
-            ? '已检测到手机连接，下一步可以查看或改用微信通知。'
-            : '已检测到手机连接，继续设置微信通知。'
-          : '还没连接也可以先继续设置通知。') +
+            ? '已检测到手机连接，下一步可以查看微信提醒。'
+            : '已检测到手机连接，下一步设置微信提醒。'
+          : '手机还没连接也可以先设置微信提醒。') +
         '</span>' +
         '<div class="uu-setup-foot-actions">' +
         button('上一步', 'prev', { quiet: true }) +
-        button(hasPush ? '下一步：通知设置' : '下一步：开启微信通知', 'next', { primary: true }) +
+        button('下一步：微信提醒', 'next', { primary: true }) +
         '</div></div>'
       );
     }
-    const view = wechatView();
-    if (view === 'completion') {
-      return (
-        '<div class="uu-setup-foot">' +
-        '<span class="uu-setup-foot-note">以后点左侧「带猫出门」可重新打开这个向导。</span>' +
-        '<div class="uu-setup-foot-actions">' +
-        button('检查设置', 'review', { quiet: true }) +
-        button('开始使用', 'finish', { primary: true }) +
-        '</div></div>'
-      );
-    }
-    if (view === 'configured') {
-      return (
-        '<div class="uu-setup-foot">' +
-        '<span class="uu-setup-foot-note">可在插件设置里更换通知方式或关闭通知。</span>' +
-        '<div class="uu-setup-foot-actions">' +
-        button('上一步', 'prev', { quiet: true }) +
-        button('完成', 'finish', { primary: true }) +
-        '</div></div>'
-      );
-    }
-    const configured = Boolean(status.pushConfigured);
+    const overview = state.wechat.overview;
+    const active = state.wechat.screen === 'active' && overview && overview.ready;
     return (
       '<div class="uu-setup-foot">' +
-      '<span class="uu-setup-foot-note">通知只发送待办、@你和长任务完成，不会刷屏。</span>' +
+      '<span class="uu-setup-foot-note">手机远控和微信提醒可单独使用。</span>' +
       '<div class="uu-setup-foot-actions">' +
       button('上一步', 'prev', { quiet: true }) +
-      (configured && state.wechatFormForced
-        ? button('返回已开启的通知', 'cancel-wechat-form', { quiet: true })
-        : button('暂不开启，先开始使用', 'skip-wechat', { quiet: true })) +
+      (active ? button('完成', 'finish', { primary: true }) : button('稍后设置', 'skip-wechat', { quiet: true })) +
       '</div></div>'
     );
   }
@@ -1040,9 +1204,13 @@
     const scrollTop = oldBody && opts.preserveScroll !== false ? oldBody.scrollTop : 0;
     const step = currentStep();
     overlay.innerHTML =
-      '<div class="uu-setup-card" role="dialog" aria-modal="true" aria-labelledby="uu-setup-title" tabindex="-1">' +
+      '<div class="uu-setup-card' +
+      (step === 3 ? ' uu-setup-card--wechat' : '') +
+      '" role="dialog" aria-modal="true" aria-labelledby="uu-setup-title" tabindex="-1">' +
       renderHeader() +
-      '<div class="uu-setup-body">' +
+      '<div class="uu-setup-body"' +
+      (step === 3 ? ' data-wechat="1"' : '') +
+      '>' +
       (step === 1 ? renderStepOne() : step === 2 ? renderStepTwo() : renderStepThree()) +
       '</div>' +
       renderFooter() +
@@ -1097,13 +1265,21 @@
     event.stopPropagation();
     const target = event.target;
     if (!target || typeof target.closest !== 'function') return;
-    if (!target.matches('[data-uu-setup-wechat-thread]')) return;
-    state.wechatThreadId = target.value || '';
-    state.wechatPhase = 'idle';
-    state.wechatError = '';
-    state.wechatNotice = '';
-    state.wechatTestedThread = '';
-    render({ preserveScroll: true, focusToken: 'heading' });
+    const w = state.wechat;
+    if (target.matches('[data-uu-setup-wechat-target]')) {
+      w.selectedTarget = target.value || '';
+      const next = state.overlay && state.overlay.querySelector('[data-uu-setup-action="wechat-select-confirm"]');
+      if (next) next.disabled = !w.selectedTarget;
+      return;
+    }
+    if (target.matches('[data-uu-setup-wechat-timing]') && w.draft) {
+      w.draft.timing = target.value === 'always' ? 'always' : 'leaving';
+      return;
+    }
+    const eventKey = target.getAttribute && target.getAttribute('data-uu-setup-wechat-event');
+    if (eventKey && w.draft) {
+      w.draft[eventKey] = Boolean(target.checked);
+    }
   }
 
   function onOverlayKeydown(event) {
@@ -1157,6 +1333,243 @@
     }, POLL_MS);
   }
 
+  function stopWechatPoll() {
+    const w = state.wechat;
+    if (w.pollTimer) {
+      clearInterval(w.pollTimer);
+      w.pollTimer = null;
+    }
+    w.pollToken += 1;
+    w.pollBusy = false;
+  }
+
+  function resetWechatUi() {
+    stopWechatPoll();
+    const w = state.wechat;
+    w.seq += 1;
+    w.overview = null;
+    w.screen = 'loading';
+    w.intent = 'onboard';
+    w.selectedTarget = '';
+    w.requestId = '';
+    w.test = null;
+    w.qrDataUrl = '';
+    w.loginStatus = 'waiting';
+    w.pairing = null;
+    w.draft = null;
+    w.pendingTarget = '';
+    w.pendingMode = 'on';
+    w.pendingPrefs = null;
+    w.notice = '';
+    w.error = '';
+    w.checkTitle = '';
+    w.checkNote = '';
+    w.busy = '';
+    w.loading = false;
+    w.announce = '';
+  }
+
+  async function loadWechat(options) {
+    const opts = options || {};
+    const w = state.wechat;
+    const seq = ++w.seq;
+    if (opts.resetScreen) {
+      w.screen = 'loading';
+      w.error = '';
+      w.notice = '';
+      w.selectedTarget = '';
+      w.test = null;
+      w.requestId = '';
+      w.checkTitle = '';
+      w.checkNote = '';
+    }
+    if (opts.showLoading !== false) {
+      w.loading = true;
+      render({ preserveScroll: true });
+    }
+    try {
+      const overview = await pluginRpc('onboarding-wechat-inspect', {});
+      if (seq !== w.seq || !state.open) return null;
+      w.overview = overview || {};
+      w.loading = false;
+      w.error = '';
+      if (opts.resetScreen) {
+        w.screen = wcDefaultScreen(w.overview, w.intent);
+      } else if (w.screen === 'active' && !w.overview.ready) {
+        w.screen = w.overview.inUse ? 'paused' : wcDefaultScreen(w.overview, w.intent);
+      } else if (WECHAT_SCREEN_PASSIVE.indexOf(w.screen) !== -1 || w.screen === 'paused') {
+        const next = wcDefaultScreen(w.overview, w.intent);
+        if (next !== w.screen) w.screen = next;
+      }
+      if (w.screen === 'ready') {
+        const selected = wcTarget(w.overview, w.selectedTarget);
+        if (!selected) w.screen = wcDefaultScreen(w.overview, w.intent);
+      }
+      render({ preserveScroll: true });
+      return w.overview;
+    } catch (error) {
+      if (seq !== w.seq || !state.open) return null;
+      w.loading = false;
+      w.error = friendlyError(error);
+      if (opts.resetScreen) w.screen = 'error';
+      render({ preserveScroll: true });
+      return null;
+    }
+  }
+
+  function enterWechatStep() {
+    stopWechatPoll();
+    const w = state.wechat;
+    w.seq += 1;
+    w.intent = state.status && state.status.pushChannel === 'wechat-personal' ? 'manage' : 'onboard';
+    w.overview =
+      state.status && state.status.wechatPersonal && typeof state.status.wechatPersonal === 'object'
+        ? state.status.wechatPersonal
+        : null;
+    w.screen = 'loading';
+    w.selectedTarget = '';
+    w.requestId = '';
+    w.test = null;
+    w.qrDataUrl = '';
+    w.loginStatus = 'waiting';
+    w.pairing = null;
+    w.draft = null;
+    w.pendingTarget = '';
+    w.pendingMode = 'on';
+    w.pendingPrefs = null;
+    w.notice = '';
+    w.error = '';
+    w.checkTitle = '';
+    w.checkNote = '';
+    w.busy = '';
+    w.loading = true;
+    w.announce = '';
+    render({ focusToken: 'heading' });
+    void loadWechat({ resetScreen: true, showLoading: true });
+  }
+
+  async function finishWechatLogin() {
+    stopWechatPoll();
+    const w = state.wechat;
+    const seq = ++w.seq;
+    w.busy = 'login-finish';
+    w.loading = true;
+    w.screen = 'loading';
+    w.error = '';
+    w.announce = '微信登录成功，正在继续…';
+    render({ preserveScroll: true });
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      if (attempt > 0) await delay(450);
+      if (seq !== w.seq || !state.open) return;
+      try {
+        const overview = await pluginRpc('onboarding-wechat-inspect', {});
+        if (seq !== w.seq || !state.open) return;
+        if (overview && overview.loggedIn) {
+          w.overview = overview;
+          w.busy = '';
+          w.loading = false;
+          w.intent = 'onboard';
+          w.screen = wcDefaultScreen(overview, 'onboard');
+          w.announce = '微信登录成功';
+          render({ focusToken: 'heading' });
+          return;
+        }
+      } catch {
+        /* the next attempt can recover after the connector reloads */
+      }
+    }
+    w.busy = '';
+    w.loading = false;
+    w.screen = 'error';
+    w.error = '微信登录已完成，但暂时没有读到连接状态。请重新检查。';
+    render({ focusToken: 'heading' });
+  }
+
+  async function pollWechatLogin(token) {
+    const w = state.wechat;
+    if (!state.open || w.screen !== 'qr' || w.pollBusy || token !== w.pollToken) return;
+    w.pollBusy = true;
+    try {
+      const result = await pluginRpc('onboarding-wechat-login-poll', {});
+      if (!state.open || token !== w.pollToken || w.screen !== 'qr') return;
+      if (result && result.state === 'confirmed') {
+        await finishWechatLogin();
+      } else if (result && result.state === 'expired') {
+        stopWechatPoll();
+        w.screen = 'qr-expired';
+        w.announce = '二维码已过期，请刷新二维码。';
+        render({ focusToken: 'heading' });
+      } else if (result && result.state === 'failed') {
+        stopWechatPoll();
+        w.error = result.message || '暂时无法完成微信登录，请刷新二维码重试。';
+        render({ preserveScroll: true });
+      } else if (result && result.state !== w.loginStatus) {
+        w.loginStatus = result.state;
+        if (result.state === 'scanned') w.announce = '已扫码，请在手机上确认登录。';
+        render({ preserveScroll: true });
+      }
+    } catch (error) {
+      if (state.open && token === w.pollToken && w.screen === 'qr') {
+        w.error = '暂时无法确认扫码状态，请稍后重试。';
+        render({ preserveScroll: true });
+      }
+    } finally {
+      w.pollBusy = false;
+    }
+  }
+
+  function startWechatLoginPoll() {
+    stopWechatPoll();
+    const token = state.wechat.pollToken;
+    state.wechat.pollTimer = setInterval(function () {
+      void pollWechatLogin(token);
+    }, 2000);
+  }
+
+  async function pollWechatPairing(token) {
+    const w = state.wechat;
+    if (!state.open || w.screen !== 'pairing' || !w.pairing || w.pollBusy || token !== w.pollToken) return;
+    w.pollBusy = true;
+    try {
+      const result = await pluginRpc('onboarding-wechat-pair-poll', { pairingId: w.pairing.pairingId });
+      if (!state.open || token !== w.pollToken || w.screen !== 'pairing') return;
+      if (result && result.state === 'paired' && result.targetRef) {
+        stopWechatPoll();
+        w.selectedTarget = result.targetRef;
+        w.test = null;
+        w.requestId = '';
+        w.error = '';
+        w.notice = '';
+        await loadWechat({ resetScreen: false });
+        if (!state.open) return;
+        w.selectedTarget = result.targetRef;
+        w.screen = 'ready';
+        w.announce = '已找到你的微信，可以发送测试提醒。';
+        render({ focusToken: 'heading' });
+      } else if (result && result.state === 'expired') {
+        stopWechatPoll();
+        w.screen = 'pair-expired';
+        w.announce = '绑定口令已过期。';
+        render({ focusToken: 'heading' });
+      }
+    } catch (error) {
+      if (state.open && token === w.pollToken && w.screen === 'pairing') {
+        w.error = '暂时无法确认绑定状态，请稍后重试。';
+        render({ preserveScroll: true });
+      }
+    } finally {
+      w.pollBusy = false;
+    }
+  }
+
+  function startWechatPairingPoll() {
+    stopWechatPoll();
+    const token = state.wechat.pollToken;
+    state.wechat.pollTimer = setInterval(function () {
+      void pollWechatPairing(token);
+    }, 2000);
+  }
+
   function maybeAutoAdvance(status, previous) {
     if (!state.open || state.step !== 2 || !status || !status.uuSessionActive) return;
     if (previous && previous.uuSessionActive) return;
@@ -1165,7 +1578,7 @@
       state.advanceTimer = null;
       if (state.open && state.step === 2 && state.status && state.status.uuSessionActive) {
         state.step = 3;
-        render({ focusToken: 'heading' });
+        enterWechatStep();
       }
     }, 900);
   }
@@ -1173,7 +1586,9 @@
   async function pollStatus() {
     if (!state.open || state.pollInFlight || state.busy || state.saveBusy) return;
     if (state.step === 3) {
-      if (wechatView() !== 'form' || state.wechatPhase !== 'idle') return;
+      const w = state.wechat;
+      if (w.busy || w.loading) return;
+      if (!['install', 'enable', 'waiting', 'login-intro', 'pair-intro', 'error', 'paused'].includes(w.screen)) return;
     } else if (state.step !== 1 && state.step !== 2) {
       return;
     }
@@ -1184,10 +1599,13 @@
       const previous = state.status;
       const changed = JSON.stringify(status) !== JSON.stringify(previous);
       state.status = status;
-      syncWechatThreadSelection(status);
       state.statusError = '';
       if (changed) {
-        render({ preserveScroll: true });
+        if (state.step === 3) {
+          await loadWechat({ resetScreen: false, showLoading: false });
+        } else {
+          render({ preserveScroll: true });
+        }
         maybeAutoAdvance(status, previous);
       }
     } catch (error) {
@@ -1221,12 +1639,7 @@
     state.statusError = '';
     state.actionError = '';
     state.busy = '';
-    state.wechatThreadId = '';
-    state.wechatPhase = 'idle';
-    state.wechatError = '';
-    state.wechatNotice = '';
-    state.wechatTestedThread = '';
-    state.wechatFormForced = false;
+    resetWechatUi();
     state.reviewing = false;
     state.testNotice = '';
     state.testError = '';
@@ -1249,19 +1662,29 @@
       const status = await fetchStatus({ force: true });
       if (session !== state.session || !state.open) return;
       state.status = status;
-      syncWechatThreadSelection(status);
       state.statusLoading = false;
       state.statusError = '';
       if (state.step === 0) {
         state.step = status.currentStep >= 1 && status.currentStep <= 3 ? Number(status.currentStep) : 1;
       }
-      render();
       startPolling();
+      if (state.step === 3) {
+        state.wechat.overview = status.wechatPersonal || null;
+        enterWechatStep();
+      } else {
+        render();
+      }
     } catch (error) {
       if (session !== state.session || !state.open) return;
       state.statusLoading = false;
       state.statusError = friendlyError(error);
-      render();
+      if (state.step === 3) {
+        state.wechat.screen = 'loading';
+        state.wechat.error = '';
+        void loadWechat({ resetScreen: true, showLoading: true });
+      } else {
+        render();
+      }
     }
   }
 
@@ -1270,6 +1693,7 @@
     state.session += 1;
     state.open = false;
     stopPolling();
+    resetWechatUi();
     clearAdvanceTimer();
     if (state.autoTimer) {
       clearTimeout(state.autoTimer);
@@ -1308,12 +1732,15 @@
       const status = await fetchStatus({ force: true });
       if (session !== state.session || !state.open) return;
       state.status = status;
-      syncWechatThreadSelection(status);
       state.busy = '';
       state.statusError = '';
       state.statusLoading = false;
       if (!state.pollTimer) startPolling();
-      render();
+      if (state.step === 3) {
+        await handleWechatRefresh();
+      } else {
+        render();
+      }
       maybeAutoAdvance(status, previous);
     } catch (error) {
       if (session !== state.session || !state.open) return;
@@ -1342,7 +1769,6 @@
           const status = await fetchStatus({ force: attempt === 0 });
           if (session !== state.session || !state.open) return;
           state.status = status;
-          syncWechatThreadSelection(status);
           state.statusError = '';
           render();
           if (status.uuRunning) break;
@@ -1358,199 +1784,626 @@
     }
   }
 
-  async function handleSendWechatTest() {
-    if (state.wechatPhase === 'sending' || state.saveBusy) return;
-    const personal = state.status && state.status.wechatPersonal;
-    const threadId = selectedWechatThreadId(personal);
-    if (!personal || personal.ready !== true || !threadId) {
-      state.wechatPhase = 'idle';
-      state.wechatError = '请先启用 WeChat Personal Connector 并绑定微信会话。';
-      render({ focusToken: 'heading' });
-      return;
-    }
-    state.wechatThreadId = threadId;
-    state.wechatPhase = 'sending';
-    state.wechatError = '';
-    state.wechatNotice = '';
-    render({ focusToken: 'action:send-wechat-test:' });
-    const session = state.session;
+  function wcFriendlyError(error) {
+    let message = friendlyError(error);
+    if (/needs_login|登录已失效|重新扫码/.test(message)) return '微信登录已失效，请重新扫码。';
+    if (/auth_changed|登录已变化/.test(message)) return '微信登录已变化，请重新选择接收微信并测试。';
+    if (/target_missing|接收微信已失效/.test(message)) return '接收微信已失效，请重新选择。';
+    if (/not_confirmed|尚未通过测试/.test(message)) return '接收微信还没有通过测试确认。';
+    if (/temporarily_unavailable|暂时无法连接/.test(message)) return '暂时无法连接这个微信，请稍后重试。';
+    if (/test_expired|test_invalid|测试已过期|测试已失效/.test(message)) return '这条测试已失效，请重新发送测试提醒。';
+    if (/needs_update|not declared|版本过旧/.test(message)) return '微信连接器需要更新，请更新后再试。';
+    if (/Action failed:/.test(message)) return '微信提醒操作没有完成，请稍后重试。';
+    return message || '微信提醒操作没有完成，请稍后重试。';
+  }
+
+  function wcAmbiguousSaveError(error) {
+    const status = Number(error && error.status ? error.status : 0);
+    if (status >= 400 && status < 500) return false;
+    if (status >= 500) return true;
+    const message = String(error && error.message ? error.message : '');
+    return /Failed to fetch|NetworkError|fetch failed|Load failed|无法连接本机 Clowder|timed out|timeout|超时|连接.*失败|未响应|socket|ECONN|没有返回/i.test(
+      message,
+    );
+  }
+
+  async function handleWechatRefresh() {
+    const w = state.wechat;
+    if (w.busy || w.loading) return;
+    stopWechatPoll();
+    w.loading = true;
+    w.error = '';
+    w.notice = '';
+    w.selectedTarget = '';
+    w.test = null;
+    w.requestId = '';
+    w.draft = null;
+    w.checkTitle = '';
+    w.checkNote = '';
+    w.screen = 'loading';
+    render({ preserveScroll: true });
+    await loadWechat({ resetScreen: true, showLoading: false });
+  }
+
+  async function handleWechatLoginStart() {
+    const w = state.wechat;
+    if (w.busy) return;
+    stopWechatPoll();
+    const seq = ++w.seq;
+    w.busy = 'login';
+    w.error = '';
+    w.notice = '';
+    w.qrDataUrl = '';
+    w.loginStatus = 'waiting';
+    w.screen = 'loading';
+    w.loading = true;
+    render({ preserveScroll: true });
     try {
-      const result = await pluginRpc('onboarding-test-wechat-personal', { threadId });
-      if (session !== state.session || !state.open) return;
-      state.wechatTestedThread = threadId;
-      state.wechatPhase = 'sent';
-      state.wechatNotice =
-        (result && typeof result.message === 'string' && result.message) ||
-        '测试提醒已提交到微信个人连接器会话。请在微信里确认是否收到，收到后再开启提醒。';
-      render({ focusToken: 'action:confirm-wechat:' });
+      const result = await pluginRpc('onboarding-wechat-login-start', {});
+      if (seq !== w.seq || !state.open) return;
+      w.qrDataUrl = result && typeof result.qrDataUrl === 'string' ? result.qrDataUrl : '';
+      if (!w.qrDataUrl) throw new Error('没有获取到登录二维码，请稍后重试。');
+      w.loginStatus = 'waiting';
+      w.screen = 'qr';
+      w.busy = '';
+      w.loading = false;
+      w.announce = '请用微信扫描二维码，并在手机上确认登录。';
+      render({ focusToken: 'heading' });
+      startWechatLoginPoll();
     } catch (error) {
-      if (session !== state.session || !state.open) return;
-      state.wechatPhase = 'idle';
-      state.wechatError = friendlyError(error);
+      if (seq !== w.seq || !state.open) return;
+      w.busy = '';
+      w.loading = false;
+      w.screen = 'login-intro';
+      w.error = wcFriendlyError(error);
       render({ focusToken: 'heading' });
     }
   }
 
-  function optimisticWechatStatus(previous) {
-    const base = previous || {};
-    const personal = base.wechatPersonal
-      ? { ...base.wechatPersonal, selectedThreadId: state.wechatThreadId, ready: true }
-      : null;
-    const steps = { ...(base.steps || {}), wechat: true };
-    const allComplete = Boolean(base.uuRunning && base.uuSessionActive);
-    return {
-      ...base,
-      pushConfigured: true,
-      wechatConfigured: true,
-      pushChannel: 'wechat-personal',
-      pushChannelLabel: '微信个人连接器',
-      wechatPersonal: personal,
-      steps,
-      allComplete,
-      currentStep: 3,
-    };
-  }
-
-  async function waitForWechatStatus(session, attempts) {
-    for (let attempt = 0; attempt < attempts; attempt += 1) {
-      await delay(700);
-      if (session !== state.session || !state.open) return null;
-      try {
-        const status = await pluginRpc('onboarding-status', {});
-        if (!status || typeof status !== 'object') continue;
-        if (status.pushConfigured && status.pushChannel === 'wechat-personal') return status;
-      } catch {
-        /* the restarted runtime may take a moment to answer */
+  async function handleWechatPairStart() {
+    const w = state.wechat;
+    if (w.busy) return;
+    stopWechatPoll();
+    const seq = ++w.seq;
+    w.busy = 'pair';
+    w.error = '';
+    w.notice = '';
+    render({ preserveScroll: true });
+    try {
+      const result = await pluginRpc('onboarding-wechat-pair-start', {});
+      if (seq !== w.seq || !state.open) return;
+      if (!result || typeof result.code !== 'string' || typeof result.pairingId !== 'string') {
+        throw new Error('没有获取到绑定口令，请稍后重试。');
       }
+      w.pairing = result;
+      w.screen = 'pairing';
+      w.busy = '';
+      w.announce = '请在微信里发送绑定口令。';
+      render({ focusToken: 'heading' });
+      startWechatPairingPoll();
+    } catch (error) {
+      if (seq !== w.seq || !state.open) return;
+      w.busy = '';
+      w.screen = w.pairing ? 'pairing' : 'pair-intro';
+      w.error = wcFriendlyError(error);
+      render({ preserveScroll: true });
     }
-    return null;
   }
 
-  async function handleConfirmWechat() {
-    if (state.saveBusy) return;
-    const personal = state.status && state.status.wechatPersonal;
-    const threadId = selectedWechatThreadId(personal);
-    if (state.wechatPhase !== 'sent' || !threadId || threadId !== state.wechatTestedThread) {
-      state.wechatPhase = 'idle';
-      state.wechatError = '请先发送一条测试提醒，并在微信收到后确认。';
+  function handleWechatChange() {
+    const w = state.wechat;
+    if (w.busy) return;
+    const overview = w.overview || {};
+    stopWechatPoll();
+    w.intent = 'change';
+    w.error = '';
+    w.notice = '';
+    w.test = null;
+    w.requestId = '';
+    w.selectedTarget = '';
+    w.screen = Array.isArray(overview.targets) && overview.targets.length > 0 ? 'choose' : 'pair-intro';
+    w.announce = '选择接收微信。';
+    render({ focusToken: 'heading' });
+  }
+
+  function handleWechatPairIntro() {
+    const w = state.wechat;
+    if (w.busy) return;
+    stopWechatPoll();
+    w.error = '';
+    w.notice = '';
+    w.test = null;
+    w.requestId = '';
+    w.screen = 'pair-intro';
+    render({ focusToken: 'heading' });
+  }
+
+  async function handleWechatCancelChange() {
+    const w = state.wechat;
+    if (w.busy) return;
+    stopWechatPoll();
+    const overview = w.overview || {};
+    w.error = '';
+    w.notice = '';
+    w.test = null;
+    w.requestId = '';
+    w.selectedTarget = '';
+    w.draft = null;
+    w.intent = overview.inUse ? 'manage' : 'onboard';
+    w.screen = wcDefaultScreen(overview, w.intent);
+    render({ focusToken: 'heading' });
+  }
+
+  function handleWechatSelectConfirm() {
+    const w = state.wechat;
+    if (w.busy) return;
+    const overview = w.overview || {};
+    const target = wcTarget(overview, w.selectedTarget);
+    if (!target) {
+      w.error = '请先选择一个接收微信。';
+      render({ preserveScroll: true });
+      return;
+    }
+    if (!target.available) {
+      w.error = '这个微信暂时不可用。请用这个微信给连接器发一条私聊，然后重新检查。';
+      render({ preserveScroll: true });
+      return;
+    }
+    w.error = '';
+    w.notice = '';
+    w.test = null;
+    w.requestId = '';
+    w.screen = 'ready';
+    w.announce = '已选择 ' + target.label + '，可以发送测试提醒。';
+    render({ focusToken: 'heading' });
+  }
+
+  async function handleWechatSendTest(forceNewRequest) {
+    const w = state.wechat;
+    if (w.busy) return;
+    const overview = w.overview || {};
+    const target = wcTarget(overview, w.selectedTarget);
+    if (!target) {
+      w.screen = 'choose';
+      w.error = '请先选择一个接收微信。';
       render({ focusToken: 'heading' });
       return;
     }
-    state.wechatThreadId = threadId;
-    state.saveBusy = true;
-    state.wechatError = '';
-    state.reviewing = true;
-    render({ focusToken: 'action:confirm-wechat:' });
-    const session = state.session;
+    if (!target.available) {
+      w.screen = 'ready';
+      w.error = '这个微信暂时不可用。请用这个微信给连接器发一条私聊，然后重新检查。';
+      render({ preserveScroll: true });
+      return;
+    }
+    if (forceNewRequest !== false || !w.requestId) w.requestId = wcNewRequestId();
+    const generation = target.generation || overview.generation || '';
+    const seq = ++w.seq;
+    w.busy = 'sending';
+    w.error = '';
+    w.notice = '';
+    w.test = null;
+    w.screen = 'ready';
+    render({ preserveScroll: true });
     try {
-      let lastError = null;
-      let saved = false;
-      for (let attempt = 0; attempt < 2 && !saved; attempt += 1) {
-        try {
-          const detail = await requestHost(PLUGIN_PATH, { method: 'GET' });
-          const plugin = detail && detail.plugin ? detail.plugin : null;
-          const expectedRevision =
-            plugin && Number.isInteger(plugin.lifecycleRevision) ? plugin.lifecycleRevision : null;
-          if (!Number.isInteger(expectedRevision)) {
-            throw new Error('无法读取插件版本状态，请刷新后重试');
-          }
-          await requestHost(CONFIG_PATH, {
-            method: 'POST',
-            body: {
-              expectedRevision,
-              updates: [
-                { key: 'pushChannel', value: 'wechat-personal' },
-                { key: 'wechatThread', value: threadId },
-              ],
-            },
-          });
-          saved = true;
-        } catch (error) {
-          lastError = error;
-          if (error && error.status === 409 && attempt === 0) {
-            await delay(300);
-            continue;
-          }
-          break;
-        }
-      }
-      if (!saved) throw lastError || new Error('保存微信通知配置失败');
-      if (session !== state.session || !state.open) return;
-      state.saveBusy = false;
-      state.wechatPhase = 'saved';
-      state.wechatNotice = '微信提醒已开启。';
-      state.wechatTestedThread = '';
-      state.wechatFormForced = false;
-      state.reviewing = false;
-      state.status = optimisticWechatStatus(state.status);
-      render({ focusToken: 'heading' });
-      const latest = await waitForWechatStatus(session, 8);
-      if (session !== state.session || !state.open) return;
-      if (latest) state.status = latest;
-      syncWechatThreadSelection(state.status);
-      writeSetupRecord({
-        autoShown: true,
-        notificationsAt: Date.now(),
-        ...(state.status && state.status.allComplete ? { completedAt: Date.now() } : {}),
+      const result = await pluginRpc('onboarding-wechat-test', {
+        targetRef: target.targetRef,
+        generation,
+        requestId: w.requestId,
       });
-      render({ focusToken: 'heading' });
-    } catch (error) {
-      if (session !== state.session || !state.open) return;
-      state.saveBusy = false;
-      state.wechatPhase = 'sent';
-      state.wechatError = friendlyError(error);
-      if (/无法读取插件版本状态/.test(state.wechatError)) {
-        state.wechatError = '保存失败：' + state.wechatError;
+      if (seq !== w.seq || !state.open) return;
+      w.busy = '';
+      if (result && (result.state === 'accepted' || result.state === 'unknown')) {
+        w.test = {
+          testId: result.testId,
+          code: result.code,
+          state: result.state,
+          targetRef: target.targetRef,
+          targetLabel: target.label,
+          generation,
+          requestId: w.requestId,
+          expiresAt: result.expiresAt,
+        };
+        w.screen = 'sent';
+        w.announce =
+          result.state === 'accepted'
+            ? '测试提醒已提交给微信，请核对消息。'
+            : '暂时无法确认测试是否已发出，请核对微信消息。';
+        render({ focusToken: 'heading' });
+      } else if (result && result.state === 'sending') {
+        w.screen = 'retry-send';
+        w.notice = '测试还在发送，可以稍后检查结果。';
+        render({ focusToken: 'heading' });
+      } else {
+        w.error =
+          result && result.reason === 'needs_login'
+            ? '微信登录已失效，请重新扫码。'
+            : '测试提醒没有发出。请检查微信连接后重试。';
+        w.screen = 'ready';
+        render({ focusToken: 'heading' });
       }
-      render({ focusToken: 'action:confirm-wechat:' });
+    } catch (error) {
+      if (seq !== w.seq || !state.open) return;
+      w.busy = '';
+      w.error = wcFriendlyError(error);
+      w.screen = 'retry-send';
+      render({ focusToken: 'heading' });
     }
   }
 
-  async function handleSendCurrentTest() {
-    if (state.busy) return;
-    state.busy = 'push-test';
-    state.testError = '';
-    state.testNotice = '';
-    state.wechatNotice = '';
-    render();
-    const session = state.session;
+  async function handleWechatTestReceived() {
+    const w = state.wechat;
+    if (w.busy) return;
+    const test = w.test;
+    if (!test || !test.testId) {
+      w.error = '请先发送一条测试提醒，收到后再确认。';
+      w.screen = 'ready';
+      render({ focusToken: 'heading' });
+      return;
+    }
+    const overview = w.overview || {};
+    const seq = ++w.seq;
+    w.error = '';
+    w.notice = '';
+    w.busy = 'confirming';
+    render({ preserveScroll: true });
+    if (wcIsCurrent(overview, test.targetRef)) {
+      // Re-testing the already active recipient changes no configuration.
+      w.busy = '';
+      w.test = null;
+      w.intent = 'manage';
+      await loadWechat({ resetScreen: true });
+      return;
+    }
+    const preferences = w.draft || overview.preferences || {};
     try {
-      const result = await pluginRpc('onboarding-test-current', {});
-      if (session !== state.session || !state.open) return;
-      state.busy = '';
-      state.testNotice =
-        (result && typeof result.message === 'string' && result.message) || '测试通知已发送，请查看通知。';
+      const result = await pluginRpc('onboarding-wechat-confirm', {
+        testId: test.testId,
+        targetRef: test.targetRef,
+        generation: test.generation,
+        preferences,
+      });
+      if (seq !== w.seq || !state.open) return;
+      w.busy = '';
+      if (result && result.state === 'saved') {
+        w.test = null;
+        w.requestId = '';
+        w.intent = 'manage';
+        await loadWechat({ resetScreen: true });
+      } else if (result && result.state === 'pending') {
+        w.screen = 'pending';
+        w.pendingTarget = test.targetRef;
+        w.pendingMode = 'on';
+        w.pendingPrefs = preferences;
+        w.notice = result.message || '保存请求已提交，正在核对实际设置。';
+        render({ focusToken: 'heading' });
+      } else if (result && result.state === 'conflict') {
+        w.screen = 'sent';
+        w.error = result.message || '设置已在别处修改，请重新检查当前设置后再保存。';
+        render({ focusToken: 'heading' });
+      } else {
+        w.screen = 'sent';
+        w.error = (result && result.message) || '没有保存成功，请重试。';
+        render({ focusToken: 'heading' });
+      }
+    } catch (error) {
+      if (seq !== w.seq || !state.open) return;
+      w.busy = '';
+      if (wcAmbiguousSaveError(error)) {
+        w.screen = 'pending';
+        w.pendingTarget = test.targetRef;
+        w.pendingMode = 'on';
+        w.pendingPrefs = preferences;
+        w.error = '';
+        w.notice = '保存结果还没有确认，正在核对实际设置。';
+        render({ focusToken: 'heading' });
+        return;
+      }
+      w.screen = 'sent';
+      w.error = wcFriendlyError(error);
+      render({ focusToken: 'heading' });
+    }
+  }
+
+  async function handleWechatCheck() {
+    const w = state.wechat;
+    if (w.busy) return;
+    const test = w.test;
+    if (!test) {
+      w.error = '没有可以检查的测试。请先发送一条测试提醒。';
+      render({ preserveScroll: true });
+      return;
+    }
+    const seq = ++w.seq;
+    w.busy = 'checking';
+    w.error = '';
+    w.notice = '';
+    render({ preserveScroll: true });
+    try {
+      const results = await Promise.all([
+        pluginRpc('onboarding-wechat-test-status', {
+          testId: test.testId,
+          targetRef: test.targetRef,
+          generation: test.generation,
+        }),
+        pluginRpc('onboarding-wechat-inspect', {}).catch(function () {
+          return null;
+        }),
+      ]);
+      if (seq !== w.seq || !state.open) return;
+      w.busy = '';
+      const status = results[0] && results[0].test ? results[0].test.state : 'missing';
+      const overview = results[1];
+      if (overview && typeof overview === 'object') w.overview = overview;
+      let title = '暂时无法确认送达';
+      let message = '没有找到这条测试的结果。可以重新发送一条测试提醒。';
+      if (overview && !overview.loggedIn) {
+        title = '微信登录已失效';
+        message = '请重新扫码登录，再发送一条测试提醒。';
+      } else if (status === 'accepted') {
+        title = '微信已受理这条测试';
+        message = '微信服务已接收这条测试，但本机还没有收到手机是否显示的送达回执。请检查对应微信；如果确实没有收到，可以再发一条测试。';
+      } else if (status === 'failed') {
+        title = '这条测试没有发出';
+        message = '微信服务没有接受这条测试。请检查连接后重新发送，或换一个接收微信。';
+      } else if (status === 'unknown') {
+        title = '暂时无法确认是否送达';
+        message = '微信服务没有返回确定结果。如果已经看到核对码，可以返回核对；否则请主动再发一条测试。';
+      } else if (status === 'expired' || status === 'superseded') {
+        title = '这条测试已失效';
+        message = '这条测试已经过期，或者你后来又发了一条新的测试。请重新发送测试提醒。';
+      } else if (status === 'sending') {
+        title = '测试还在发送';
+        message = '微信服务还在处理这条测试，请稍后返回核对或再检查一次。';
+      }
+      if (overview && overview.inUse && overview.binding && overview.binding.state === 'paused') {
+        message += ' ' + (overview.binding.message || '');
+      }
+      w.checkTitle = title;
+      w.checkNote = message;
+      w.screen = 'check';
+      w.announce = title;
       render({ focusToken: 'heading' });
     } catch (error) {
-      if (session !== state.session || !state.open) return;
-      state.busy = '';
-      state.testError = friendlyError(error);
+      if (seq !== w.seq || !state.open) return;
+      w.busy = '';
+      w.screen = 'sent';
+      w.error = wcFriendlyError(error);
       render({ focusToken: 'heading' });
     }
   }
 
-  function openWechatForm() {
-    state.wechatFormForced = true;
-    state.reviewing = true;
-    state.wechatPhase = 'idle';
-    state.wechatError = '';
-    state.wechatNotice = '';
-    state.wechatTestedThread = '';
-    state.wechatThreadId = '';
-    state.testNotice = '';
-    state.testError = '';
-    syncWechatThreadSelection(state.status);
+  function handleWechatBackToSent() {
+    const w = state.wechat;
+    if (w.busy) return;
+    if (!w.test) {
+      w.screen = 'ready';
+      render({ focusToken: 'heading' });
+      return;
+    }
+    w.error = '';
+    w.notice = '';
+    w.screen = 'sent';
     render({ focusToken: 'heading' });
   }
 
-  function cancelWechatForm() {
-    state.wechatFormForced = false;
-    state.wechatPhase = 'idle';
-    state.wechatError = '';
-    state.wechatNotice = '';
-    state.wechatTestedThread = '';
-    state.reviewing = !(state.status && state.status.allComplete);
+  async function handleWechatRecheckSave() {
+    const w = state.wechat;
+    if (w.busy) return;
+    const seq = ++w.seq;
+    w.busy = 'recheck';
+    w.error = '';
+    render({ preserveScroll: true });
+    try {
+      const result = await pluginRpc('onboarding-wechat-recheck-save', {
+        targetRef: w.pendingTarget,
+        expect: w.pendingMode || 'on',
+        ...(w.pendingPrefs ? { expectedPreferences: w.pendingPrefs } : {}),
+      });
+      if (seq !== w.seq || !state.open) return;
+      w.busy = '';
+      if (result && result.state === 'saved') {
+        const wasOff = w.pendingMode === 'off';
+        w.pendingTarget = '';
+        w.pendingMode = 'on';
+        w.pendingPrefs = null;
+        w.intent = wasOff ? 'onboard' : 'manage';
+        await loadWechat({ resetScreen: true });
+        if (wasOff) {
+          w.notice = '微信提醒已关闭。';
+          render({ preserveScroll: true });
+        }
+      } else {
+        w.error = (result && result.message) || '还没有读到新的设置，可以继续检查。';
+        render({ preserveScroll: true });
+      }
+    } catch (error) {
+      if (seq !== w.seq || !state.open) return;
+      w.busy = '';
+      if (wcAmbiguousSaveError(error)) {
+        w.screen = 'pending';
+        w.pendingMode = 'on';
+        w.pendingPrefs = {
+          timing: draft.timing === 'always' ? 'always' : 'leaving',
+          confirmations: Boolean(draft.confirmations),
+          mentions: Boolean(draft.mentions),
+          done: Boolean(draft.done),
+        };
+        w.pendingTarget =
+          (w.overview && w.overview.binding && w.overview.binding.targetRef) || '';
+        w.error = '';
+        w.notice = '保存结果还没有确认，正在核对实际设置。';
+        render({ focusToken: 'heading' });
+        return;
+      }
+      w.error = wcFriendlyError(error);
+      render({ preserveScroll: true });
+    }
+  }
+
+  function handleWechatManagePrefs() {
+    const w = state.wechat;
+    if (w.busy) return;
+    const prefs = (w.overview && w.overview.preferences) || {};
+    w.draft = {
+      timing: prefs.timing === 'always' ? 'always' : 'leaving',
+      confirmations: prefs.confirmations !== false,
+      mentions: prefs.mentions !== false,
+      done: prefs.done !== false,
+    };
+    w.error = '';
+    w.notice = '';
+    w.screen = 'preferences';
     render({ focusToken: 'heading' });
+  }
+
+  function handleWechatCancelPrefs() {
+    const w = state.wechat;
+    if (w.busy) return;
+    w.draft = null;
+    w.error = '';
+    w.notice = '';
+    w.screen = 'active';
+    render({ focusToken: 'heading' });
+  }
+
+  async function handleWechatSavePrefs() {
+    const w = state.wechat;
+    if (w.busy) return;
+    const draft = w.draft || {};
+    if (!draft.confirmations && !draft.mentions && !draft.done) {
+      w.error = '至少选择一项提醒，或返回关闭微信提醒。';
+      render({ preserveScroll: true });
+      return;
+    }
+    const seq = ++w.seq;
+    w.busy = 'saving-prefs';
+    w.error = '';
+    w.notice = '';
+    render({ preserveScroll: true });
+    try {
+      const result = await pluginRpc('onboarding-wechat-save-preferences', {
+        timing: draft.timing === 'always' ? 'always' : 'leaving',
+        confirmations: Boolean(draft.confirmations),
+        mentions: Boolean(draft.mentions),
+        done: Boolean(draft.done),
+      });
+      if (seq !== w.seq || !state.open) return;
+      w.busy = '';
+      if (result && result.state === 'saved') {
+        w.draft = null;
+        w.intent = 'manage';
+        await loadWechat({ resetScreen: true });
+      } else if (result && result.state === 'pending') {
+        w.screen = 'pending';
+        w.pendingMode = 'on';
+        w.pendingPrefs = {
+          timing: draft.timing === 'always' ? 'always' : 'leaving',
+          confirmations: Boolean(draft.confirmations),
+          mentions: Boolean(draft.mentions),
+          done: Boolean(draft.done),
+        };
+        w.pendingTarget =
+          (w.overview && w.overview.binding && w.overview.binding.targetRef) || '';
+        w.notice = result.message || '保存请求已提交，正在核对实际设置。';
+        render({ focusToken: 'heading' });
+      } else {
+        w.error = (result && result.message) || '没有保存成功，请重试。';
+        render({ preserveScroll: true });
+      }
+    } catch (error) {
+      if (seq !== w.seq || !state.open) return;
+      w.busy = '';
+      w.error = wcFriendlyError(error);
+      render({ preserveScroll: true });
+    }
+  }
+
+  function handleWechatClose() {
+    const w = state.wechat;
+    if (w.busy) return;
+    w.error = '';
+    w.notice = '';
+    w.screen = 'close-confirm';
+    render({ focusToken: 'heading' });
+  }
+
+  function handleWechatCloseCancel() {
+    const w = state.wechat;
+    if (w.busy) return;
+    w.error = '';
+    w.notice = '';
+    w.screen = 'active';
+    render({ focusToken: 'heading' });
+  }
+
+  async function handleWechatDisable() {
+    const w = state.wechat;
+    if (w.busy) return;
+    const seq = ++w.seq;
+    w.busy = 'disabling';
+    w.error = '';
+    w.notice = '';
+    render({ preserveScroll: true });
+    try {
+      const result = await pluginRpc('onboarding-wechat-disable', {});
+      if (seq !== w.seq || !state.open) return;
+      w.busy = '';
+      if (result && result.state === 'saved') {
+        w.pendingTarget = '';
+        w.pendingMode = 'on';
+        w.pendingPrefs = null;
+        w.intent = 'onboard';
+        await loadWechat({ resetScreen: true });
+        w.notice = '微信提醒已关闭。';
+        render({ preserveScroll: true });
+      } else if (result && result.state === 'pending') {
+        w.screen = 'pending';
+        w.pendingMode = 'off';
+        w.pendingTarget = '';
+        w.pendingPrefs = null;
+        w.notice = result.message || '关闭请求已提交，正在核对实际设置。';
+        render({ focusToken: 'heading' });
+      } else {
+        w.screen = 'close-confirm';
+        w.error = (result && result.message) || '没有关闭成功，请重试。';
+        render({ focusToken: 'heading' });
+      }
+    } catch (error) {
+      if (seq !== w.seq || !state.open) return;
+      w.busy = '';
+      if (wcAmbiguousSaveError(error)) {
+        w.screen = 'pending';
+        w.pendingMode = 'off';
+        w.pendingTarget = '';
+        w.pendingPrefs = null;
+        w.error = '';
+        w.notice = '关闭请求还没有确认，正在核对实际设置。';
+        render({ focusToken: 'heading' });
+        return;
+      }
+      w.screen = 'close-confirm';
+      w.error = wcFriendlyError(error);
+      render({ focusToken: 'heading' });
+    }
+  }
+
+  async function handleWechatTestCurrent() {
+    const w = state.wechat;
+    if (w.busy) return;
+    const overview = w.overview || {};
+    const targetRef = overview.binding && overview.binding.targetRef;
+    if (!targetRef || !wcTarget(overview, targetRef)) {
+      w.error = '原来的接收微信暂时不可用，请重新选择。';
+      w.screen = overview.inUse ? 'paused' : 'error';
+      render({ focusToken: 'heading' });
+      return;
+    }
+    w.selectedTarget = targetRef;
+    w.test = null;
+    w.requestId = '';
+    w.error = '';
+    w.notice = '';
+    await handleWechatSendTest(true);
   }
 
   async function handleAction(action, element) {
@@ -1561,9 +2414,11 @@
     if (action === 'goto') {
       const step = Number(element.getAttribute('data-step'));
       if (Number.isInteger(step) && step >= 1 && step <= 3) {
+        if (step !== 3 && state.step === 3) resetWechatUi();
         state.step = step;
         if (state.status && state.status.allComplete) state.reviewing = true;
-        render({ focusToken: 'heading' });
+        if (step === 3) enterWechatStep();
+        else render({ focusToken: 'heading' });
       }
       return;
     }
@@ -1571,12 +2426,14 @@
       if (state.step < 3) {
         state.step += 1;
         if (state.status && state.status.allComplete) state.reviewing = true;
-        render({ focusToken: 'heading' });
+        if (state.step === 3) enterWechatStep();
+        else render({ focusToken: 'heading' });
       }
       return;
     }
     if (action === 'prev') {
       if (state.step > 1) {
+        if (state.step === 3) resetWechatUi();
         state.step -= 1;
         if (state.status && state.status.allComplete) state.reviewing = true;
         render({ focusToken: 'heading' });
@@ -1591,30 +2448,96 @@
       await handleLaunchUu();
       return;
     }
-    if (action === 'send-wechat-test' || action === 'resend-wechat-test') {
-      await handleSendWechatTest();
+    if (action === 'wechat-refresh') {
+      await handleWechatRefresh();
       return;
     }
-    if (action === 'confirm-wechat') {
-      await handleConfirmWechat();
+    if (action === 'wechat-login-start') {
+      await handleWechatLoginStart();
       return;
     }
-    if (action === 'send-current-test') {
-      await handleSendCurrentTest();
-      return;
-    }
-    if (action === 'switch-wechat-form') {
-      openWechatForm();
-      return;
-    }
-    if (action === 'cancel-wechat-form') {
-      cancelWechatForm();
-      return;
-    }
-    if (action === 'review') {
-      state.reviewing = true;
-      state.step = 3;
+    if (action === 'wechat-login-intro') {
+      stopWechatPoll();
+      state.wechat.error = '';
+      state.wechat.notice = '';
+      state.wechat.screen = 'login-intro';
       render({ focusToken: 'heading' });
+      return;
+    }
+    if (action === 'wechat-pair-start') {
+      await handleWechatPairStart();
+      return;
+    }
+    if (action === 'wechat-pair-intro') {
+      handleWechatPairIntro();
+      return;
+    }
+    if (action === 'wechat-change') {
+      handleWechatChange();
+      return;
+    }
+    if (action === 'wechat-cancel-change') {
+      await handleWechatCancelChange();
+      return;
+    }
+    if (action === 'wechat-select-confirm') {
+      handleWechatSelectConfirm();
+      return;
+    }
+    if (action === 'wechat-send-test') {
+      await handleWechatSendTest(true);
+      return;
+    }
+    if (action === 'wechat-send-retry') {
+      await handleWechatSendTest(false);
+      return;
+    }
+    if (action === 'wechat-resend-test') {
+      await handleWechatSendTest(true);
+      return;
+    }
+    if (action === 'wechat-test-received') {
+      await handleWechatTestReceived();
+      return;
+    }
+    if (action === 'wechat-check') {
+      await handleWechatCheck();
+      return;
+    }
+    if (action === 'wechat-back-to-sent') {
+      handleWechatBackToSent();
+      return;
+    }
+    if (action === 'wechat-recheck-save') {
+      await handleWechatRecheckSave();
+      return;
+    }
+    if (action === 'wechat-manage-prefs') {
+      handleWechatManagePrefs();
+      return;
+    }
+    if (action === 'wechat-cancel-prefs') {
+      handleWechatCancelPrefs();
+      return;
+    }
+    if (action === 'wechat-save-prefs') {
+      await handleWechatSavePrefs();
+      return;
+    }
+    if (action === 'wechat-close') {
+      handleWechatClose();
+      return;
+    }
+    if (action === 'wechat-close-cancel') {
+      handleWechatCloseCancel();
+      return;
+    }
+    if (action === 'wechat-close-confirm') {
+      await handleWechatDisable();
+      return;
+    }
+    if (action === 'wechat-test-current') {
+      await handleWechatTestCurrent();
       return;
     }
     if (action === 'finish' || action === 'skip-wechat') {
@@ -1717,9 +2640,12 @@
         open: state.open,
         step: state.step,
         status: state.status,
-        wechatThreadId: state.wechatThreadId,
-        wechatPhase: state.wechatPhase,
-        wechatError: state.wechatError,
+        wechatScreen: state.wechat.screen,
+        wechatOverview: state.wechat.overview,
+        wechatIntent: state.wechat.intent,
+        wechatError: state.wechat.error,
+        wechatBusy: state.wechat.busy,
+        wechatTest: state.wechat.test,
       };
     },
   };
