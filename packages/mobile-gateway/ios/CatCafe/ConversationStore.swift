@@ -208,6 +208,15 @@ final class ConversationStore {
 
     private var client: GatewayClient? { app?.client }
 
+    /// Unpaired, or paired to another Mac (`AppModel` lets this store go). From now on it reaches neither the
+    /// gateway, the disk nor the app: a send, a picture being prepared or a draft save still on its way from before
+    /// ends here, and cannot change the new pairing's drafts, outbox or conversations (the same ids can exist there).
+    func release() {
+        app = nil
+        routingTask?.cancel()
+        draftSaveTask?.cancel()
+    }
+
     private static func pendingDraftKey(_ id: String) -> String { "draft-pending-\(id)" }
     private static func picturesKey(_ id: String) -> String { "pictures-\(id)" }
 

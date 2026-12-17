@@ -257,9 +257,17 @@ public final class GatewayClient: @unchecked Sendable {
     public func media(_ src: String) async throws -> MediaCache.Media {
         let (segments, query) = Self.split(src)
         let (data, response) = try await perform("GET", path: segments, query: query)
-        let cache = (response.value(forHTTPHeaderField: "Cache-Control") ?? "").lowercased()
-        let lasting = cache.contains("max-age=") && !cache.contains("no-cache") && !cache.contains("no-store")
-        return MediaCache.Media(data: data, lasting: lasting)
+        return MediaCache.Media(data: data, keepFor: Self.keepFor(response.value(forHTTPHeaderField: "Cache-Control")))
+    }
+
+    /// How long a `Cache-Control` lets the phone keep what came with it: its `max-age` in seconds, unless it says
+    /// `no-cache` or `no-store` (or nothing, or 0).
+    static func keepFor(_ cacheControl: String?) -> TimeInterval? {
+        let directives = (cacheControl ?? "").lowercased().split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard !directives.contains("no-cache"), !directives.contains("no-store") else { return nil }
+        let seconds = directives.lazy.compactMap { $0.hasPrefix("max-age=") ? TimeInterval($0.dropFirst("max-age=".count)) : nil }.first
+        guard let seconds, seconds > 0 else { return nil }
+        return seconds
     }
 
     private static func split(_ relativePath: String) -> (path: [String], query: [URLQueryItem]) {

@@ -322,7 +322,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       mediaReads.push(req.url ?? '');
       const file = state.media?.get(req.url ?? '');
       if (!file) return json(res, 404, { error: 'not found' });
-      res.writeHead(file.status ?? 200, { 'content-type': file.type, ...(file.noLength ? {} : { 'content-length': String(file.body.length) }) });
+      res.writeHead(file.status ?? 200, { 'content-type': file.type, ...(file.noLength ? {} : { 'content-length': String(file.body.length) }), ...(file.cache ? { 'cache-control': file.cache } : {}) });
       res.end(file.body);
       return;
     }

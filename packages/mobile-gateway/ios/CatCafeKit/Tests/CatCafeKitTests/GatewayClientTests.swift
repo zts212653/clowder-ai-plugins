@@ -105,9 +105,9 @@ final class GatewayClientTests: XCTestCase {
         let upload = try await client().media("/v1/media?u=%2Fuploads%2Fa.png")
         let workspace = try await client().media("/v1/media?u=%2Fapi%2Fworkspace%2Ffile%2Fraw%3Fpath%3Da.jpg")
         let unsaid = try await client().media("/v1/media?u=%2Fuploads%2Fb.png")
-        XCTAssertEqual(upload, MediaCache.Media(data: Data("png bytes".utf8), lasting: true))
-        XCTAssertEqual(workspace, MediaCache.Media(data: Data("jpeg bytes".utf8), lasting: false))
-        XCTAssertEqual(unsaid.lasting, false, "kept only when the gateway says so")
+        XCTAssertEqual(upload, MediaCache.Media(data: Data("png bytes".utf8), keepFor: 86400))
+        XCTAssertEqual(workspace, MediaCache.Media(data: Data("jpeg bytes".utf8), keepFor: nil))
+        XCTAssertNil(unsaid.keepFor, "kept only when the gateway says so")
         let sent = StubProtocol.recorded[0]
         XCTAssertEqual(sent.path, "/v1/media")
         XCTAssertEqual(sent.query, "u=/uploads/a.png")
@@ -115,6 +115,16 @@ final class GatewayClientTests: XCTestCase {
         XCTAssertEqual(StubProtocol.recorded[1].query, "u=/api/workspace/file/raw?path=a.jpg")
     }
 
+
+    func testKeptAsLongAsMaxAgeSaysAndNeverWhenNoStoreOrNoCacheSaysSo() {
+        XCTAssertEqual(GatewayClient.keepFor("private, max-age=86400"), 86400)
+        XCTAssertEqual(GatewayClient.keepFor("Private, Max-Age=600"), 600)
+        XCTAssertNil(GatewayClient.keepFor("private, no-store"), "a work: it can be withdrawn")
+        XCTAssertNil(GatewayClient.keepFor("private, no-cache"))
+        XCTAssertNil(GatewayClient.keepFor("max-age=600, no-store"), "the stricter word wins")
+        XCTAssertNil(GatewayClient.keepFor("public, max-age=0"))
+        XCTAssertNil(GatewayClient.keepFor(nil))
+    }
     func testASendCarriesTheCatsItsLineShowedWhenGiven() async throws {
         StubProtocol.answer(status: 202, body: #"{"clientId":"c2","messageId":"m2","draftRevision":null}"#)
         _ = try await client().send("thread_demo", clientId: "c2", text: "@gemini-neon @codex61-sol 看看", expectTo: ["gemini-neon", "codex61-sol"])

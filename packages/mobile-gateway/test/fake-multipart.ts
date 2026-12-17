@@ -16,6 +16,8 @@ export interface FakeFile {
   readonly body: Buffer;
   /** Sent without a content-length (chunked), so only the bytes say how large it is. */
   readonly noLength?: boolean;
+  /** The host's Cache-Control, when it sends one (cat-cafe sends `private, no-store` for work media). */
+  readonly cache?: string;
 }
 
 /**

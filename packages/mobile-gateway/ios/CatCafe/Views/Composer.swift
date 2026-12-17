@@ -123,6 +123,12 @@ struct ComposerBar: View {
                 for item in items {
                     if let data = try? await item.loadTransferable(type: Data.self),
                        let picture = await ComposerPicture.prepare(data) {
+                        #if DEBUG
+                        // UI tests only (PictureFlowTests): a slow Photos read, so the Mac can be switched meanwhile.
+                        if let ms = ProcessInfo.processInfo.environment["CATCAFE_PREPARE_DELAY_MS"].flatMap(Int.init) {
+                            try? await Task.sleep(for: .milliseconds(ms))
+                        }
+                        #endif
                         onPick?(picture)
                     }
                     preparing -= 1
@@ -162,6 +168,9 @@ struct ComposerBar: View {
                         .fill(Palette.surface2)
                         .frame(width: 60, height: 60)
                         .overlay(ProgressView().controlSize(.small))
+                        .accessibilityElement()
+                        .accessibilityLabel("正在准备图片")
+                        .accessibilityIdentifier("composerPreparing")
                 }
             }
             .padding(.top, 8)

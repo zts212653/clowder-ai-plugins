@@ -11,26 +11,7 @@ final class PictureFlowTests: XCTestCase {
     private let main = "thread_demo_main"
 
     func testPicturesShowOpenAndSend() throws {
-        let env = ProcessInfo.processInfo.environment
-        guard let link = env["CATCAFE_PAIR_LINK"], !link.isEmpty else {
-            throw XCTSkip("Start DevMock/mock_gateway.py and pass TEST_RUNNER_CATCAFE_PAIR_LINK.")
-        }
-        continueAfterFailure = false
-        mock = try XCTUnwrap(MockGateway(link: link), "the pair link names the mock")
-        app = XCUIApplication()
-        app.launch()
-
-        let field = element("pairLinkField")
-        if field.waitForExistence(timeout: 6) {
-            field.tap()
-            field.typeText(link)
-            app.buttons["pairConnect"].tap()
-        }
-        let mainLine = element("star-\(main)")
-        if !mainLine.waitForExistence(timeout: 20) { shot("p00-no-main-line") }
-        must(mainLine, 1)
-        mainLine.tap()
-        must(element("composerField"), 10)
+        _ = try start()
 
         // 1. A cat's pictures: two side by side under their title, then one alone at its own shape.
         XCTAssertNotNil(mock.call("POST", "/dev/pictures", body: ["conversationId": main]))
@@ -112,6 +93,113 @@ final class PictureFlowTests: XCTestCase {
         }
         let lastImages = try XCTUnwrap(lastSends.first?.body?["images"] as? [[String: Any]])
         XCTAssertEqual(lastImages.count, 4, "the four kept across the relaunch")
+    }
+
+    /// Unpaired and paired again (the same Mac: the same conversation ids) while a picture send of before is
+    /// still on its way: its late "not sent" must not touch the new pairing. The send of the new pairing stays in
+    /// its outbox (so it survives the app being closed), and the old pictures do not come back into its composer.
+    func testALateAnswerFromBeforePairingAgainLeavesTheNewPairingAlone() throws {
+        let link = try start()
+        let composerPictures = app.descendants(matching: .any).matching(identifier: "composerPicture")
+        _ = mock.call("POST", "/dev/send-delay", body: ["ms": 75000])
+        _ = mock.call("POST", "/dev/reroute")
+        pickPhotos(1)
+        waitCount(composerPictures, 1, timeout: 15)
+        tapSend()
+        let sentAt = Date()
+        waitCount(composerPictures, 0)
+
+        pairAgain(link)
+        openMain()
+        _ = mock.call("POST", "/dev/send-delay", body: ["ms": 85000])
+        pickPhotos(1)
+        waitCount(composerPictures, 1, timeout: 15)
+        tapSend()
+        waitCount(composerPictures, 0)
+        XCTAssertLessThan(Date().timeIntervalSince(sentAt), 72, "the new send went before the old one was answered")
+
+        // The old send is answered (409: the cats changed) and lands in the old pairing's conversation.
+        Thread.sleep(forTimeInterval: max(0, 82 - Date().timeIntervalSince(sentAt)))
+        shot("r01-old-answer-landed")
+        waitCount(composerPictures, 0)
+        app.terminate()
+        app.launch()
+        openMain()
+        must(text(containing: "没确认送到"), 10)
+        waitCount(composerPictures, 0)
+        sleep(1)
+        shot("r02-after-relaunch")
+    }
+
+    /// Paired again while a picked photo is still being prepared: it lands nowhere (not in the new pairing's
+    /// composer, not on its disk).
+    func testAPhotoPickedBeforePairingAgainDoesNotLandInTheNewPairing() throws {
+        let link = try start(environment: ["CATCAFE_PREPARE_DELAY_MS": "60000"])
+        let composerPictures = app.descendants(matching: .any).matching(identifier: "composerPicture")
+        pickPhotos(1)
+        must(element("composerPreparing"), 10)
+        let pickedAt = Date() // read and made small at once, then held a minute before it lands
+        shot("r00-preparing")
+        pairAgain(link)
+        openMain()
+        XCTAssertLessThan(Date().timeIntervalSince(pickedAt), 57, "paired again before the photo was ready")
+        Thread.sleep(forTimeInterval: max(0, 80 - Date().timeIntervalSince(pickedAt)))
+        waitCount(composerPictures, 0)
+        app.terminate()
+        app.launch()
+        openMain()
+        must(element("composerField"), 10)
+        sleep(2)
+        waitCount(composerPictures, 0)
+        shot("r03-no-old-photo")
+    }
+
+    private func start(environment: [String: String] = [:]) throws -> String {
+        guard let link = ProcessInfo.processInfo.environment["CATCAFE_PAIR_LINK"], !link.isEmpty else {
+            throw XCTSkip("Start DevMock/mock_gateway.py and pass TEST_RUNNER_CATCAFE_PAIR_LINK.")
+        }
+        continueAfterFailure = false
+        mock = try XCTUnwrap(MockGateway(link: link), "the pair link names the mock")
+        app = XCUIApplication()
+        app.launchEnvironment = environment
+        app.launch()
+        pairIfAsked(link)
+        openMain()
+        return link
+    }
+
+    private func pairIfAsked(_ link: String) {
+        let field = element("pairLinkField")
+        if field.waitForExistence(timeout: 6) {
+            field.tap()
+            field.typeText(link)
+            app.buttons["pairConnect"].tap()
+        }
+    }
+
+    private func openMain() {
+        let mainLine = element("star-\(main)")
+        if !mainLine.waitForExistence(timeout: 20) { shot("p00-no-main-line") }
+        must(mainLine, 1)
+        mainLine.tap()
+        must(element("composerField"), 10)
+    }
+
+    /// Back home, 全部 → 重新配对 → 断开并重新配对, then the same link again.
+    private func pairAgain(_ link: String) {
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let all = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "全部")).firstMatch
+        must(all, 10)
+        all.tap()
+        let again = app.buttons["重新配对"]
+        for _ in 0..<6 where !(again.exists && again.isHittable) { app.swipeUp() }
+        must(again, 5)
+        again.tap()
+        let confirm = app.buttons["断开并重新配对"]
+        must(confirm, 5)
+        confirm.tap()
+        must(element("pairLinkField"), 10)
+        pairIfAsked(link)
     }
 
     /// Opens Photos from the composer, taps `count` photos and confirms. The picker's cells change while it loads,

@@ -113,7 +113,7 @@ final class AppModel {
         let gateway = PairedGateway(endpoint: link.endpoint, deviceId: response.deviceId, ownerName: response.ownerName, pairedAt: Date().epochMs)
         try pairingStore.save(gateway, deviceKey: response.deviceKey)
         disk.removeAll()
-        stores = [:]
+        dropStores()
         home = nil
         ledger = HomeLedger()
         lastEventId = nil
@@ -147,7 +147,7 @@ final class AppModel {
         // The pictures are his; they do not stay on a phone that is no longer paired.
         pictures.client = nil
         pictures.clear()
-        stores = [:]
+        dropStores()
         home = nil
         ledger = HomeLedger()
         client = nil
@@ -167,6 +167,10 @@ final class AppModel {
             retryNow()
         }
     }
+
+    /// Whether `client` is still the one in use. What comes back after unpairing or pairing to another Mac
+    /// belongs to the old one: it is dropped, never shown, kept or acted on (an old 401 must not unpair the new).
+    private func isCurrent(_ client: GatewayClient) -> Bool { self.client === client }
 
     // MARK: Lifecycle
 
@@ -197,8 +201,11 @@ final class AppModel {
         for attempt in 0..<8 {
             do {
                 let (fresh, _) = try await client.home()
+                guard isCurrent(client) else { return }
                 setHome(fresh)
                 homeError = nil
+                return
+            } catch _ where !isCurrent(client) {
                 return
             } catch GatewayError.http(503, "warming_up", _) where attempt < 7 {
                 // The gateway is still reading history after a start.
@@ -261,6 +268,8 @@ final class AppModel {
         let answer: SetHomeResponse
         do {
             answer = try await client.setHome(id, onHome: pinned)
+        } catch _ where !isCurrent(client) {
+            return false
         } catch {
             handle(error)
             ledger.pinFailed(id, action: action)
@@ -269,6 +278,7 @@ final class AppModel {
             toast = (pinned ? String(localized: "没能固定到首页：") : String(localized: "没能取消固定：")) + Self.describe(error)
             return false
         }
+        guard isCurrent(client) else { return false }
         ledger.pinSucceeded(id, action: action, run: answer.run, version: answer.version)
         show()
         saveSettled()
@@ -302,6 +312,8 @@ final class AppModel {
         let answer: VerdictResponse
         do {
             answer = try await client.correctAsk(id, needsOwner: needsOwner)
+        } catch _ where !isCurrent(client) {
+            return false
         } catch {
             handle(error)
             ledger.verdictFailed(id, action: action)
@@ -310,6 +322,7 @@ final class AppModel {
             toast = String(localized: "暂时没能改，请稍后再试：") + Self.describe(error)
             return false
         }
+        guard isCurrent(client) else { return false }
         ledger.verdictSucceeded(id, action: action, run: answer.run, version: answer.version)
         show()
         saveSettled()
@@ -361,9 +374,12 @@ final class AppModel {
         for (index, batch) in batches.enumerated() {
             do {
                 let answer = try await send(client, batch.map(\.id))
+                guard isCurrent(client) else { return false }
                 ledger.succeeded(Set(batch.map(\.id)).union(answer.also), run: answer.run, version: answer.version)
                 show(animated: true)
                 saveSettled()
+            } catch _ where !isCurrent(client) {
+                return false
             } catch {
                 handle(error)
                 let unsent = batches[index...].flatMap { $0 }
@@ -390,6 +406,13 @@ final class AppModel {
     static let snoozeBatch = 200
 
     // MARK: Conversations
+
+    /// Unpaired or paired to another Mac: the open conversations are let go, and what they still have on its way
+    /// (a send, a picked picture, a draft save) can no longer reach the gateway, the disk or this app.
+    private func dropStores() {
+        for store in stores.values { store.release() }
+        stores = [:]
+    }
 
     func store(for id: String) -> ConversationStore {
         if let existing = stores[id] { return existing }
@@ -481,7 +504,7 @@ final class AppModel {
         guard let client else { return }
         let id = focusedConversationId
         Task {
-            do { try await client.focus(id) } catch { handle(error) }
+            do { try await client.focus(id) } catch where isCurrent(client) { handle(error) } catch {}
         }
     }
 

@@ -25,24 +25,46 @@ test('pictures need a paired device key: the phone\'s and the watch\'s both work
   assert.ok(Buffer.from(fromWatch.body).equals(PNG));
 });
 
-test('a picture comes as the host gave it: its type and length; one that never changes is kept for a day, a workspace file is checked again', async (t) => {
+test('a picture comes as the host gave it: its type and length; an upload is kept for a day, a workspace file is checked again, and the host\'s no-store (a work: it can be withdrawn) is passed on', async (t) => {
   const g = await bootAsk();
   t.after(g.close);
   const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
   const raw = '/api/workspace/file/raw?worktreeId=demo&path=out%2F%E7%A4%BA%E4%BE%8B.jpg';
+  const WORK_PLAIN = `/api/content-publications/work%3A${'ef56'.repeat(16)}/media/1`;
   g.upstream.state.media = new Map([
-    ['/uploads/demo-1.png', { type: 'image/png', body: PNG }],
+    ['/uploads/demo-1.png', { type: 'image/png', body: PNG, cache: 'public, max-age=0' }],
+    ['/uploads/demo-2.png', { type: 'image/png', body: PNG, cache: 'private, no-store' }],
     [raw, { type: 'image/jpeg', body: JPEG, noLength: true }],
-    [WORK, { type: 'image/webp', body: PNG }],
+    [WORK, { type: 'image/webp', body: PNG, cache: 'private, no-store' }],
+    [WORK_PLAIN, { type: 'image/webp', body: PNG }],
   ]);
   const day = 'private, max-age=86400';
-  for (const [path, type, body, cache] of [['/uploads/demo-1.png', 'image/png', PNG, day], [raw, 'image/jpeg', JPEG, 'private, no-cache'], [WORK, 'image/webp', PNG, day]] as const) {
+  const cases = [
+    ['/uploads/demo-1.png', 'image/png', PNG, day],
+    ['/uploads/demo-2.png', 'image/png', PNG, 'private, no-store'],
+    [raw, 'image/jpeg', JPEG, 'private, no-cache'],
+    [WORK, 'image/webp', PNG, 'private, no-store'],
+    [WORK_PLAIN, 'image/webp', PNG, 'private, no-cache'],
+  ] as const;
+  for (const [path, type, body, cache] of cases) {
     const res = await call(g.port, 'GET', media(path), { key: g.key });
     assert.equal(res.status, 200, path);
     assert.deepEqual([res.headers['content-type'], res.headers['content-length'], res.headers['cache-control']], [type, String(body.length), cache], path);
     assert.ok(Buffer.from(res.body).equals(body), path);
   }
-  assert.deepEqual(g.upstream.mediaReads, ['/uploads/demo-1.png', raw, WORK], 'asked of the host exactly as named, with the owner session');
+  assert.deepEqual(g.upstream.mediaReads, cases.map(([path]) => path), 'asked of the host exactly as named, with the owner session');
+});
+
+test('a work withdrawn after it was shown: the host\'s 403 (or 410) is 404 media_not_found, so the phone lets the picture go', async (t) => {
+  const g = await bootAsk();
+  t.after(g.close);
+  g.upstream.state.media = new Map([[WORK, { type: 'image/webp', body: PNG, cache: 'private, no-store' }]]);
+  assert.equal((await call(g.port, 'GET', media(WORK), { key: g.key })).status, 200);
+  for (const status of [403, 410]) {
+    g.upstream.state.media = new Map([[WORK, { status, type: 'application/json', body: Buffer.from('{"error":"withdrawn"}') }]]);
+    const res = await call(g.port, 'GET', media(WORK), { key: g.key });
+    assert.deepEqual([res.status, res.body.code], [404, 'media_not_found'], String(status));
+  }
 });
 
 test('only the host paths the gateway serves: anything else is 400 bad_media_path and never reaches the host', async (t) => {
@@ -69,7 +91,6 @@ test('missing is 404 media_not_found; not a picture is 415 not_an_image (a video
     ['/uploads/huge-chunked.png', { type: 'image/png', body: Buffer.alloc(25 * MB + 1), noLength: true }],
     ['/uploads/just-25.png', { type: 'image/png', body: Buffer.alloc(25 * MB) }],
     ['/uploads/broken.png', { status: 500, type: 'application/json', body: Buffer.from('{}') }],
-    ['/uploads/gone.png', { status: 410, type: 'image/png', body: PNG }],
   ]);
   const expect = async (path: string, status: number, code?: string) => {
     const res = await call(g.port, 'GET', media(path), { key: g.key });
@@ -83,7 +104,6 @@ test('missing is 404 media_not_found; not a picture is 415 not_an_image (a video
   await expect('/uploads/huge-chunked.png', 502, 'media_too_large');
   assert.equal(Number((await expect('/uploads/just-25.png', 200)).headers['content-length']), 25 * MB);
   await expect('/uploads/broken.png', 502, 'upstream_error');
-  await expect('/uploads/gone.png', 502, 'upstream_error');
 });
 
 test('a host that forgot the session (it restarted): the gateway takes a new one and the picture still comes', async (t) => {

@@ -87,6 +87,15 @@ struct RemotePicture: View {
                     }
                 }
                 .buttonStyle(.plain)
+            case .gone?:
+                Button {
+                    Task { await app.pictures.load(item.src, again: true) }
+                } label: {
+                    placeholder {
+                        Text("这张图已经看不到了").font(Fonts.meta).foregroundStyle(Palette.muted)
+                    }
+                }
+                .buttonStyle(.plain)
             case .notPicture?:
                 if single {
                     UnsupportedLine(title: item.alt ?? item.caption)

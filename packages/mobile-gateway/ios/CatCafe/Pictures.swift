@@ -5,8 +5,8 @@ import Observation
 import UIKit
 
 /// Pictures in messages come from the gateway (`/v1/media?u=…`, read with the device key). Their bytes go through
-/// `MediaCache` (kept on disk only when the gateway says they never change); here they are decoded small for the
-/// timeline, larger for the viewer.
+/// `MediaCache` (kept on disk only as long as the gateway says); here they are decoded small for the timeline,
+/// larger for the viewer.
 @MainActor
 @Observable
 final class PictureCache {
@@ -16,6 +16,8 @@ final class PictureCache {
         case failed
         /// The gateway says it is not a picture (a video work, say): nothing to try again.
         case notPicture
+        /// The gateway says it is not there (any more): a work withdrawn, say. Taken off the screen at once.
+        case gone
     }
 
     /// The gateway pictures are read from. Setting it (paired elsewhere, unpaired) drops what was on its way.
@@ -28,7 +30,7 @@ final class PictureCache {
     private(set) var states: [String: State] = [:]
     /// Timeline pictures in memory, oldest first; the oldest are let go past `memoryLimit`.
     @ObservationIgnored private var order: [String] = []
-    /// Pictures that can change being read again now (one read at a time each).
+    /// Shown pictures being read again now (one read at a time each).
     @ObservationIgnored private var rechecking: Set<String> = []
     @ObservationIgnored private let bytes: MediaCache
 
@@ -43,13 +45,14 @@ final class PictureCache {
         let disk = DiskStore(folder: "CatCafePictures")
         bytes = MediaCache(disk: disk)
         let directory = disk.directory
-        Task.detached(priority: .background) { Self.prune(directory, keeping: Self.diskLimit) }
+        Task.detached(priority: .background) { MediaCache.sweep(directory, keeping: Self.diskLimit) }
     }
 
     func state(for src: String) -> State? { states[src] }
 
-    /// Shows a picture: read once, or again when it can change and was read a while ago (the old one stays
-    /// meanwhile). `again`: try a picture that failed before (the owner tapped it).
+    /// Shows a picture: read once, or again when what was read no longer holds (not kept and read a while ago, or
+    /// its time to be kept is up); the old one stays meanwhile. `again`: try a picture that failed before, or was
+    /// gone (the owner tapped it).
     func load(_ src: String, again: Bool = false) async {
         switch states[src] {
         case .loading?, .notPicture?:
@@ -57,7 +60,7 @@ final class PictureCache {
         case .loaded?:
             guard bytes.isStale(src), !rechecking.contains(src) else { return }
             rechecking.insert(src)
-        case .failed?:
+        case .failed?, .gone?:
             guard again else { return }
             states[src] = .loading
         case nil:
@@ -72,12 +75,14 @@ final class PictureCache {
             outcome = await Self.decode(data, maxPixels: Self.timelinePixels).map(State.loaded) ?? .failed
         } catch GatewayError.http(415, _, _) {
             outcome = .notPicture
+        } catch GatewayError.http(404, _, _) {
+            outcome = .gone
         } catch {
             outcome = .failed
         }
         // Unpaired or paired elsewhere since it was asked for: what it brought is not shown.
         guard asked == bytes.generation else { return }
-        // A recheck that failed leaves the picture shown.
+        // A recheck that failed on the way (offline, say) leaves the picture shown; one the gateway says is gone does not.
         if case .failed = outcome, case .loaded? = states[src] { return }
         states[src] = outcome
         guard case .loaded = outcome else { return }
@@ -98,17 +103,6 @@ final class PictureCache {
         order = []
         rechecking = []
         bytes.clear()
-    }
-
-    /// Keeps the newest files on disk.
-    nonisolated private static func prune(_ directory: URL, keeping limit: Int) {
-        let keys: [URLResourceKey] = [.contentModificationDateKey]
-        guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys),
-              files.count > limit else { return }
-        let dated = files.map { ($0, (try? $0.resourceValues(forKeys: Set(keys)).contentModificationDate) ?? .distantPast) }
-        for (file, _) in dated.sorted(by: { $0.1 > $1.1 }).dropFirst(limit) {
-            try? FileManager.default.removeItem(at: file)
-        }
     }
 
     /// Decodes at most `maxPixels` on the long side, upright, off the main thread.

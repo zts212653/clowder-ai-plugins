@@ -34,11 +34,12 @@ export function isMediaPath(path: string): boolean {
 }
 
 /**
- * Whether the picture at this host path never changes: an upload (named once) or one version of a work. A
- * workspace file can be written over, so the phone must ask again rather than keep it.
+ * Whether the picture at this host path never changes and stays his to see: an upload (named once, never taken
+ * back). A workspace file can be written over, and a work can be withdrawn (the host then refuses its media), so
+ * the phone must ask again rather than keep either.
  */
 export function isLastingMedia(path: string): boolean {
-  return UPLOAD.test(path) || WORK_MEDIA.test(path);
+  return UPLOAD.test(path);
 }
 
 /** The gateway path the phone loads a host picture from. */
