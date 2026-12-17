@@ -3,6 +3,18 @@
   "releases": [
     {
       "pluginId": "official.memory",
+      "version": "0.1.0-candidate.68",
+      "integrity": "sha512-Ndvj5w+UIlgGmdMymWG8JXI03M05ZD8ZsGf+/DVFjcXVJ8GhJXtrQ/EzjcETBwrjDU5gHxVX9HdfZUE0d0q9jw==",
+      "disposition": "defer",
+      "owner": "tokenfelix",
+      "reviewBy": "2026-12-24T00:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai-plugins/pull/351",
+      "hostContract": "0.4.0-candidate.3",
+      "reason": "Keep Windows storage paths within the selected workspace and preserve user edits.",
+      "condition": "Keep the previous release available until the official npm archive matches the recorded integrity and a separate review approves the matching Host catalog update."
+    },
+    {
+      "pluginId": "official.memory",
       "version": "0.1.0-candidate.66",
       "integrity": "sha512-8jaf+V9NMfOjCWJHetp/sfB49lQo/6AOzWsEyfkFXEi68GV6dKQg0ep1PK65h1Tsy25Y85ZReCD1SnUs2WcbIA==",
       "disposition": "defer",
