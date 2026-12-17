@@ -553,11 +553,14 @@ test('confirming a new target revokes the old target before it can send again', 
 });
 
 for (const action of ['test', 'send'] as const) {
-  for (const [receipt, body] of [
-    ['an empty object', '{}'],
-    ['null', 'null'],
+  for (const [receipt, body, expected] of [
+    ['an empty object', '{}', 'accepted'],
+    ['server message id without a code', '{"message_id":123}', 'accepted'],
+    ['null', 'null', 'unknown'],
+    ['an empty array', '[]', 'unknown'],
+    ['an unrecognized object', '{"status":"weird"}', 'unknown'],
   ] as const) {
-    test(`${action} treats HTTP 200 with ${receipt} as unknown and settles the request`, async () => {
+    test(`${action} classifies HTTP 200 with ${receipt} as ${expected} and settles the request`, async () => {
       const f = fixture();
       const { targetRef } = await pairTarget(f);
       let generation = (await f.call('inspect')).generation;
@@ -577,7 +580,7 @@ for (const action of ['test', 'send'] as const) {
           requestId: `receipt-${action}-request`,
           text: '【UU 远程】回执测试',
         });
-        assert.equal(result.state, 'unknown');
+        assert.equal(result.state, expected);
         const requestsAfterFirst = network.requests.length;
         const retry = await f.call(action, {
           targetRef,
@@ -585,8 +588,8 @@ for (const action of ['test', 'send'] as const) {
           requestId: `receipt-${action}-request`,
           text: '【UU 远程】回执测试',
         });
-        assert.equal(retry.state, 'unknown');
-        assert.equal(network.requests.length, requestsAfterFirst, 'retrying an unreadable receipt must not resend');
+        assert.equal(retry.state, expected);
+        assert.equal(network.requests.length, requestsAfterFirst, 'retrying the same request must not resend');
       } finally {
         network.restore();
       }

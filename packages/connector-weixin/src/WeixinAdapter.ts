@@ -1206,8 +1206,22 @@ export class WeixinAdapter {
     }
     const result = data as ILinkSendResponse;
     const rawCode = result.errcode !== undefined ? result.errcode : result.ret;
+    if (rawCode === undefined) {
+      const keys = Object.keys(result);
+      // The live iLink gateway returns HTTP 200 `{}` for an accepted send on
+      // some accounts (observed alongside a user-confirmed delivered reminder).
+      // Accept only that exact empty envelope or a response carrying the
+      // protocol's server message id; leave arbitrary shapes as unknown.
+      if (keys.length === 0 || (result as { message_id?: unknown }).message_id != null) {
+        return { outcome: 'accepted' };
+      }
+      return {
+        outcome: 'unknown',
+        reason: `unrecognized_response_keys:${keys.slice(0, 6).join(',') || 'none'}`,
+      };
+    }
     if (typeof rawCode !== 'number' || !Number.isFinite(rawCode)) {
-      return { outcome: 'unknown', reason: 'unreadable_response' };
+      return { outcome: 'unknown', reason: `unreadable_response_code:${typeof rawCode}` };
     }
     const code = rawCode;
     if (code === 0) return { outcome: 'accepted' };

@@ -103,9 +103,14 @@ async function withAdapter<T>(
 function outcomeFields(outcome: Awaited<ReturnType<WeixinAdapter['sendTargetedOnce']>>): {
   state: 'accepted' | 'failed' | 'unknown';
   staleSession: boolean;
+  reason?: string;
 } {
   if (outcome.outcome === 'accepted') return { state: 'accepted', staleSession: false };
-  return { state: outcome.outcome, staleSession: outcome.outcome === 'failed' && outcome.staleSession };
+  return {
+    state: outcome.outcome,
+    staleSession: outcome.outcome === 'failed' && outcome.staleSession,
+    ...(outcome.outcome === 'unknown' && outcome.reason ? { reason: outcome.reason } : {}),
+  };
 }
 
 export function createWeixinNotificationActions(host: NotificationActionHost) {
@@ -185,6 +190,7 @@ export function createWeixinNotificationActions(host: NotificationActionHost) {
         });
         let state = began.state;
         let staleSession = false;
+        let outcomeReason = '';
         let settled = !began.isNew;
         try {
           if (began.isNew) {
@@ -197,6 +203,7 @@ export function createWeixinNotificationActions(host: NotificationActionHost) {
             const fields = outcomeFields(outcome);
             state = fields.state;
             staleSession = fields.staleSession;
+            outcomeReason = fields.reason || '';
             await finishNotificationTest({
               storage,
               generation,
@@ -224,6 +231,7 @@ export function createWeixinNotificationActions(host: NotificationActionHost) {
               generation,
               state,
               ...(staleSession ? { reason: 'needs_login' } : {}),
+              ...(!staleSession && outcomeReason ? { reason: outcomeReason } : {}),
             },
           );
         } catch (error) {
@@ -309,7 +317,11 @@ export function createWeixinNotificationActions(host: NotificationActionHost) {
           settled = true;
           return success(
             fields.state === 'accepted' ? '提醒已提交给微信' : fields.state === 'unknown' ? '暂时无法确认是否送达' : '提醒没有发出',
-            { state: fields.state, ...(fields.staleSession ? { reason: 'needs_login' } : {}) },
+            {
+              state: fields.state,
+              ...(fields.staleSession ? { reason: 'needs_login' } : {}),
+              ...(!fields.staleSession && fields.reason ? { reason: fields.reason } : {}),
+            },
           );
         } catch (error) {
           if (!settled) {
