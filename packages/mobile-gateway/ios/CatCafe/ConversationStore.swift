@@ -22,6 +22,8 @@ struct PendingMessage: Codable, Hashable, Identifiable {
     /// Whether it has gone out to the gateway at least once; nil in outboxes from older builds (taken as yes).
     /// After that, every send of it is a retry: the gateway finishes that send and says "not sent" only when certain.
     var transmitted: Bool? = nil
+    /// Pictures sent with it (JPEG), kept until the host confirms it so a retry sends them again.
+    var images: [OutgoingImage]? = nil
 
     var id: String { clientId }
 }
@@ -120,6 +122,14 @@ final class ConversationStore {
 
     /// The composer's text.
     var draft: String { draftSync.text }
+    /// Pictures picked for the next message: only on this phone (not in the host draft), kept on disk until sent so
+    /// they outlive the app being closed. More than a message takes is possible (some came back while others were
+    /// picked); sending then waits until he takes some out.
+    private(set) var pictures: [ComposerPicture] = []
+    /// Whether the composer holds anything to send.
+    var composerHasContent: Bool {
+        !draftSync.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pictures.isEmpty
+    }
 
     @ObservationIgnored private weak var app: AppModel?
     /// His read position (PROTOCOL `…/read`): what was shown at the end and is still to be said.
@@ -149,6 +159,7 @@ final class ConversationStore {
             }
         }
         pending = app.disk.read([PendingMessage].self, key: "outbox-\(id)") ?? []
+        pictures = (app.disk.read([OutgoingImage].self, key: Self.picturesKey(id)) ?? []).compactMap(ComposerPicture.init(sending:))
         // Anything still "sending" from a previous launch is unknown; offer 重试 (same clientId, no duplicate).
         for index in pending.indices {
             // Older builds saved uppercase ids; the gateway uses lowercase.
@@ -175,7 +186,8 @@ final class ConversationStore {
     func refreshRouting(after delay: Duration = .milliseconds(300)) {
         routingTask?.cancel()
         let text = draftSync.text
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let client else {
+        // Pictures alone go somewhere too: the line says where, as for words.
+        guard composerHasContent, let client else {
             routing = nil
             routedText = nil
             return
@@ -196,7 +208,17 @@ final class ConversationStore {
 
     private var client: GatewayClient? { app?.client }
 
+    /// Unpaired, or paired to another Mac (`AppModel` lets this store go). From now on it reaches neither the
+    /// gateway, the disk nor the app: a send, a picture being prepared or a draft save still on its way from before
+    /// ends here, and cannot change the new pairing's drafts, outbox or conversations (the same ids can exist there).
+    func release() {
+        app = nil
+        routingTask?.cancel()
+        draftSaveTask?.cancel()
+    }
+
     private static func pendingDraftKey(_ id: String) -> String { "draft-pending-\(id)" }
+    private static func picturesKey(_ id: String) -> String { "pictures-\(id)" }
 
     // MARK: Rows
 
@@ -355,7 +377,7 @@ final class ConversationStore {
     /// them, or sends nothing when the host would route it elsewhere now.
     func sendComposer() {
         let text = draftSync.text
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, routingSettled else { return }
+        guard composerHasContent, pictures.count <= ComposerPicture.maxCount, routingSettled else { return }
         var expectTo: [String]?
         if case .ready(let preview)? = routing, routedText == text, !preview.targets.isEmpty {
             expectTo = preview.targets.map(\.catId)
@@ -364,15 +386,21 @@ final class ConversationStore {
         replacedDraft = nil
         let revision = draftSync.sent()
         persistPendingDraft()
-        send(text, draftRevision: revision, expectTo: expectTo)
+        // Into the outbox (on disk) first, then out of the composer: never without a copy kept.
+        send(text, images: pictures.map(\.image), draftRevision: revision, expectTo: expectTo)
+        pictures = []
+        persistPictures()
+        // Pictures alone leave the text as it was, so nothing else clears the line above an empty composer.
+        refreshRouting(after: .zero)
     }
 
-    func send(_ raw: String, draftRevision: Int? = nil, expectTo: [String]? = nil) {
+    func send(_ raw: String, images: [OutgoingImage] = [], draftRevision: Int? = nil, expectTo: [String]? = nil) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty || !images.isEmpty else { return }
         // Lowercase, as the gateway returns client ids.
         let message = PendingMessage(clientId: UUID().uuidString.lowercased(), text: text, createdAt: Date().epochMs,
-                                     state: .sending, draftRevision: draftRevision, expectTo: expectTo, transmitted: false)
+                                     state: .sending, draftRevision: draftRevision, expectTo: expectTo, transmitted: false,
+                                     images: images.isEmpty ? nil : images)
         pending.append(message)
         persistOutbox()
         version += 1
@@ -400,8 +428,8 @@ final class ConversationStore {
             persistOutbox()
         }
         do {
-            let response = try await client.send(id, clientId: clientId, text: message.text, draftRevision: message.draftRevision,
-                                                 expectTo: message.expectTo, retry: retry)
+            let response = try await client.send(id, clientId: clientId, text: message.text, images: message.images,
+                                                 draftRevision: message.draftRevision, expectTo: message.expectTo, retry: retry)
             // Where the host draft is now: the next save starts from it, after reading its text (a draft
             // another device changed since is left alone and reported the same way). Nil: the host
             // draft is unknown here; the next appear's conversation read brings it.
@@ -419,8 +447,8 @@ final class ConversationStore {
             case .canceled:
                 // The host took it in, and its queue withdrew it before any cat got it: not sent, for good. The
                 // words go back to the owner, who may send them again (a new message).
+                giveBack(message)
                 dropPending(clientId)
-                giveBack(message.text)
                 toast = String(localized: "这条在别处取消了，猫没收到。原话放回输入框了")
                 return
             case .accepted, .delivered:
@@ -435,8 +463,8 @@ final class ConversationStore {
             // or the host would now send this to other cats than the line showed. The words go back into the
             // composer, whose line then says whom they would reach; nothing is rerouted on the owner's behalf.
             // Sent again, they are a new message with a new clientId.
+            giveBack(message)
             dropPending(clientId)
-            giveBack(message.text)
             toast = code == "recipients_changed"
                 ? String(localized: "没发出去：收件的猫变了。原话放回输入框了，看一眼上面写的发给谁再发")
                 : String(localized: "没发出去：要发给的猫现在叫不到。原话放回输入框了，改一下 @ 再发")
@@ -452,10 +480,46 @@ final class ConversationStore {
         version += 1
     }
 
-    /// Words that were not sent go back into the composer, ahead of whatever it holds now.
-    private func giveBack(_ text: String) {
+    /// Words and pictures that were not sent go back into the composer, ahead of whatever it holds now. None is
+    /// dropped, even past what one message takes: he chooses which to take out. Kept on disk before the outbox lets
+    /// go of them.
+    private func giveBack(_ message: PendingMessage) {
+        let returned = (message.images ?? []).compactMap(ComposerPicture.init(sending:))
+        if !returned.isEmpty {
+            pictures = returned + pictures
+            persistPictures()
+        }
+        guard !message.text.isEmpty else {
+            refreshRouting(after: .zero)
+            return
+        }
         let held = draftSync.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        editDraft(held.isEmpty ? text : text + "\n\n" + held)
+        editDraft(held.isEmpty ? message.text : message.text + "\n\n" + held)
+    }
+
+    // MARK: Pictures
+
+    /// A picked picture joins the composer. Never refused: the picker already keeps to what a message takes, and a
+    /// send given back while it was open can push the composer past that; sending then waits until he takes some out.
+    func attach(_ picture: ComposerPicture) {
+        pictures.append(picture)
+        persistPictures()
+        refreshRouting(after: .zero)
+    }
+
+    func detach(_ id: ComposerPicture.ID) {
+        pictures.removeAll { $0.id == id }
+        persistPictures()
+        refreshRouting(after: .zero)
+    }
+
+    private func persistPictures() {
+        guard let disk = app?.disk else { return }
+        if pictures.isEmpty {
+            disk.remove(key: Self.picturesKey(id))
+        } else {
+            disk.write(pictures.map(\.image), key: Self.picturesKey(id))
+        }
     }
 
     private func setPending(_ clientId: String, _ state: PendingMessage.State) {

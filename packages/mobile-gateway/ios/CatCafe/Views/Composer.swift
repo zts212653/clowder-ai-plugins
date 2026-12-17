@@ -1,4 +1,5 @@
 import CatCafeKit
+import PhotosUI
 import SwiftUI
 
 /// The floating input at the bottom: the brightest thing on screen (paper on the work surface).
@@ -11,16 +12,44 @@ struct ComposerBar: View {
     /// Whom the text goes to, from the host's routing preview; said above the field. While it is being
     /// checked for the current text, the send waits (what the owner sees is what is sent).
     var routing: ConversationStore.RoutingLine? = nil
+    /// Pictures picked for this message; shown above the field, each with a way to take it out.
+    var pictures: [ComposerPicture] = []
+    /// Set where a message may carry pictures: the photo button then shows, and a picked one comes here.
+    var onPick: ((ComposerPicture) -> Void)? = nil
+    var onRemovePicture: ((ComposerPicture.ID) -> Void)? = nil
     var onSend: () -> Void
 
+    @State private var picked: [PhotosPickerItem] = []
+    @State private var pickerOpen = false
+    /// How many the picker lets him pick, fixed when it opened.
+    @State private var pickerRoom = 1
+    /// Picked pictures still being made ready to send.
+    @State private var preparing = 0
+
+    private var hasContent: Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pictures.isEmpty
+    }
+
+    /// Pictures past what one message takes (some came back while others were picked).
+    private var surplus: Int { max(0, pictures.count - ComposerPicture.maxCount) }
+
     private var canSend: Bool {
-        !offline && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && routing != .checking
+        !offline && hasContent && routing != .checking && preparing == 0 && surplus == 0
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let routing, !offline, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { routingLine(routing) }
+            if let routing, !offline, hasContent { routingLine(routing) }
+            if !pictures.isEmpty || preparing > 0 { pictureStrip }
+            if surplus > 0 {
+                Text("一条最多 \(ComposerPicture.maxCount) 张，先去掉 \(surplus) 张再发")
+                    .font(Fonts.meta)
+                    .foregroundStyle(Palette.warningText)
+                    .padding(.leading, 8)
+                    .accessibilityIdentifier("composerTooManyPictures")
+            }
             HStack(alignment: .bottom, spacing: 8) {
+                if onPick != nil { photoButton }
                 TextField(placeholder, text: $text, axis: .vertical)
                     .font(.system(size: 16))
                     .foregroundStyle(Palette.ink)
@@ -64,6 +93,89 @@ struct ComposerBar: View {
     private func send() {
         guard canSend else { return }
         onSend()
+    }
+
+    /// Opens Photos (screenshots are there too); up to four pictures a message. How many it lets him pick is fixed
+    /// when it opens: a send given back meanwhile does not change it under his fingers, and what he picked is all kept.
+    private var photoButton: some View {
+        let room = max(0, ComposerPicture.maxCount - pictures.count - preparing)
+        return Button {
+            pickerRoom = room
+            pickerOpen = true
+        } label: {
+            Image(systemName: "photo")
+                .font(.system(size: 17, weight: .regular))
+                .foregroundStyle(room > 0 ? Palette.body : Palette.faint)
+                .frame(width: 36, height: 36)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(room <= 0)
+        .accessibilityLabel("从相册选图")
+        .accessibilityIdentifier("composerPhotos")
+        .photosPicker(isPresented: $pickerOpen, selection: $picked, maxSelectionCount: max(1, pickerRoom),
+                      selectionBehavior: .ordered, matching: .images)
+        .onChange(of: picked) { _, items in
+            guard !items.isEmpty else { return }
+            picked = []
+            preparing += items.count
+            Task {
+                for item in items {
+                    if let data = try? await item.loadTransferable(type: Data.self),
+                       let picture = await ComposerPicture.prepare(data) {
+                        #if DEBUG
+                        // UI tests only (PictureFlowTests): a slow Photos read, so the Mac can be switched meanwhile.
+                        if let ms = ProcessInfo.processInfo.environment["CATCAFE_PREPARE_DELAY_MS"].flatMap(Int.init) {
+                            try? await Task.sleep(for: .milliseconds(ms))
+                        }
+                        #endif
+                        onPick?(picture)
+                    }
+                    preparing -= 1
+                }
+            }
+        }
+    }
+
+    private var pictureStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(pictures) { picture in
+                    Image(uiImage: picture.thumb)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 60, height: 60)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.hairline))
+                        .accessibilityIdentifier("composerPicture")
+                        .overlay(alignment: .topTrailing) {
+                            Button {
+                                onRemovePicture?(picture.id)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 18))
+                                    .symbolRenderingMode(.palette)
+                                    .foregroundStyle(.white, Palette.ink.opacity(0.7))
+                            }
+                            .buttonStyle(.plain)
+                            .offset(x: 5, y: -5)
+                            .accessibilityLabel("不发这张")
+                            .accessibilityIdentifier("composerRemovePicture")
+                        }
+                }
+                ForEach(0..<preparing, id: \.self) { _ in
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Palette.surface2)
+                        .frame(width: 60, height: 60)
+                        .overlay(ProgressView().controlSize(.small))
+                        .accessibilityElement()
+                        .accessibilityLabel("正在准备图片")
+                        .accessibilityIdentifier("composerPreparing")
+                }
+            }
+            .padding(.top, 8)
+            .padding(.horizontal, 8)
+        }
     }
 
     @ViewBuilder private func routingLine(_ line: ConversationStore.RoutingLine) -> some View {

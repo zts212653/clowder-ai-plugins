@@ -64,7 +64,10 @@ private struct ConversationScreen: View {
                     placeholder: composerPlaceholder,
                     offline: app.connection.isOffline,
                     focused: $composerFocused,
-                    routing: store.routing
+                    routing: store.routing,
+                    pictures: store.pictures,
+                    onPick: store.attach,
+                    onRemovePicture: store.detach
                 ) {
                     store.sendComposer()
                 }
@@ -430,7 +433,8 @@ private struct ConversationScreen: View {
         case .message(let message):
             messageView(message, previous: previous)
         case .pending(let pending):
-            OwnerBubble(text: pending.text, quote: nil, meta: pendingMeta(pending), fill: ownerFill) {
+            OwnerBubble(text: pending.text, quote: nil, meta: pendingMeta(pending), fill: ownerFill,
+                        localPictures: pending.images?.map(\.data) ?? []) {
                 store.retry(pending.clientId)
             }
         case .stream(let stream):
@@ -445,7 +449,8 @@ private struct ConversationScreen: View {
         let highlighted = highlightId == message.id
         switch message.author.kind {
         case .user:
-            OwnerBubble(text: message.text, quote: message.quote, meta: ownerMeta(message), highlighted: highlighted, fill: ownerFill)
+            OwnerBubble(text: message.text, quote: message.quote, meta: ownerMeta(message), highlighted: highlighted, fill: ownerFill,
+                        blocks: message.blocks)
         case .cat:
             if presentation == .lead, let cat = Self.catRef(message.author) {
                 // Every cat's replies as bubbles, its name plate at the start of each run.
@@ -501,7 +506,10 @@ private struct ConversationScreen: View {
 
     private func pendingMeta(_ pending: PendingMessage) -> OwnerBubble.Meta {
         switch pending.state {
-        case .sending, .accepted: .sending
+        case .sending: .sending
+        // The host has it (it may wait in the cat's queue); words are confirmed at once by their echo, pictures
+        // once the host's copy of the message, pictures and all, is read back.
+        case .accepted: .time(pending.createdAt, delivered: false)
         case .failed(let reason): .failed(reason)
         }
     }

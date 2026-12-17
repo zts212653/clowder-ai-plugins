@@ -83,6 +83,48 @@ final class GatewayClientTests: XCTestCase {
         XCTAssertEqual(body?.keys.sorted(), ["clientId", "text"], "the host decides whom from the text")
     }
 
+    func testASendCarriesItsPicturesAsBase64AndMayHaveNoWords() async throws {
+        StubProtocol.answer(status: 202, body: #"{"clientId":"c5","messageId":"m5","draftRevision":null}"#)
+        StubProtocol.answer(status: 202, body: #"{"clientId":"c6","messageId":"m6","draftRevision":null}"#)
+        let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x02])
+        _ = try await client().send("thread_demo", clientId: "c5", text: "", images: [OutgoingImage(type: "image/jpeg", data: jpeg)])
+        _ = try await client().send("thread_demo", clientId: "c6", text: "没图", images: [])
+        let bodies = try StubProtocol.recorded.map { try JSONSerialization.jsonObject(with: $0.body) as? [String: Any] }
+        XCTAssertEqual(bodies[0]?["text"] as? String, "")
+        let images = bodies[0]?["images"] as? [[String: String]]
+        XCTAssertEqual(images?.count, 1)
+        XCTAssertEqual(images?[0]["type"], "image/jpeg")
+        XCTAssertEqual(images?[0]["data"], jpeg.base64EncodedString())
+        XCTAssertNil(bodies[1]?["images"], "no pictures: the key is left out")
+    }
+
+    func testAPictureIsReadFromItsGatewayPathWithTheDeviceKeyAndSaysWhetherItMayBeKept() async throws {
+        StubProtocol.answer(status: 200, body: "png bytes", headers: ["Content-Type": "image/png", "Cache-Control": "private, max-age=86400"])
+        StubProtocol.answer(status: 200, body: "jpeg bytes", headers: ["Content-Type": "image/jpeg", "Cache-Control": "private, no-cache"])
+        StubProtocol.answer(status: 200, body: "old gateway", headers: ["Content-Type": "image/png"])
+        let upload = try await client().media("/v1/media?u=%2Fuploads%2Fa.png")
+        let workspace = try await client().media("/v1/media?u=%2Fapi%2Fworkspace%2Ffile%2Fraw%3Fpath%3Da.jpg")
+        let unsaid = try await client().media("/v1/media?u=%2Fuploads%2Fb.png")
+        XCTAssertEqual(upload, MediaCache.Media(data: Data("png bytes".utf8), keepFor: 86400))
+        XCTAssertEqual(workspace, MediaCache.Media(data: Data("jpeg bytes".utf8), keepFor: nil))
+        XCTAssertNil(unsaid.keepFor, "kept only when the gateway says so")
+        let sent = StubProtocol.recorded[0]
+        XCTAssertEqual(sent.path, "/v1/media")
+        XCTAssertEqual(sent.query, "u=/uploads/a.png")
+        XCTAssertNotNil(sent.authorization)
+        XCTAssertEqual(StubProtocol.recorded[1].query, "u=/api/workspace/file/raw?path=a.jpg")
+    }
+
+
+    func testKeptAsLongAsMaxAgeSaysAndNeverWhenNoStoreOrNoCacheSaysSo() {
+        XCTAssertEqual(GatewayClient.keepFor("private, max-age=86400"), 86400)
+        XCTAssertEqual(GatewayClient.keepFor("Private, Max-Age=600"), 600)
+        XCTAssertNil(GatewayClient.keepFor("private, no-store"), "a work: it can be withdrawn")
+        XCTAssertNil(GatewayClient.keepFor("private, no-cache"))
+        XCTAssertNil(GatewayClient.keepFor("max-age=600, no-store"), "the stricter word wins")
+        XCTAssertNil(GatewayClient.keepFor("public, max-age=0"))
+        XCTAssertNil(GatewayClient.keepFor(nil))
+    }
     func testASendCarriesTheCatsItsLineShowedWhenGiven() async throws {
         StubProtocol.answer(status: 202, body: #"{"clientId":"c2","messageId":"m2","draftRevision":null}"#)
         _ = try await client().send("thread_demo", clientId: "c2", text: "@gemini-neon @codex61-sol 看看", expectTo: ["gemini-neon", "codex61-sol"])
@@ -205,20 +247,21 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
     struct Sent: Sendable {
         var method: String
         var path: String
+        var query: String? = nil
         var authorization: String?
         var contentType: String?
         var body: Data
     }
 
     private struct Store {
-        var answers: [(status: Int, body: Data)] = []
+        var answers: [(status: Int, body: Data, headers: [String: String])] = []
         var recorded: [Sent] = []
     }
 
     private static let store = OSAllocatedUnfairLock(initialState: Store())
 
-    static func answer(status: Int, body: String) {
-        store.withLock { $0.answers.append((status, Data(body.utf8))) }
+    static func answer(status: Int, body: String, headers: [String: String] = ["Content-Type": "application/json"]) {
+        store.withLock { $0.answers.append((status, Data(body.utf8), headers)) }
     }
 
     static var recorded: [Sent] { store.withLock { $0.recorded } }
@@ -232,17 +275,18 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         let sent = Sent(
             method: request.httpMethod ?? "GET",
             path: request.url?.path ?? "",
+            query: request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.query },
             authorization: request.value(forHTTPHeaderField: "Authorization"),
             contentType: request.value(forHTTPHeaderField: "Content-Type"),
             body: request.httpBody ?? request.httpBodyStream.map(Self.readAll) ?? Data()
         )
-        let answer = Self.store.withLock { store -> (status: Int, body: Data)? in
+        let answer = Self.store.withLock { store -> (status: Int, body: Data, headers: [String: String])? in
             store.recorded.append(sent)
             return store.answers.isEmpty ? nil : store.answers.removeFirst()
         }
         guard let answer, let url = request.url,
               let response = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1",
-                                             headerFields: ["Content-Type": "application/json"]) else {
+                                             headerFields: answer.headers) else {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
             return
         }

@@ -4,7 +4,8 @@ import SwiftUI
 import UIKit
 
 /// Avatars come from the gateway (`avatarUrl` is gateway-relative and needs the device key),
-/// so they are fetched through the pinned client and kept in memory and on disk.
+/// so they are fetched through the pinned client and kept in memory and on disk. One still on its way when the
+/// cache is cleared (unpaired, or paired to another Mac) is dropped: it is the old Mac's.
 @MainActor
 @Observable
 final class AvatarCache {
@@ -13,6 +14,8 @@ final class AvatarCache {
     @ObservationIgnored private var inFlight: Set<String> = []
     @ObservationIgnored private var failed: Set<String> = []
     @ObservationIgnored private let disk = DiskStore(folder: "CatCafeAvatars")
+    /// Bumped by `clear`: what was asked for before is dropped when it arrives.
+    @ObservationIgnored private var generation = 0
 
     func image(for path: String) -> UIImage? {
         images[path]
@@ -25,20 +28,25 @@ final class AvatarCache {
             return
         }
         guard let client else { return }
+        let asked = generation
         inFlight.insert(path)
-        defer { inFlight.remove(path) }
+        defer { if asked == generation { inFlight.remove(path) } }
         do {
             let data = try await client.resource(path)
+            guard asked == generation else { return }
             guard let image = UIImage(data: data) else { failed.insert(path); return }
             images[path] = image
             disk.write(data, key: path)
         } catch {
-            failed.insert(path)
+            // Cancelled because its row went off screen: not failed, read again when it shows.
+            if asked == generation, !Task.isCancelled { failed.insert(path) }
         }
     }
 
     func clear() {
+        generation += 1
         images = [:]
+        inFlight = []
         failed = []
         disk.removeAll()
     }

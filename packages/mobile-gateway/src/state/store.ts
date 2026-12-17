@@ -28,6 +28,8 @@ interface ThreadStats {
 }
 
 const SEEN_PER_THREAD = 4000;
+/** Owner sends with pictures whose host form is still to come (a canceled one never comes): the oldest are forgotten. */
+const AWAITING_PICTURES_MAX = 200;
 
 /** Everything the gateway knows; mutated only by the sync engine and the routes. */
 export class GatewayStore {
@@ -46,6 +48,8 @@ export class GatewayStore {
   readonly pinOverrides = new PinStates(() => this.#notify());
   readonly #stats = new Map<string, ThreadStats>();
   readonly #seen = new Map<string, Map<string, number>>();
+  /** Owner sends with pictures, not echoed (`threadId\nmessageId`), oldest first: their host form is still to come. */
+  readonly #awaitingPictures = new Set<string>();
   /** Counts thread writes (anything taken in for a thread); per thread, the count when it was last written. */
   #threadWrites = 0;
   readonly #upsertedAt = new Map<string, number>();
@@ -229,7 +233,8 @@ export class GatewayStore {
   /**
    * Take in upstream messages of one thread (any order, duplicates allowed). Returns the messages that
    * became final for the first time, mapped and in timeline order. Processing drafts are not counted
-   * until they settle, so a reply that is still streaming is announced once, when it is done.
+   * until they settle, so a reply that is still streaming is announced once, when it is done. An owner message
+   * the gateway echoed without its pictures comes again once, when its host form is read (not counted again).
    */
   ingest(threadId: string, messages: readonly UpstreamMessage[]): Message[] {
     let seen = this.#seen.get(threadId);
@@ -240,8 +245,14 @@ export class GatewayStore {
     const fresh: Message[] = [];
     const sorted = [...messages].sort((a, b) => (a.timelineOrderAt ?? a.timestamp) - (b.timelineOrderAt ?? b.timestamp));
     for (const m of sorted) {
-      if (!m || typeof m.id !== 'string') continue;
-      if (seen.has(m.id) || isDraft(m)) continue;
+      if (!m || typeof m.id !== 'string' || isDraft(m)) continue;
+      if (seen.has(m.id)) {
+        if (this.#awaitingPictures.delete(`${threadId}\n${m.id}`)) {
+          const mapped = mapMessage(m, threadId, this.catNames);
+          if (mapped) fresh.push(mapped);
+        }
+        continue;
+      }
       seen.set(m.id, m.timelineOrderAt ?? m.timestamp);
       const cls = classifyMessage(m);
       const stats = this.#statsOf(threadId);
@@ -268,11 +279,20 @@ export class GatewayStore {
     return fresh;
   }
 
-  /** Record a message the owner just sent through the gateway (before the upstream echo). */
-  noteOwnerSent(threadId: string, messageId: string, at: number): void {
-    this.ingest(threadId, [{ id: messageId, from: { kind: 'user' }, type: 'user', timestamp: at, content: ' ' }]);
+  /**
+   * Record a message the owner just sent through the gateway (counted now, before the host's form is read). A
+   * send with pictures is not echoed, so its host form is taken in once more when read (see ingest), unless it
+   * was taken in already, pictures and all.
+   */
+  noteOwnerSent(threadId: string, messageId: string, at: number, pictures = false): void {
+    const key = `${threadId}\n${messageId}`;
+    const known = this.#seen.get(threadId)?.has(messageId) ?? false;
+    if (!known) this.ingest(threadId, [{ id: messageId, from: { kind: 'user' }, type: 'user', timestamp: at, content: ' ' }]);
     const thread = this.threads.get(threadId);
     if (thread) thread.unread = 0;
+    if (!pictures || (known && !this.#awaitingPictures.has(key))) return;
+    this.#awaitingPictures.add(key);
+    if (this.#awaitingPictures.size > AWAITING_PICTURES_MAX) this.#awaitingPictures.delete(this.#awaitingPictures.values().next().value!);
   }
 
   lastOf(threadId: string): ThreadStats['last'] {

@@ -4,6 +4,7 @@ import {
   MESSAGES_PAGE_DEFAULT,
   MESSAGES_PAGE_MAX,
   PAIR_FAILURES_PER_MINUTE,
+  SEND_BODY_MAX_BYTES,
 } from '../constants.js';
 import { cursorFor, mapMessage } from '../model/messages.js';
 import { bubbleCliOf, processSteps, processViewOf } from '../model/process.js';
@@ -20,6 +21,8 @@ import { findMessage, previewRouting, readMessages, type MessagePage } from '../
 import { readThreadInto, takeThreadAnswer } from '../state/thread-reads.js';
 import { createAvatarRoute, type AvatarResizer } from './avatars.js';
 import { createHomeRoutes } from './home-routes.js';
+import { serveMedia } from './media.js';
+import { messageForm, PICTURES_ONLY_TEXT, sendImagesOf, type SendImage } from './send-images.js';
 import { createRoutingPreviewRoute } from './routing-preview.js';
 import { bearer, HttpError, readJson, sendError, sendJson, str, upstreamFailure } from './io.js';
 
@@ -48,6 +51,8 @@ interface OwnerSend {
   /** The cats the phone's line showed when the owner sent it; null when it showed none. */
   expectTo: string[] | null;
   draftRevision: number | null;
+  /** Pictures sent with the words (a multipart send); null when none. */
+  images: SendImage[] | null;
 }
 
 /** What the host did with a send, as its receipt says (`accepted` for a send it received just now). */
@@ -207,12 +212,15 @@ export function createRoutes(s: RouteServices) {
   }
 
   async function sendMessage(threadId: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const body = await readJson(req);
+    const body = await readJson(req, SEND_BODY_MAX_BYTES);
     const rawClientId = str(body.clientId, 64);
-    const text = typeof body.text === 'string' ? body.text : '';
+    const typed = typeof body.text === 'string' ? body.text : '';
     const draftRevision = body.draftRevision ?? null;
     if (!rawClientId || !UUID.test(rawClientId)) throw new HttpError(400, 'bad_request', 'clientId must be a UUID');
-    if (!text.trim()) throw new HttpError(400, 'bad_request', 'text is empty');
+    const images = sendImagesOf(body.images);
+    if (!typed.trim() && !images) throw new HttpError(400, 'bad_request', 'text is empty');
+    // Pictures alone still go with words: the host takes no message without them (checked, sent and echoed alike).
+    const text = typed.trim() ? typed : PICTURES_ONLY_TEXT;
     if (draftRevision !== null && !isRevision(draftRevision)) throw new HttpError(400, 'bad_request', 'draftRevision must be a non-negative integer');
     const expectTo = body.expectTo === undefined ? null : catIdList(body.expectTo);
     if (expectTo === undefined) throw new HttpError(400, 'bad_request', `expectTo must be 1 to ${MAX_TARGETS} distinct cat ids`);
@@ -229,7 +237,7 @@ export function createRoutes(s: RouteServices) {
     // of an answered one gets that answer again.
     if (!entry || (retry && entry.answered)) {
       await requireConversation(threadId);
-      const send = { threadId, clientId, text, expectTo, draftRevision };
+      const send = { threadId, clientId, text, expectTo, draftRevision, images };
       const result = retry ? finishRetry(send) : firstSend(send);
       const fresh: SentEntry = { threadId, result, answered: false };
       entry = fresh;
@@ -291,15 +299,17 @@ export function createRoutes(s: RouteServices) {
    * Hands the message to the host, with `expectTo` pinned to those cats (without, the host reads the text's @s
    * or the conversation's rule); returns the id it answered with. What that 202 means is the caller's to say.
    */
-  async function post({ threadId, clientId, text, expectTo }: OwnerSend): Promise<string> {
+  async function post({ threadId, clientId, text, expectTo, images }: OwnerSend): Promise<string> {
     let response: { status: number; body: unknown };
     try {
-      response = await s.upstream.send('POST', '/api/messages', {
-        content: text,
-        threadId,
-        idempotencyKey: clientId,
-        ...(expectTo ? { confirmedTargetCats: [...expectTo] } : {}),
-      });
+      response = images
+        ? await s.upstream.sendEncoded('POST', '/api/messages', await messageForm({ content: text, threadId, idempotencyKey: clientId, confirmedTargetCats: expectTo }, images))
+        : await s.upstream.send('POST', '/api/messages', {
+            content: text,
+            threadId,
+            idempotencyKey: clientId,
+            ...(expectTo ? { confirmedTargetCats: [...expectTo] } : {}),
+          });
     } catch (error) {
       throw upstreamFailure(error);
     }
@@ -321,8 +331,8 @@ export function createRoutes(s: RouteServices) {
    * time the host received it. One canceled before any cat got it, or removed (deleted or withdrawn), is not
    * published: the host's history does not show it either.
    */
-  async function settled({ threadId, clientId, text, draftRevision }: OwnerSend, receipt: Receipt): Promise<SendOutcome> {
-    if (receipt.status === 'accepted' || receipt.status === 'delivered') s.sync.ownerSent(threadId, receipt.id, clientId, text, receipt.at);
+  async function settled({ threadId, clientId, text, draftRevision, images }: OwnerSend, receipt: Receipt): Promise<SendOutcome> {
+    if (receipt.status === 'accepted' || receipt.status === 'delivered') s.sync.ownerSent(threadId, receipt.id, clientId, text, receipt.at, images !== null);
     const draftAfter = draftRevision === null ? null : await takeSentText(threadId, draftRevision);
     return { messageId: receipt.id, status: receipt.status, draftRevision: draftAfter };
   }
@@ -539,6 +549,7 @@ export function createRoutes(s: RouteServices) {
     }
     const avatarMatch = path.match(/^\/v1\/avatars\/([^/]+)$/);
     if (method === 'GET' && avatarMatch) return avatar(decodeURIComponent(avatarMatch[1]!), res);
+    if (method === 'GET' && path === '/v1/media') return serveMedia(s.upstream, url, res);
 
     await ready();
     if (method === 'GET' && path === '/v1/home') return sendJson(res, 200, s.sync.presenter().home());

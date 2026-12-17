@@ -180,7 +180,15 @@ export type MessageBlock =
       readonly links?: readonly CardLink[];
       readonly actions?: ReadonlyArray<{ readonly label: string }>;
     }
+  | { readonly kind: 'images'; readonly title?: string; readonly items: readonly ImageItem[] }
   | { readonly kind: 'unsupported'; readonly title: string };
+
+/** One picture of an `images` block; `src` is the gateway's own path (`/v1/media?u=…`). */
+export interface ImageItem {
+  readonly src: string;
+  readonly alt?: string;
+  readonly caption?: string;
+}
 
 export interface Message {
   readonly id: string;

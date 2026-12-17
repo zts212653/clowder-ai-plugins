@@ -1,6 +1,7 @@
 /**
  * Upstream rich blocks (`extra.rich.blocks`, the cat's `create_rich_block` output) → protocol
- * `blocks`. Version 1 passes cards through; every other kind becomes a one-line placeholder.
+ * `blocks`. Version 1 passes cards through, and shows galleries and work cards as pictures where the
+ * gateway can serve them (images.ts); every other kind becomes a one-line placeholder.
  *
  * Upstream cards have `title`, `bodyMarkdown`, `tone`, `fields` and `actions` (label + action id);
  * links to other conversations normally live in `bodyMarkdown` as `/thread/...` and `/group/...`
@@ -8,6 +9,7 @@
  * card carries one.
  */
 
+import { galleryImages, workImages } from './images.js';
 import type { CardLink, MessageBlock } from './protocol.js';
 
 const PLACEHOLDER_TITLE: Readonly<Record<string, string>> = {
@@ -51,6 +53,8 @@ export function mapBlock(raw: unknown): MessageBlock | null {
   const kind = text(b.kind) ?? text(b.type);
   if (!kind) return null;
   if (kind === 'card') {
+    const work = workImages(b);
+    if (work) return work;
     const fields = Array.isArray(b.fields)
       ? b.fields.flatMap((f) => {
           const field = f as { label?: unknown; value?: unknown } | null;
@@ -70,6 +74,10 @@ export function mapBlock(raw: unknown): MessageBlock | null {
       ...(links.length ? { links } : {}),
       ...(actions.length ? { actions } : {}),
     };
+  }
+  if (kind === 'media_gallery') {
+    const gallery = galleryImages(b);
+    if (gallery) return gallery;
   }
   const title = text(b.title) ?? text(b.fileName) ?? text(b.filePath) ?? PLACEHOLDER_TITLE[kind] ?? '附件';
   return { kind: 'unsupported', title };

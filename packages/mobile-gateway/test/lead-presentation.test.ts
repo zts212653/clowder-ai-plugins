@@ -11,7 +11,7 @@ import { createMobileGatewayPlugin } from '../src/index.ts';
 import { DeviceRegistry } from '../src/pairing/devices.ts';
 import { startFakeUpstream, type FakeState } from './fake-upstream.ts';
 import { memoryStorage, silentLog } from './helpers.ts';
-import { call } from './https-client.ts';
+import { call, until } from './https-client.ts';
 
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
@@ -137,6 +137,13 @@ test('lead presentation: process detail, process view and the host draft', async
   });
 
   await t.test('process detail: one step per call in time order, results paired, at most 80, never the arguments', async () => {
+    // The start-up reads (the backfill, then once the socket is up a catch-up of each watched conversation) must be
+    // over before the reads below are counted: wait for the socket in this conversation's room, then for quiet.
+    await until(async () => (await g.upstream.roomSize(`thread:${LEAD}`)) > 0);
+    await until(() => {
+      const last = g.upstream.messageReads.at(-1);
+      return last?.endedAt !== undefined && Date.now() - last.endedAt > 500;
+    });
     const reads = g.upstream.messageReads.length;
     const res = await g.get(`/v1/conversations/${LEAD}/messages/msg_demo_lead_busy/process`);
     assert.equal(res.status, 200);

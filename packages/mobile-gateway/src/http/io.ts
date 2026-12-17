@@ -49,12 +49,12 @@ export function sendError(res: ServerResponse, status: number, code: string, mes
   sendJson(res, status, { code, message, ...extra });
 }
 
-export async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+export async function readJson(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > MAX_BODY_BYTES) throw new HttpError(413, 'body_too_large', 'Request body is too large');
+    if (size > maxBytes) throw new HttpError(413, 'body_too_large', 'Request body is too large');
     chunks.push(chunk as Buffer);
   }
   const text = Buffer.concat(chunks).toString('utf8').trim();

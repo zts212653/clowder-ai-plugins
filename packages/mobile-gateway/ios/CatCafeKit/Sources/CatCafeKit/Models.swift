@@ -749,7 +749,32 @@ public struct Quote: Codable, Hashable, Sendable {
 /// arrives as `unsupported` and is shown as a one-line placeholder.
 public enum MessageBlock: Codable, Hashable, Sendable {
     case card(Card)
+    /// Pictures: a cat's gallery, or the pictures a message carries. Each `src` is a gateway path
+    /// (`/v1/media?u=…`) read with the device key.
+    case images(Images)
     case unsupported(title: String?)
+
+    public struct Images: Codable, Hashable, Sendable {
+        public var title: String?
+        public var items: [Item]
+
+        public struct Item: Codable, Hashable, Sendable {
+            public var src: String
+            public var alt: String?
+            public var caption: String?
+
+            public init(src: String, alt: String? = nil, caption: String? = nil) {
+                self.src = src
+                self.alt = alt
+                self.caption = caption
+            }
+        }
+
+        public init(title: String? = nil, items: [Item]) {
+            self.title = title
+            self.items = items
+        }
+    }
 
     public struct Card: Codable, Hashable, Sendable {
         public var title: String
@@ -790,6 +815,8 @@ public enum MessageBlock: Codable, Hashable, Sendable {
         let kind = try c.decodeIfPresent(String.self, forKey: .kind)
         if kind == "card", let card = try? Card(from: decoder) {
             self = .card(card)
+        } else if kind == "images", let images = try? Images(from: decoder), !images.items.isEmpty {
+            self = .images(images)
         } else {
             self = .unsupported(title: try? c.decodeIfPresent(String.self, forKey: .title))
         }
@@ -801,6 +828,9 @@ public enum MessageBlock: Codable, Hashable, Sendable {
         case .card(let card):
             try c.encode("card", forKey: .kind)
             try card.encode(to: encoder)
+        case .images(let images):
+            try c.encode("images", forKey: .kind)
+            try images.encode(to: encoder)
         case .unsupported(let title):
             try c.encode("unsupported", forKey: .kind)
             try c.encodeIfPresent(title, forKey: .title)
@@ -956,6 +986,19 @@ public struct SendMessageRequest: Codable, Hashable, Sendable {
     /// True when this clientId was sent before and what came of it is not known: the gateway finishes that
     /// send (to the cats it named then) and never answers "not sent" unless that is certain. Left out otherwise.
     public var retry: Bool?
+    /// Pictures sent with the text (1 to 4); the text may then be empty. Left out when there are none.
+    public var images: [OutgoingImage]? = nil
+}
+
+/// A picture the owner sends: JPEG or PNG bytes (base64 on the wire, as `Data` encodes).
+public struct OutgoingImage: Codable, Hashable, Sendable {
+    public var type: String
+    public var data: Data
+
+    public init(type: String, data: Data) {
+        self.type = type
+        self.data = data
+    }
 }
 
 /// Whom the host would send a conversation's text to now (its routing preview, read-only).
