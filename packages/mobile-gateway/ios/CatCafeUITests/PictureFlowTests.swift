@@ -212,6 +212,45 @@ final class PictureFlowTests: XCTestCase {
         shot("r03-no-old-photo")
     }
 
+    /// Paired again with the same Mac, as when moving from the LAN onto a tunnel: a picture waiting in the composer
+    /// and a send the Mac has not confirmed are still there afterwards, and nothing of it goes out on its own.
+    func testPairingAgainWithTheSameMacKeepsWhatWasNotSent() throws {
+        // Its own conversation: the unconfirmed send it leaves stays at the bottom of that one, not of main.
+        let garden = "thread_demo_garden"
+        let link = try start()
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        open(garden)
+        let composerPictures = app.descendants(matching: .any).matching(identifier: "composerPicture")
+        let before = mock.lastSeq()
+        // A send with a picture: the Mac holds its answer for two minutes, so it stays unconfirmed (a text-only
+        // send times out sooner and the app finishes it with a retry, which would confirm it).
+        _ = mock.call("POST", "/dev/send-delay", body: ["ms": 120000])
+        let field = element("composerField")
+        field.tap()
+        field.typeText("迁到隧道前还没确认的一句")
+        pickPhotos(1)
+        waitCount(composerPictures, 1, timeout: 15)
+        tapSend()
+        waitCount(composerPictures, 0)
+        must(text(containing: "迁到隧道前还没确认的一句"), 10)
+        // And one more picture waiting in the composer, not sent.
+        pickPhotos(1)
+        waitCount(composerPictures, 1, timeout: 15)
+        shot("k00-before-pairing-again")
+
+        pairAgain(link)
+        open(garden)
+        sleep(2)
+        shot("k01-after-pairing-again")
+        waitCount(composerPictures, 1, timeout: 15)
+        must(text(containing: "迁到隧道前还没确认的一句"), 10)
+        must(text(containing: "没确认送到"), 10)
+        sleep(1)
+        shot("k02-kept-after-pairing-again")
+        let sends = mock.requests(since: before).filter { $0.method == "POST" && $0.path == "/v1/conversations/\(garden)/messages" }
+        XCTAssertEqual(sends.count, 1, "the kept send waits for 重试; it is not sent again on its own")
+    }
+
     private func start(environment: [String: String] = [:]) throws -> String {
         guard let link = ProcessInfo.processInfo.environment["CATCAFE_PAIR_LINK"], !link.isEmpty else {
             throw XCTSkip("Start DevMock/mock_gateway.py and pass TEST_RUNNER_CATCAFE_PAIR_LINK.")
@@ -236,10 +275,14 @@ final class PictureFlowTests: XCTestCase {
     }
 
     private func openMain() {
-        let mainLine = element("star-\(main)")
-        if !mainLine.waitForExistence(timeout: 20) { shot("p00-no-main-line") }
-        must(mainLine, 1)
-        mainLine.tap()
+        open(main)
+    }
+
+    private func open(_ conversationId: String) {
+        let line = element("star-\(conversationId)")
+        if !line.waitForExistence(timeout: 20) { shot("p00-no-line") }
+        must(line, 1)
+        line.tap()
         must(element("composerField"), 10)
     }
 

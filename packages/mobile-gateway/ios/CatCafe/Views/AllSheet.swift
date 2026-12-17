@@ -52,7 +52,7 @@ struct AllSheet: View {
         .confirmationDialog("和这台 Mac 断开？", isPresented: $confirmUnpair, titleVisibility: .visible) {
             Button("断开并重新配对", role: .destructive) { app.unpair() }
         } message: {
-            Text("断开后要重新扫 Mac 上的配对码。")
+            Text("断开后要重新扫 Mac 上的配对码。还没发到 Mac 的草稿、消息和图片先留在手机上，重新连上同一台 Mac 后还在。")
         }
     }
 

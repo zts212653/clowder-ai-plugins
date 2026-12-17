@@ -117,6 +117,35 @@ test('a public address that is not a DNS name keeps the gateway off and is shown
   }
 });
 
+test('a settings read that fails keeps a tunnel gateway from widening to the LAN', async () => {
+  assert.ok('error' in (await configuredPublicHost({ get: async () => Promise.reject(new Error('storage unavailable')) })));
+  const config = new Map<string, unknown>([['publicAddress', 'mobile.example.com']]);
+  const lan = lanAddresses()[0];
+  let failing = false;
+  const dataPath = await mkdtemp(join(tmpdir(), 'mg-public-'));
+  const host = {
+    dataPath,
+    storage: memoryStorage(),
+    config: { get: async (key: string) => (failing && key === 'publicAddress' ? Promise.reject(new Error('storage unavailable')) : config.get(key)) },
+    log: silentLog,
+  };
+  const definition = createMobileGatewayPlugin({ upstreamBase: 'http://127.0.0.1:9', listenPort: 0 }).create();
+  const activation = (await definition.start(host)) as any;
+  try {
+    const row = async () => ((await definition.settings(host).actions['mobile.devices']!({})) as any).data.rows[0];
+    const port = Number(/(\d+) 端口/.exec((await row()).detail)?.[1]);
+    failing = true;
+    await activation.configRefresh();
+    const after = await row();
+    assert.equal(after.label, '网关没启动', 'a failed read stops the gateway instead of reopening it on the LAN');
+    assert.match(after.detail, /外网地址/);
+    if (lan) assert.equal(await reachable(lan, port), false);
+  } finally {
+    await activation.stop();
+    await rm(dataPath, { recursive: true, force: true });
+  }
+});
+
 test('changing the public address restarts the gateway on the new terms', async () => {
   const config = new Map<string, unknown>();
   const gateway = await startWith(config);

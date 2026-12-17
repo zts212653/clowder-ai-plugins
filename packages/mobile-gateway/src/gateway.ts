@@ -73,7 +73,13 @@ const HOSTNAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]
  * A pasted `https://name/` is read as `name`; anything else that is not a plain DNS name is refused.
  */
 export async function configuredPublicHost(config: GatewayHost['config']): Promise<{ host: string | null } | { error: string }> {
-  const raw = await config.get('publicAddress').catch(() => undefined);
+  // A settings read that fails is not "left empty": reading it as empty would widen where the gateway listens.
+  let raw: unknown;
+  try {
+    raw = await config.get('publicAddress');
+  } catch {
+    return { error: '读不到「外网地址」这项设置，网关先不启动；稍后在设置页重开插件再试。' };
+  }
   if (raw === undefined || raw === null) return { host: null };
   const text = String(raw)
     .trim()

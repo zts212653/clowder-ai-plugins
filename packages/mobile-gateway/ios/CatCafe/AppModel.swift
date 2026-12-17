@@ -113,6 +113,9 @@ final class AppModel {
         let gateway = PairedGateway(endpoint: link.endpoint, deviceId: response.deviceId, ownerName: response.ownerName, pairedAt: Date().epochMs)
         try pairingStore.save(gateway, deviceKey: response.deviceKey)
         disk.removeAll()
+        // His unsent words and pictures from before come back when this is the same Mac (by its certificate,
+        // over the LAN or a tunnel alike); unconfirmed sends come back as 「没确认送到」 for him to send again.
+        disk.restoreAside(for: link.endpoint.fingerprint)
         dropStores()
         home = nil
         ledger = HomeLedger()
@@ -143,7 +146,13 @@ final class AppModel {
         eventTask?.cancel()
         eventTask = nil
         pairingStore.clear()
-        disk.removeAll()
+        // Copies of what the Mac has go; what he wrote or picked that the Mac may not have yet stays aside for this
+        // Mac only (pairing again to it, say to move onto a tunnel, must not lose it).
+        if let paired {
+            disk.setAside(for: paired.endpoint.fingerprint, keeping: LocalKeys.isUnsent(fileName:))
+        } else {
+            disk.removeAll()
+        }
         // The pictures are his; they do not stay on a phone that is no longer paired.
         pictures.client = nil
         pictures.clear()

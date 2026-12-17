@@ -151,15 +151,15 @@ final class ConversationStore {
         self.app = app
         // Builds before the host draft kept a local draft under draft-<id>: move it into the
         // pending buffer once (it is saved to the host from there) and drop the old key.
-        if let legacy = app.disk.read(key: "draft-\(id)") {
-            app.disk.remove(key: "draft-\(id)")
+        if let legacy = app.disk.read(key: LocalKeys.legacyDraft(id)) {
+            app.disk.remove(key: LocalKeys.legacyDraft(id))
             let text = String(decoding: legacy, as: UTF8.self)
-            if !text.isEmpty, app.disk.read(key: Self.pendingDraftKey(id)) == nil {
-                app.disk.write(PendingDraft(text: text, revision: 0), key: Self.pendingDraftKey(id))
+            if !text.isEmpty, app.disk.read(key: LocalKeys.pendingDraft(id)) == nil {
+                app.disk.write(PendingDraft(text: text, revision: 0), key: LocalKeys.pendingDraft(id))
             }
         }
-        pending = app.disk.read([PendingMessage].self, key: "outbox-\(id)") ?? []
-        pictures = (app.disk.read([OutgoingImage].self, key: Self.picturesKey(id)) ?? []).compactMap(ComposerPicture.init(sending:))
+        pending = app.disk.read([PendingMessage].self, key: LocalKeys.outbox(id)) ?? []
+        pictures = (app.disk.read([OutgoingImage].self, key: LocalKeys.pictures(id)) ?? []).compactMap(ComposerPicture.init(sending:))
         // Anything still "sending" from a previous launch is unknown; offer 重试 (same clientId, no duplicate).
         for index in pending.indices {
             // Older builds saved uppercase ids; the gateway uses lowercase.
@@ -173,7 +173,7 @@ final class ConversationStore {
         }
         // The composer starts from the pending buffer only (else empty until the live read returns):
         // the cached host draft may be one that was sent since.
-        if let buffer = app.disk.read(PendingDraft.self, key: Self.pendingDraftKey(id)) {
+        if let buffer = app.disk.read(PendingDraft.self, key: LocalKeys.pendingDraft(id)) {
             draftSync.restore(buffer)
             writtenPendingDraft = buffer
         }
@@ -216,9 +216,6 @@ final class ConversationStore {
         routingTask?.cancel()
         draftSaveTask?.cancel()
     }
-
-    private static func pendingDraftKey(_ id: String) -> String { "draft-pending-\(id)" }
-    private static func picturesKey(_ id: String) -> String { "pictures-\(id)" }
 
     // MARK: Rows
 
@@ -516,9 +513,9 @@ final class ConversationStore {
     private func persistPictures() {
         guard let disk = app?.disk else { return }
         if pictures.isEmpty {
-            disk.remove(key: Self.picturesKey(id))
+            disk.remove(key: LocalKeys.pictures(id))
         } else {
-            disk.write(pictures.map(\.image), key: Self.picturesKey(id))
+            disk.write(pictures.map(\.image), key: LocalKeys.pictures(id))
         }
     }
 
@@ -540,7 +537,7 @@ final class ConversationStore {
 
     private func persistOutbox() {
         guard let disk = app?.disk else { return }
-        if pending.isEmpty { disk.remove(key: "outbox-\(id)") } else { disk.write(pending, key: "outbox-\(id)") }
+        if pending.isEmpty { disk.remove(key: LocalKeys.outbox(id)) } else { disk.write(pending, key: LocalKeys.outbox(id)) }
     }
 
     // MARK: Draft (the host's)
@@ -650,7 +647,7 @@ final class ConversationStore {
         let buffer = draftSync.pendingBuffer
         guard buffer != writtenPendingDraft, let disk = app?.disk else { return }
         writtenPendingDraft = buffer
-        if let buffer { disk.write(buffer, key: Self.pendingDraftKey(id)) } else { disk.remove(key: Self.pendingDraftKey(id)) }
+        if let buffer { disk.write(buffer, key: LocalKeys.pendingDraft(id)) } else { disk.remove(key: LocalKeys.pendingDraft(id)) }
     }
 
     /// Keeps the cached conversation's process view current, so a cold start offline shows the host's choice.
