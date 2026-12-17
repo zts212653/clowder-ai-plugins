@@ -63,3 +63,10 @@ test('IME blocks native touches without destroying the active DOM', () => {
   assert.match(js, /swallowClickUntil = performance.now\(\) \+ 360;/);
   assert.match(js, /performance\.now\(\) - lastImePointerAt < 360/);
 });
+
+test('plugin detail pages keep long docs and option labels readable on phone widths', () => {
+  assert.match(css, /@media \(max-width: 640px\) \{[\s\S]*?\.page:has\(\.pcf\) \.vw-split-r \.prose\.vw-md \{[\s\S]*?max-height: 360px;[\s\S]*?overflow-y: auto;/);
+  assert.match(css, /html\[data-uu-mobile="1"\] \.page:has\(\.pcf\) \.vw-split-r \.prose\.vw-md \{[\s\S]*?max-height: 360px;/);
+  assert.match(css, /\.vw-split-r \.field \.select-t \{[\s\S]*?white-space: normal;[\s\S]*?overflow: visible;[\s\S]*?text-overflow: clip;/);
+  assert.match(css, /\.vw-split-r \.field \.select-sz \{ display: none; \}/);
+});

@@ -479,6 +479,7 @@ test('auto snapshot off/probeError transitions stay idempotent', () => {
     missCount = 0,
     target = null,
     suppressedSessionKey = '',
+    restoreOnSessionEnd = false,
   }) => {
     const calls: string[] = [];
     const settleFlags: string[] = [];
@@ -493,6 +494,7 @@ test('auto snapshot off/probeError transitions stay idempotent', () => {
       pendingRestore: false,
       pendingRestoreAt: 0,
       missCount,
+      restoreOnSessionEnd,
       focusRequested: false,
     };
     const state = { rot, imeOpen: false, imeBuffer: '' };
@@ -506,6 +508,7 @@ test('auto snapshot off/probeError transitions stay idempotent', () => {
       autoState.loadedActive = false;
       autoState.loadedSuppressed = false;
       autoState.missCount = 0;
+      autoState.restoreOnSessionEnd = false;
     };
     const setRot = (next: string) => {
       calls.push(next);
@@ -516,6 +519,11 @@ test('auto snapshot off/probeError transitions stay idempotent', () => {
         resetAutoState();
         return;
       }
+      const previous = autoState.previousRot || 'off';
+      resetAutoState();
+      setRot(previous);
+    };
+    const finishAutoRestore = () => {
       const previous = autoState.previousRot || 'off';
       resetAutoState();
       setRot(previous);
@@ -537,6 +545,7 @@ test('auto snapshot off/probeError transitions stay idempotent', () => {
       'resetAutoState',
       'setRot',
       'requestAutoRestore',
+      'finishAutoRestore',
       'tryPendingRestore',
       'applyAutoTarget',
       'requestAutoFocus',
@@ -549,6 +558,7 @@ test('auto snapshot off/probeError transitions stay idempotent', () => {
       resetAutoState,
       setRot,
       requestAutoRestore,
+      finishAutoRestore,
       tryPendingRestore,
       applyAutoTarget,
       () => {},
@@ -615,6 +625,100 @@ test('auto snapshot off/probeError transitions stay idempotent', () => {
   assert.equal(suppressedNewDevice.handle({ autoRotateMode: 'phone-aspect', displays: [] }), true);
   assert.equal(suppressedNewDevice.autoState.phase, 'active');
   assert.deepEqual(suppressedNewDevice.settleFlags, ['settle']);
+
+  const suppressedRotatedBack = build({
+    phase: 'suppressed',
+    suppressedSessionKey: 'session-a',
+    rot: 'ccw',
+    previousRot: 'off',
+    restoreOnSessionEnd: true,
+  });
+  assert.equal(suppressedRotatedBack.handle({ autoRotateMode: 'phone-aspect', displays: [] }), true);
+  assert.equal(suppressedRotatedBack.handle({ autoRotateMode: 'phone-aspect', displays: [] }), true);
+  assert.equal(suppressedRotatedBack.state.rot, 'off');
+  assert.equal(suppressedRotatedBack.autoState.phase, 'idle');
+  assert.equal(suppressedRotatedBack.autoState.restoreOnSessionEnd, false);
+  assert.deepEqual(suppressedRotatedBack.calls, ['off']);
+
+  const suppressedExited = build({
+    phase: 'suppressed',
+    suppressedSessionKey: 'session-a',
+    rot: 'off',
+    previousRot: 'off',
+  });
+  assert.equal(suppressedExited.handle({ autoRotateMode: 'phone-aspect', displays: [] }), true);
+  assert.equal(suppressedExited.handle({ autoRotateMode: 'phone-aspect', displays: [] }), true);
+  assert.equal(suppressedExited.autoState.phase, 'idle');
+  assert.deepEqual(suppressedExited.calls, []);
+});
+
+test('manual rotation re-enabled after desktop exit is restored when UU disconnects', () => {
+  const source = readFileSync(new URL('../console/components/02-uu-remote.js', import.meta.url), 'utf8');
+  const start = source.indexOf('  function setRot(');
+  const end = source.indexOf('\n  function setAppNavOpen', start);
+  assert.ok(start > 0 && end > start);
+  const autoState = {
+    phase: 'active',
+    sessionKey: 'session-a',
+    suppressedSessionKey: '',
+    lastLandscapeRot: 'ccw',
+    restoreOnSessionEnd: false,
+  };
+  const state = {
+    rot: 'ccw',
+    lastRot: 'ccw',
+    manualOffOnPortrait: false,
+    navOpen: false,
+    panelOpen: false,
+    manualKbdLift: false,
+    imeOpen: false,
+    imeBuffer: '',
+  };
+  let exits = 0;
+  const setRot = new Function(
+    'autoState',
+    'state',
+    'isValidRot',
+    'saveAutoState',
+    'savePrefs',
+    'exitFullscreen',
+    'setAppNavOpen',
+    'syncAll',
+    'window',
+    'sessionStorage',
+    'SESSION_ROT_KEY',
+    `${source.slice(start, end)}\nreturn setRot;`,
+  )(
+    autoState,
+    state,
+    (value: string) => ['off', 'cw', 'ccw', 'upright'].includes(value),
+    () => {},
+    () => {},
+    () => {
+      exits += 1;
+    },
+    () => {},
+    () => {},
+    { innerWidth: 1600, innerHeight: 900 },
+    { setItem() {} },
+    'clowder.uuRemote.rot.v2',
+  );
+
+  setRot('off', { source: 'manual' });
+  assert.equal(autoState.phase, 'suppressed');
+  assert.equal(autoState.restoreOnSessionEnd, false);
+  assert.equal(state.rot, 'off');
+  assert.equal(exits, 1);
+
+  setRot('ccw', { source: 'manual' });
+  assert.equal(autoState.phase, 'suppressed', 'manual direction still wins during the UU session');
+  assert.equal(autoState.restoreOnSessionEnd, true);
+  assert.equal(state.rot, 'ccw');
+
+  setRot('off', { source: 'manual' });
+  assert.equal(autoState.restoreOnSessionEnd, false, 'exiting again cancels the pending restore');
+  setRot('ccw', { source: 'manual' });
+  assert.equal(autoState.restoreOnSessionEnd, true);
 });
 
 test('reset reload persists ccw before maximizing and skips fullscreen', async () => {

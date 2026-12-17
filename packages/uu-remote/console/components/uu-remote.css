@@ -671,6 +671,75 @@ html[data-uu-mobile="1"][data-uu-ime-open="1"] .uu-ime-dock {
   transform: translateY(-2px) scale(1.04);
 }
 
+/* Plugin details opened on a narrow screen (or in the UU portrait stage).
+   The host stacks labels and controls here. Keep long option labels readable
+   and give the bundled README its own scroll area instead of making the
+   whole settings page many screens tall. */
+@media (max-width: 640px) {
+  .page:has(.pcf) .vw-split-r { gap: var(--sp-s, 8px); }
+  .page:has(.pcf) .vw-split-r .section { gap: var(--sp-s, 8px); }
+  .page:has(.pcf) .vw-split-r .field { gap: 2px; padding: 6px var(--sp-s, 8px); }
+  .page:has(.pcf) .vw-split-r .field > label { padding-top: 0; }
+  .page:has(.pcf) .vw-split-r .prose.vw-md {
+    max-height: 360px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 10px 12px;
+    border-radius: var(--r-l, 12px);
+    background: var(--bg-group, transparent);
+    scrollbar-width: thin;
+  }
+  .page:has(.pcf) .vw-split-r .field > :last-child .select-wrap { display: block; width: 100%; }
+  .page:has(.pcf) .vw-split-r .field .select {
+    width: 100%;
+    height: auto;
+    min-height: var(--field-h, 34px);
+    padding-block: 6px;
+    white-space: normal;
+  }
+  .page:has(.pcf) .vw-split-r .field .select-vs { display: block; }
+  .page:has(.pcf) .vw-split-r .field .select-sz { display: none; }
+  .page:has(.pcf) .vw-split-r .field .select-v,
+  .page:has(.pcf) .vw-split-r .field .select-t {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+  }
+}
+
+/* The rotated UU stage has a fixed 412px logical width, so the viewport
+   itself may be wider than the reading column and the media query above
+   does not fire. Apply the same narrow layout while that stage is active. */
+html[data-uu-mobile="1"] .page:has(.pcf) .vw-split-r { gap: var(--sp-s, 8px); }
+html[data-uu-mobile="1"] .page:has(.pcf) .vw-split-r .section { gap: var(--sp-s, 8px); }
+html[data-uu-mobile="1"] .page:has(.pcf) .vw-split-r .field { gap: 2px; padding: 6px var(--sp-s, 8px); }
+html[data-uu-mobile="1"] .page:has(.pcf) .vw-split-r .field > label { padding-top: 0; }
+html[data-uu-mobile="1"] .page:has(.pcf) .vw-split-r .prose.vw-md {
+  max-height: 360px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px 12px;
+  border-radius: var(--r-l, 12px);
+  background: var(--bg-group, transparent);
+  scrollbar-width: thin;
+}
+html[data-uu-mobile="1"] .page:has(.pcf) .vw-split-r .field > :last-child .select-wrap { display: block; width: 100%; }
+html[data-uu-mobile="1"] .page:has(.pcf) .vw-split-r .field .select {
+  width: 100%;
+  height: auto;
+  min-height: var(--field-h, 34px);
+  padding-block: 6px;
+  white-space: normal;
+}
+html[data-uu-mobile="1"] .page:has(.pcf) .vw-split-r .field .select-vs { display: block; }
+html[data-uu-mobile="1"] .page:has(.pcf) .vw-split-r .field .select-sz { display: none; }
+html[data-uu-mobile="1"] .page:has(.pcf) .vw-split-r .field .select-v,
+html[data-uu-mobile="1"] .page:has(.pcf) .vw-split-r .field .select-t {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
 /* Suppress text selection while finger-drag scrolling */
 html[data-uu-dragging="1"],
 html[data-uu-dragging="1"] * {

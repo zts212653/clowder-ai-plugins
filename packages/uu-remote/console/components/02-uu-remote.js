@@ -108,6 +108,7 @@
     pendingRestore: false,
     pendingRestoreAt: 0,
     missCount: 0,
+    restoreOnSessionEnd: false,
     timer: null,
     startTimer: null,
     probing: false,
@@ -124,6 +125,7 @@
       if (raw.lastLandscapeRot === 'cw' || raw.lastLandscapeRot === 'ccw') {
         autoState.lastLandscapeRot = raw.lastLandscapeRot;
       }
+      autoState.restoreOnSessionEnd = raw.restoreOnSessionEnd === true;
       autoState.loadedActive = raw.active === true;
       autoState.loadedSuppressed = raw.suppressed === true;
       autoState.phase = autoState.loadedSuppressed ? 'suppressed' : autoState.loadedActive ? 'active' : 'idle';
@@ -147,6 +149,7 @@
           sessionKey: autoState.sessionKey,
           suppressedSessionKey: autoState.suppressedSessionKey,
           lastLandscapeRot: autoState.lastLandscapeRot,
+          restoreOnSessionEnd: autoState.restoreOnSessionEnd,
         }),
       );
     } catch {
@@ -657,6 +660,7 @@
     autoState.loadedActive = false;
     autoState.loadedSuppressed = false;
     autoState.missCount = 0;
+    autoState.restoreOnSessionEnd = false;
     saveAutoState();
   }
 
@@ -748,7 +752,12 @@
         return true;
       }
       autoState.missCount += 1;
-      if (autoState.missCount >= 2) resetAutoState();
+      if (autoState.missCount >= 2) {
+        // Leaving UU must also undo a rotation the user turned back on after
+        // using the manual "桌面" exit inside the same phone session.
+        if (autoState.restoreOnSessionEnd) finishAutoRestore();
+        else resetAutoState();
+      }
       return true;
     }
 
@@ -809,11 +818,18 @@
       if (valid === 'off' || valid === 'upright') {
         autoState.phase = 'suppressed';
         autoState.suppressedSessionKey = autoState.sessionKey;
+        autoState.restoreOnSessionEnd = false;
         saveAutoState();
       } else if (valid === 'cw' || valid === 'ccw') {
         autoState.lastLandscapeRot = valid;
         saveAutoState();
       }
+    } else if (source === 'manual' && autoState.phase === 'suppressed') {
+      // Keep the user's chosen direction while the UU session is active, but
+      // remember to return to the pre-session rotation once UU disconnects.
+      autoState.restoreOnSessionEnd = valid === 'cw' || valid === 'ccw';
+      if (autoState.restoreOnSessionEnd) autoState.lastLandscapeRot = valid;
+      saveAutoState();
     }
     state.rot = valid;
     if (valid !== 'off') {
@@ -2082,6 +2098,7 @@
         lastLandscapeRot: autoState.lastLandscapeRot,
         pendingRestore: autoState.pendingRestore,
         missCount: autoState.missCount,
+        restoreOnSessionEnd: autoState.restoreOnSessionEnd,
       };
     },
     refresh: syncAll,
