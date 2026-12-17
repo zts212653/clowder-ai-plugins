@@ -6,7 +6,7 @@ A standard Clowder AI plugin (`official.uu-remote`) for streaming Clowder to you
 
 ## Getting Started
 
-The **带猫出门** (“Take the cat out”) guide in the sidebar walks through three steps:
+The `带猫出门` (“Take the cat out”) guide in the sidebar walks through three steps:
 
 1. **PC**: detect UU Remote for Windows, launch it when installed, or open the official download page when missing.
 2. **Phone**: scan the Android or iPhone QR code, log in with the same account, and connect to this PC; the guide detects the UU session automatically.
@@ -41,7 +41,7 @@ Phone streaming and WeChat reminders work independently: step 2 can be skipped, 
 ## Phone Setup
 
 1. Install and enable **UU Remote Portrait Workspace** in Clowder AI settings → Plugins.
-2. Use **带猫出门** in the sidebar to finish the PC client, phone QR connection, and WeChat notification setup.
+2. Use `带猫出门` in the sidebar to finish the PC client, phone QR connection, and WeChat notification setup.
 3. Connect NetEase UU Remote on your phone and tap **Rotate Screen**.
 4. The desktop rotates automatically; use **Rotate UU** in the sidebar to switch manually.
 5. Enable **Touch Mode** in UU Remote and **Privacy Screen** when away from your desk.
@@ -65,7 +65,7 @@ Phone streaming and WeChat reminders work independently: step 2 can be skipped, 
 
 ## 0.1.30
 
-- Switched the recommended WeChat path to **WeChat Personal Connector**: UU authors a “UU 远程提醒” plugin message into the connector's bound Clowder thread, and the connector relays it to WeChat without ServerChan or its daily 5-message limit.
+- Switched the recommended WeChat path to **WeChat Personal Connector**: UU authors a `UU 远程提醒` plugin message into the connector's bound Clowder thread, and the connector relays it to WeChat without ServerChan or its daily 5-message limit.
 - Reworked the setup guide's third step to detect the connector and its `WeChat …` notification thread, send a test reminder, and enable notifications after confirmation.
 - Added the `wechat-personal` channel and optional `wechatThread` setting. Legacy channels remain compatible; ServerChan is no longer recommended by the guide.
 
@@ -73,7 +73,7 @@ Phone streaming and WeChat reminders work independently: step 2 can be skipped, 
 
 ## 0.1.29 (historical)
 
-- Added the **带猫出门** first-run guide for UU client detection, phone QR onboarding, connection detection, and ServerChan Turbo WeChat binding.
+- Added the `带猫出门` first-run guide for UU client detection, phone QR onboarding, connection detection, and ServerChan Turbo WeChat binding.
 - Added the `serverchan` channel for WeChat notifications without installing ntfy; the free ServerChan Turbo tier allows 5 messages per day.
 - Existing notification configurations and channels are preserved.
 
