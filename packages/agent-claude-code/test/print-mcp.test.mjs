@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,7 +10,7 @@ import { printEnvironment } from '../src/print-profile.mjs';
 const helper = fileURLToPath(new URL('../src/print-helper.mjs', import.meta.url));
 
 async function runPrint(t) {
-  const root = await mkdtemp(join(tmpdir(), 'claude-print-mcp-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'claude-print-mcp-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   const profileHome = join(root, 'profile');
   const runHome = join(root, 'run');
