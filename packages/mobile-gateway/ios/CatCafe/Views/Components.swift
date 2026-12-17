@@ -38,7 +38,8 @@ final class AvatarCache {
             images[path] = image
             disk.write(data, key: path)
         } catch {
-            if asked == generation { failed.insert(path) }
+            // Cancelled because its row went off screen: not failed, read again when it shows.
+            if asked == generation, !Task.isCancelled { failed.insert(path) }
         }
     }
 

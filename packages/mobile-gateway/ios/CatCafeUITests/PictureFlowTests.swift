@@ -95,6 +95,33 @@ final class PictureFlowTests: XCTestCase {
         XCTAssertEqual(lastImages.count, 4, "the four kept across the relaunch")
     }
 
+    /// Two pictures side by side, the second still on its way (the timeline's reads answer late). The first is opened
+    /// full screen and swiped to the second, which the viewer reads at once: back in the conversation the second
+    /// shows, and the late answer of the timeline's read, older, changes nothing.
+    func testTheViewerShowingAPictureStillLoadingInTheTimelineSettlesIt() throws {
+        _ = try start()
+        XCTAssertNotNil(mock.call("POST", "/dev/gallery", body: ["conversationId": main, "slowSecondMs": 15000]))
+        let first = app.buttons["第一张"]
+        must(first, 15)
+        let postedAt = Date()
+        XCTAssertFalse(app.buttons["第二张"].exists, "the second is still on its way")
+        _ = mock.call("POST", "/dev/slow-off") // the viewer's read answers at once; the timeline's stay late
+        first.tap()
+        must(element("pictureViewer"), 5)
+        app.swipeLeft()
+        must(text(containing: "2 / 2"), 5)
+        sleep(2)
+        shot("g01-viewer-second")
+        app.buttons["closePicture"].tap()
+        XCTAssertTrue(waitForDisappearance(element("pictureViewer"), timeout: 5))
+        must(app.buttons["第二张"], 5)
+        XCTAssertLessThan(Date().timeIntervalSince(postedAt), 15, "shown before the timeline's own read answered")
+        Thread.sleep(forTimeInterval: max(0, 18 - Date().timeIntervalSince(postedAt)))
+        XCTAssertTrue(app.buttons["第二张"].exists, "still shown after the older answer came")
+        XCTAssertFalse(text(containing: "没取到").exists, "nothing failed")
+        shot("g02-second-shows")
+    }
+
     /// A work shown, then withdrawn (its media is `no-store`, then 404): opened full screen, it says it is gone
     /// and leaves the timeline too; after a relaunch it does not come back.
     func testAWorkWithdrawnAfterItWasShownIsTakenOffTheScreen() throws {

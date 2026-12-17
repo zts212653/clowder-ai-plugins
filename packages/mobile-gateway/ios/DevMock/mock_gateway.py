@@ -67,6 +67,8 @@ Dev-only endpoints (no device key; for the UI test and for poking by hand):
 - POST /dev/pictures {"conversationId"}: a cat posts two made-up pictures with a title, then one alone
   (`images` blocks; GET /v1/media?u= serves them, like the gateway). A send may carry `images` too
   (1 to 4, base64): its message shows them, read back from /v1/media.
+- POST /dev/gallery {"conversationId", "slowSecondMs"}: a cat posts two new pictures side by side; every read of the
+  second answers slowSecondMs late until POST /dev/slow-off (reads made before it stay late).
 - POST /dev/work-picture {"conversationId"}: a cat posts a picture work (its media is never kept: `no-store`).
 - POST /dev/withdraw: that work is withdrawn; its media answers 404 media_not_found from then on.
 - POST /dev/restart {"putOff": [waiting ids], "push": bool}: as if the gateway started again: the next
@@ -315,6 +317,7 @@ class State:
         self.cancel_next = None           # dev: the next first send fails, and its retry's receipt says this
         self.cancel_ids = {}              # dev: client id -> the receipt status its retry finds
         self.pin_delay_ms = 0             # dev: the next pin or unpin is written this late            # dev: the next home read answers this late, with the home of when it came
+        self.slow_media = {}              # dev: host path -> ms each read of it answers late (until /dev/slow-off)
         self.requests = []            # what the app asked, for GET /dev/requests
         self.children = {}            # id -> [Conversation]
         self.groups = {}              # id -> (info, [conversation ids])
@@ -877,6 +880,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {})
         if parts == ["dev", "pictures"]:
             return self.plant_pictures(body.get("conversationId") or "thread_demo_main")
+        if parts == ["dev", "gallery"]:
+            return self.plant_gallery(body.get("conversationId") or "thread_demo_main", int(body.get("slowSecondMs", 0)))
+        if parts == ["dev", "slow-off"]:
+            with STATE.lock:
+                STATE.slow_media.clear()
+            return self.send_json(200, {})
         if parts == ["dev", "work-picture"]:
             return self.plant_work_picture(body.get("conversationId") or "thread_demo_main")
         if parts == ["dev", "withdraw"]:
@@ -1067,6 +1076,10 @@ class Handler(BaseHTTPRequestHandler):
         if not found:
             return self.error(404, "media_not_found", "没有这张图")
         mime, data = found
+        with STATE.lock:
+            slow = STATE.slow_media.get(host_path, 0)
+        if slow:
+            time.sleep(slow / 1000)
         self.send_response(200)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(data)))
@@ -1090,6 +1103,20 @@ class Handler(BaseHTTPRequestHandler):
         STATE.add_message(pair)
         STATE.add_message(single)
         return self.send_json(200, {"ids": [pair["id"], single["id"]]})
+
+    def plant_gallery(self, cid, slow_second_ms):
+        at = now_ms()
+        first, second = f"/uploads/demo-g{at}-a.png", f"/uploads/demo-g{at}-b.png"
+        with STATE.lock:
+            STATE.media[first] = ("image/png", demo_png(1000, 700, (240, 220, 190), (180, 120, 90)))
+            STATE.media[second] = ("image/png", demo_png(1000, 700, (190, 210, 240), (80, 100, 150)))
+            if slow_second_ms:
+                STATE.slow_media[second] = slow_second_ms
+        msg = message(cid, f"msg_demo_gallery_{at}", author(XIANXIAN), "两张：", at,
+                      [{"kind": "images", "title": "示例：两张图",
+                        "items": [{"src": media_src(first), "alt": "第一张"}, {"src": media_src(second), "alt": "第二张"}]}])
+        STATE.add_message(msg)
+        return self.send_json(200, {"id": msg["id"]})
 
     def plant_work_picture(self, cid):
         with STATE.lock:

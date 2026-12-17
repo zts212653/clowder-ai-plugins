@@ -86,33 +86,46 @@ final class PictureCache {
         }
         // Unpaired or paired elsewhere since it was asked for: what it brought is not shown.
         guard asked == bytes.generation else { return }
+        // Its row went off screen (scrolled past) and the read was cancelled: that is no failure. One still loading
+        // is read again when it shows; one shown stays.
+        if Task.isCancelled {
+            if case .loading? = states[src] { states[src] = nil }
+            return
+        }
         // A recheck that failed on the way (offline, say) leaves the picture shown; one the gateway says is gone does not.
         if case .failed = outcome, case .loaded? = states[src] { return }
-        guard reads.use(read, of: src) else { return }
-        states[src] = outcome
-        guard case .loaded = outcome else { return }
-        order.removeAll { $0 == src }
-        order.append(src)
-        while order.count > Self.memoryLimit { states[order.removeFirst()] = nil }
+        settle(src, outcome, read: read)
     }
 
     /// The picture for the viewer, larger than the timeline's. Nil when it could not be read; when the gateway says
     /// it is gone (a work withdrawn since the timeline showed it), the timeline's copy goes too.
+    /// What it read also settles the timeline's copy (a timeline read still on its way then counts as older).
     func viewerImage(_ src: String) async -> UIImage? {
         let asked = bytes.generation
         let read = reads.start(src)
         do {
-            guard let data = try await bytes.data(src), asked == bytes.generation, reads.use(read, of: src) else { return nil }
-            return await Self.decode(data, maxPixels: Self.viewerPixels)
+            guard let data = try await bytes.data(src) else { return nil }
+            async let large = Self.decode(data, maxPixels: Self.viewerPixels)
+            let small = await Self.decode(data, maxPixels: Self.timelinePixels)
+            guard asked == bytes.generation else { return nil }
+            if let small { settle(src, .loaded(small), read: read) }
+            return await large
         } catch GatewayError.http(404, _, _) {
-            if asked == bytes.generation, reads.use(read, of: src) {
-                order.removeAll { $0 == src }
-                states[src] = .gone
-            }
+            if asked == bytes.generation { settle(src, .gone, read: read) }
             return nil
         } catch {
             return nil
         }
+    }
+
+    /// The answer of `read` becomes what the timeline shows, unless a read started after it settled already.
+    private func settle(_ src: String, _ state: State, read: Int) {
+        guard reads.use(read, of: src) else { return }
+        states[src] = state
+        order.removeAll { $0 == src }
+        guard case .loaded = state else { return }
+        order.append(src)
+        while order.count > Self.memoryLimit { states[order.removeFirst()] = nil }
     }
 
     /// Forgets every picture, in memory and on disk; answers on their way are dropped.
