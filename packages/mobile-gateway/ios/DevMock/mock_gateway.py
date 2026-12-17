@@ -1198,6 +1198,11 @@ class Handler(BaseHTTPRequestHandler):
     def send_message(self, cid, body):
         client_id, text = body.get("clientId"), (body.get("text") or "").strip()
         delay, STATE.send_delay_ms = STATE.send_delay_ms, 0
+        # /dev/reroute belongs to the next send that arrives, not to one held by an earlier /dev/send-delay that
+        # answers later (it would take the reroute meant for a later send).
+        rerouted = False
+        if STATE.reroute_once and body.get("expectTo") is not None and body.get("retry") is not True:
+            STATE.reroute_once, rerouted = False, True
         if delay:
             time.sleep(delay / 1000)
         images = body.get("images")
@@ -1238,8 +1243,7 @@ class Handler(BaseHTTPRequestHandler):
         if expect is not None and not retry:
             # Like the gateway: the host's routing for this text now must be exactly these cats.
             now = {t["catId"] for t in route_text(cid, text)["targets"]}
-            if STATE.reroute_once:
-                STATE.reroute_once = False
+            if rerouted:
                 now = {"codex62-astra"}
             if not isinstance(expect, list) or set(expect) != now:
                 return self.send_json(409, {"code": "recipients_changed", "message": "Whom this goes to changed since it was shown",

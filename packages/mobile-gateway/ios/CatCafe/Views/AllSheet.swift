@@ -25,6 +25,7 @@ struct AllSheet: View {
                         if !home.working.isEmpty { workingSection(home.working) }
                     }
                     fullList
+                    KeptSection()
                     macSection
                 }
                 .padding(.horizontal, 14)

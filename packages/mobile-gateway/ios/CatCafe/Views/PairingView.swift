@@ -198,6 +198,9 @@ struct PairingView: View {
             default:
                 error = AppModel.describe(gateway)
             }
+        } catch let keeping as AppModel.KeepingFailed {
+            lastScanned = nil
+            self.error = "手机上还有没发出去的内容，没能先存好，所以先没配对：\(keeping.localizedDescription)"
         } catch {
             lastScanned = nil
             self.error = "没存进钥匙串：\(error.localizedDescription)"

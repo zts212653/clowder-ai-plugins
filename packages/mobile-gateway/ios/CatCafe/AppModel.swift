@@ -78,6 +78,7 @@ final class AppModel {
     init() {
         if let saved = pairingStore.load() {
             paired = saved.gateway
+            if disk.storeOwner == nil { disk.setStoreOwner(saved.gateway.endpoint.fingerprint) }
             client = GatewayClient(endpoint: saved.gateway.endpoint, deviceKey: saved.deviceKey)
             phase = .paired
             if let data = disk.read(key: "home.json"), let cached = try? JSONDecoder().decode(HomeResponse.self, from: data) {
@@ -101,21 +102,37 @@ final class AppModel {
         watchLink.installed = { [weak self] in self?.watchInstalled = $0 }
         if let paired { watchAsked = WatchKeyAsks().isPending(phoneDeviceId: paired.deviceId) }
         watchLink.activate()
+        refreshKept()
     }
 
     var nowMs: EpochMs { Date().epochMs + serverSkewMs }
 
     // MARK: Pairing
 
+    /// Keeping his unsent words and pictures failed, so the step that would have removed them did not happen.
+    struct KeepingFailed: LocalizedError {
+        let underlying: Error
+        var errorDescription: String? { underlying.localizedDescription }
+    }
+
     func pair(with link: PairingLink) async throws {
+        // Anything unsent still in the store (the Mac had revoked this phone and keeping failed then) is kept first;
+        // if that fails, nothing is paired or emptied.
+        do { try disk.setAside(for: disk.storeOwner ?? "", keeping: LocalKeys.isUnsent(fileName:)) } catch { throw KeepingFailed(underlying: error) }
         let pairing = GatewayClient(endpoint: link.endpoint, deviceKey: nil)
         let response = try await pairing.pair(code: link.code, deviceName: UIDevice.current.name)
         let gateway = PairedGateway(endpoint: link.endpoint, deviceId: response.deviceId, ownerName: response.ownerName, pairedAt: Date().epochMs)
         try pairingStore.save(gateway, deviceKey: response.deviceKey)
-        disk.removeAll()
+        disk.setStoreOwner(link.endpoint.fingerprint)
         // His unsent words and pictures from before come back when this is the same Mac (by its certificate,
         // over the LAN or a tunnel alike); unconfirmed sends come back as 「没确认送到」 for him to send again.
-        disk.restoreAside(for: link.endpoint.fingerprint)
+        // Sets of other pairings stay listed under 「全部」.
+        do {
+            try disk.restoreAside(for: link.endpoint.fingerprint)
+        } catch {
+            toast = String(localized: "之前没发出去的内容有些没放回来，在「全部」里还能找到")
+        }
+        refreshKept()
         dropStores()
         home = nil
         ledger = HomeLedger()
@@ -141,18 +158,25 @@ final class AppModel {
         }
     }
 
-    func unpair(notice: String? = nil) {
+    /// Unpairs. `notice` set means the Mac no longer knows this phone: it unpairs whatever happens. Without it he
+    /// asked to, and when his unsent words cannot be kept it stays paired, says why, and returns false.
+    @discardableResult
+    func unpair(notice: String? = nil) -> Bool {
+        // Copies of what the Mac has go; what he wrote or picked that the Mac may not have yet is kept for this Mac
+        // (pairing again to it, say to move onto a tunnel, brings it back). Kept only once copied; if keeping fails
+        // the files stay in the store, which remembers its Mac, and pairing keeps them before anything else.
+        do {
+            try disk.setAside(for: paired?.endpoint.fingerprint ?? disk.storeOwner ?? "", keeping: LocalKeys.isUnsent(fileName:))
+        } catch {
+            if notice == nil {
+                toast = String(localized: "没能先存好还没发出去的内容，先没断开：") + error.localizedDescription
+                return false
+            }
+        }
         watchAsked = false
         eventTask?.cancel()
         eventTask = nil
         pairingStore.clear()
-        // Copies of what the Mac has go; what he wrote or picked that the Mac may not have yet stays aside for this
-        // Mac only (pairing again to it, say to move onto a tunnel, must not lose it).
-        if let paired {
-            disk.setAside(for: paired.endpoint.fingerprint, keeping: LocalKeys.isUnsent(fileName:))
-        } else {
-            disk.removeAll()
-        }
         // The pictures are his; they do not stay on a phone that is no longer paired.
         pictures.client = nil
         pictures.clear()
@@ -165,6 +189,37 @@ final class AppModel {
         path = []
         connection = .connecting
         phase = .pairing(notice: notice)
+        refreshKept()
+        return true
+    }
+
+    // MARK: Kept from other pairings
+
+    /// Sets of his unsent words no pairing took back (another Mac's, or this Mac's before its certificate changed).
+    private(set) var kept: [KeptSet] = []
+
+    func refreshKept() { kept = disk.keptSets() }
+
+    /// He brings a set back. Open conversations go first so none writes over what comes in; unconfirmed sends come
+    /// back as 「没确认送到」 and wait for him to retry.
+    func bringBack(_ set: KeptSet) {
+        path = []
+        dropStores()
+        do {
+            let restored = try disk.restore(set)
+            refreshKept()
+            toast = kept.contains { $0.id == set.id }
+                ? String(localized: "放回来 \(restored) 项；同一对话里已有更新的，旧的还留着")
+                : String(localized: "放回来了")
+        } catch {
+            refreshKept()
+            toast = String(localized: "没全放回来，剩下的还留着：") + error.localizedDescription
+        }
+    }
+
+    func forget(_ set: KeptSet) {
+        do { try disk.forget(set) } catch { toast = String(localized: "没删掉：") + error.localizedDescription }
+        refreshKept()
     }
 
     /// Any call that got `401 device_unknown` ends up here.

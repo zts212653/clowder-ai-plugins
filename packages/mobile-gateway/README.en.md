@@ -22,7 +22,7 @@ Lets the paired Cat Café phone and watch apps reach this Mac: directly on the s
 
 ## What it stores
 
-- Plugin data directory `mobile-gateway/tls/gateway.pem`: the self-signed certificate and private key, mode 0600, created on first use and valid for 825 days. A new certificate has a new fingerprint, so phones must pair again.
+- Plugin data directory `mobile-gateway/tls/gateway.pem`: the self-signed certificate and private key, mode 0600, created on first use and valid for 825 days. A new certificate has a new fingerprint, so phones must pair again. Pairing again keeps what the phone had not sent yet (drafts, messages, pictures): pairing back to the Mac with the same certificate brings it back; after a new certificate or with another Mac it waits in the app under 全部 › 之前没发出去的, where the owner reads it and brings it back or drops it. An unconfirmed message brought back is sent only when he taps retry.
 - Plugin private storage: paired devices (name, platform, SHA-256 of the key, paired and last-seen times) and unused pairing codes (SHA-256 only). Kept when the plugin is disabled or uninstalled.
 
 ## Development and verification

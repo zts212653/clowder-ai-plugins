@@ -17,4 +17,31 @@ public enum LocalKeys {
     public static func isUnsent(fileName: String) -> Bool {
         ["draft-", "outbox-", "pictures-"].contains { fileName.hasPrefix($0) }
     }
+
+    /// Which of his unsent things a file holds, and for which conversation.
+    public enum Unsent: Hashable, Sendable {
+        case pendingDraft(conversationId: String)
+        case legacyDraft(conversationId: String)
+        case outbox(conversationId: String)
+        case pictures(conversationId: String)
+
+        public init?(fileName: String) {
+            let kinds: [(String, (String) -> Unsent)] = [
+                ("draft-pending-", { .pendingDraft(conversationId: $0) }),
+                ("draft-", { .legacyDraft(conversationId: $0) }),
+                ("outbox-", { .outbox(conversationId: $0) }),
+                ("pictures-", { .pictures(conversationId: $0) }),
+            ]
+            guard let (prefix, make) = kinds.first(where: { fileName.hasPrefix($0.0) }),
+                  fileName.count > prefix.count
+            else { return nil }
+            self = make(String(fileName.dropFirst(prefix.count)))
+        }
+
+        public var conversationId: String {
+            switch self {
+            case .pendingDraft(let id), .legacyDraft(let id), .outbox(let id), .pictures(let id): id
+            }
+        }
+    }
 }
