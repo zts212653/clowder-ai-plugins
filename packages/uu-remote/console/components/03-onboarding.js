@@ -76,6 +76,7 @@
     autoAttempts: 0,
     autoDone: false,
     channelCheckSeq: 0,
+    channelInputAt: 0,
     lastChannel: 'off',
     lastFocus: null,
   };
@@ -2727,6 +2728,7 @@
       function (event) {
         const target = event.target;
         if (!target || target.tagName !== 'SELECT' || target.id !== PUSH_CHANNEL_SELECT_ID) return;
+        state.channelInputAt = Date.now();
         void syncClosedPushChannel(typeof target.value === 'string' ? target.value : '', 20);
       },
       true,
@@ -2741,7 +2743,20 @@
       else if (hasSetupHistory()) void syncClosedPushChannel(undefined, 1);
     });
     scheduleAutoOpen(0);
-    if (hasSetupHistory()) void syncClosedPushChannel(undefined, 1);
+    if (hasSetupHistory()) {
+      void syncClosedPushChannel(undefined, 1);
+      // A window restored while the UU runtime is still starting can fail its
+      // first status read. Retry a few times so an already-dismissed guide
+      // resumes once the runtime is ready, unless the user just changed the
+      // channel select (that path has its own save-and-open polling).
+      [1500, 4000, 8000, 15000].forEach(function (wait) {
+        window.setTimeout(function () {
+          if (state.open || !hasSetupHistory()) return;
+          if (Date.now() - state.channelInputAt < 15000) return;
+          void syncClosedPushChannel(undefined, 1);
+        }, wait);
+      });
+    }
   }
 
   window.__CLOWDER_UU_SETUP__ = {
