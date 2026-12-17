@@ -98,6 +98,9 @@ public static class ClowderWindowFocus
     [DllImport("user32.dll")]
     private static extern bool IsIconic(IntPtr hWnd);
 
+    [DllImport("user32.dll")]
+    private static extern bool IsZoomed(IntPtr hWnd);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetWindowTextLengthW(IntPtr hWnd);
 
@@ -199,6 +202,7 @@ public static class ClowderWindowFocus
     {
         if (titleHint == null) titleHint = "";
         var candidates = new List<IntPtr>();
+        var desktopClients = new HashSet<IntPtr>();
         var hintMatches = new Dictionary<IntPtr, bool>();
         var brandMatches = new Dictionary<IntPtr, bool>();
         try
@@ -227,6 +231,9 @@ public static class ClowderWindowFocus
                 bool matchesBrand = titleText.IndexOf("Clowder AI", StringComparison.OrdinalIgnoreCase) >= 0;
                 bool matchesHint = titleHint.Length >= 8 && titleText.IndexOf(titleHint, StringComparison.OrdinalIgnoreCase) >= 0;
                 if (!matchesBrand && !matchesHint) return true;
+                if (String.Equals(processName, "Clowder AI", StringComparison.OrdinalIgnoreCase)
+                    || String.Equals(processName, "clowder-ai", StringComparison.OrdinalIgnoreCase))
+                    desktopClients.Add(hWnd);
                 candidates.Add(hWnd);
                 hintMatches[hWnd] = matchesHint;
                 brandMatches[hWnd] = matchesBrand;
@@ -258,7 +265,7 @@ public static class ClowderWindowFocus
             // A maximize is only meaningful on the UU virtual display; resizing a
             // desktop window the phone cannot see would just disturb the desktop.
             if (maximize && monitorPriority < 3) continue;
-            int priority = priorityOf(monitorPriority, hinted, branded);
+            int priority = priorityOf(monitorPriority, hinted, branded) + (desktopClients.Contains(candidate) ? 20 : 0);
             if (priority > bestPriority)
             {
                 bestPriority = priority;
@@ -274,7 +281,7 @@ public static class ClowderWindowFocus
                 hintMatches.TryGetValue(candidate, out hinted);
                 bool branded = false;
                 brandMatches.TryGetValue(candidate, out branded);
-                int priority = priorityOf(MonitorPriority(candidate, gameViewerDevices), hinted, branded);
+                int priority = priorityOf(MonitorPriority(candidate, gameViewerDevices), hinted, branded) + (desktopClients.Contains(candidate) ? 20 : 0);
                 if (priority > bestPriority)
                 {
                     bestPriority = priority;
@@ -288,14 +295,20 @@ public static class ClowderWindowFocus
         }
         try
         {
-            if (IsIconic(target)) ShowWindowAsync(target, SwRestore);
+            if (IsIconic(target)) {
+                ShowWindowAsync(target, SwRestore);
+                for (int i = 0; i < 12 && IsIconic(target); i++) System.Threading.Thread.Sleep(25);
+            }
             if (canMaximize) ShowWindowAsync(target, SwMaximize);
-            bool foreground = ForceForeground(target);
+            if (GetForegroundWindow() != target) ForceForeground(target);
+            // Restore/maximize and the foreground switch are asynchronous.
+            System.Threading.Thread.Sleep(150);
+            bool foreground = GetForegroundWindow() == target && !IsIconic(target);
             return new
             {
                 supported = true,
-                focused = true,
-                maximized = canMaximize,
+                focused = foreground,
+                maximized = IsZoomed(target),
                 foreground,
                 alreadyForeground = GetForegroundWindow() == target
             };

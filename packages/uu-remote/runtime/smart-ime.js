@@ -7,6 +7,8 @@ const MAX_CANDIDATES = 40;
 const MAX_INPUT_LETTERS = 80;
 const USER_FILE = 'rime-ice-user.json';
 const HAS_VOWEL_RE = /[aeiouvy]/;
+// News-heavy corpus frequencies otherwise bury common chat/keyboard choices.
+const CHAT_WORDS = new Set(['你好', '中国', '谢谢', '今天', '继续', '键盘', '手机', '世界']);
 
 function parseInput(raw) {
   const normalized = String(raw ?? '')
@@ -84,6 +86,25 @@ function alignsWithForcedBreaks(startPos, segs, forcedBreaks) {
   return true;
 }
 
+// Each syllable must contribute a nonempty prefix. Keep alternative boundaries
+// (e.g. z + hao vs zh + ao) without expanding every spelling at load time.
+function matchesPrefixes(clean, segs, forcedBreaks) {
+  let positions = new Set([0]);
+  for (const seg of segs) {
+    const next = new Set();
+    for (const start of positions) {
+      for (let i = 0; i < seg.length && clean[start + i] === seg[i]; i++) {
+        const end = start + i + 1;
+        next.add(end);
+        if (forcedBreaks.has(end)) break;
+      }
+    }
+    if (!next.size) return false;
+    positions = next;
+  }
+  return positions.has(clean.length);
+}
+
 /**
  * Local Rime Ice statistical sentence decoder (negative log-likelihood Viterbi).
  * Supports continuous full-sentence typing, partial prefix selection, apostrophe
@@ -96,7 +117,7 @@ export class SmartPinyinIme {
   #user = new Map();
   #saveTimer = null;
   #fullPy = new Map();
-  #initials = new Map();
+  #firstTwoInitials = new Map();
   #chars = new Map();
   #prefixChars = new Map();
   #syllables = new Set();
@@ -160,10 +181,11 @@ export class SmartPinyinIme {
         const flat = segs.join('');
         const entry = { word, py: segs.join("'"), segs, letterLen: flat.length, score };
         pushCapped(this.#fullPy, flat, entry, 60);
-        const initKey = segs.map((seg) => seg[0]).join('');
-        if (initKey.length >= 2 && initKey.length <= 8) {
-          pushCapped(this.#initials, initKey, entry, 50);
-        }
+        // Keep one reference per word; pruning by frequency here would drop
+        // words that become unambiguous once more letters are typed.
+        const key = segs[0][0] + segs[1][0];
+        if (!this.#firstTwoInitials.has(key)) this.#firstTwoInitials.set(key, []);
+        this.#firstTwoInitials.get(key).push(entry);
         this.#maxWordLetters = Math.max(this.#maxWordLetters, flat.length);
       }
 
@@ -176,7 +198,6 @@ export class SmartPinyinIme {
     }
 
     finalizeCappedMap(this.#fullPy, 60);
-    finalizeCappedMap(this.#initials, 50);
     finalizeCappedMap(this.#chars, 90);
     finalizeCappedMap(this.#prefixChars, 18);
     this.#loaded = true;
@@ -188,6 +209,26 @@ export class SmartPinyinIme {
 
   #userLogBoost(word) {
     return Math.min(2.2, (this.#user.get(word) || 0) * 0.35);
+  }
+
+  #abbreviations(clean, forcedBreaks) {
+    if (clean.length < 2 || clean.length >= this.#maxWordLetters) return [];
+    const matches = [];
+    const checked = new Set();
+    for (let i = 1; i < clean.length && this.#syllablePrefixes.has(clean.slice(0, i)); i++) {
+      const key = clean[0] + clean[i];
+      if (!checked.has(key)) {
+        checked.add(key);
+        for (const entry of this.#firstTwoInitials.get(key) || []) {
+          if (entry.segs.length > clean.length || entry.letterLen <= clean.length) continue;
+          if (!matchesPrefixes(clean, entry.segs, forcedBreaks)) continue;
+          const score = entry.score + (CHAT_WORDS.has(entry.word) ? 300 : 0);
+          matches.push({ word: entry.word, score, rank: score + this.#userScore(entry.word) });
+        }
+      }
+      if (forcedBreaks.has(i)) break;
+    }
+    return matches.sort((a, b) => b.rank - a.rank);
   }
 
   async query(rawInput) {
@@ -210,6 +251,10 @@ export class SmartPinyinIme {
 
     const isExactSingleSyllable = forcedBreaks.size === 0 && this.#syllables.has(clean);
     const best = this.#viterbi(clean, forcedBreaks);
+    const exactPhrases = (this.#fullPy.get(clean) || []).filter((entry) =>
+      alignsWithForcedBreaks(0, entry.segs, forcedBreaks),
+    );
+    const abbreviations = exactPhrases.length ? [] : this.#abbreviations(clean, forcedBreaks);
 
     // Case 1: Exact single Mandarin syllable (e.g. "le", "de", "shi", "wo")
     // Full-syllable characters ("了", "的", "是", "我") MUST rank ahead of 2-letter initials ("灵儿", "玩偶")!
@@ -219,8 +264,7 @@ export class SmartPinyinIme {
         const tier = !entry.rare && entry.score >= 3000 ? 600 : 200;
         add(entry.word, clean.length, entry.score, tier);
       }
-      const jianpin = this.#initials.get(clean) || [];
-      for (const entry of jianpin.slice(0, 12)) {
+      for (const entry of abbreviations.slice(0, 12)) {
         add(entry.word, clean.length, entry.score, 350);
       }
       candidates.sort((a, b) => b.priority - a.priority || b.score - a.score);
@@ -237,10 +281,6 @@ export class SmartPinyinIme {
       this.#syllablePrefixes.has(clean) &&
       (!best || best.steps.length <= 1)
     ) {
-      const jianpin = clean.length >= 2 ? this.#initials.get(clean) || [] : [];
-      for (const entry of jianpin.slice(0, 10)) {
-        add(entry.word, clean.length, entry.score, 520);
-      }
       const prefChars = this.#prefixChars.get(clean) || [];
       for (const entry of prefChars) {
         add(entry.word, clean.length, entry.score, 500);
@@ -249,21 +289,16 @@ export class SmartPinyinIme {
 
     // Case 3: Multi-syllable words, continuous whole sentences, and pure shorthand jianpin
     // 3a. Exact full-pinyin dictionary phrase covering the entire buffer (respecting apostrophe breaks)
-    const exactPhrases = this.#fullPy.get(clean) || [];
     for (const entry of exactPhrases) {
-      if (alignsWithForcedBreaks(0, entry.segs, forcedBreaks)) {
-        add(entry.word, clean.length, entry.score, 700);
-      }
+      add(entry.word, clean.length, entry.score, 700);
     }
 
-    // 3b. Pure shorthand jianpin covering entire input (e.g. "wm" -> "我们", "jxtj" -> "继续推进", "wsm" -> "为什么")
-    if (forcedBreaks.size === 0 && clean.length >= 2 && clean.length <= 8) {
-      const jianpin = this.#initials.get(clean) || [];
-      // If input has no valid full-pinyin Viterbi decode (pure consonants), promote jianpin to top!
-      const jianpinPriority = !best || best.hasRawFallback ? 680 : 260;
-      for (const entry of jianpin.slice(0, 16)) {
-        add(entry.word, clean.length, entry.score, jianpinPriority);
-      }
+    // 3b. Prefer dictionary matches over guesses for unfinished input, but
+    // reserve space for leading words/chars and keep complete decodes first.
+    const unfinished = !best || best.hasRawFallback || best.steps.at(-1)?.partial;
+    for (const [index, entry] of abbreviations.slice(0, 16).entries()) {
+      const priority = index >= 3 ? 260 : unfinished ? 680 : 540;
+      add(entry.word, clean.length, entry.score, priority);
     }
 
     // 3c. Whole-sentence Viterbi best path (e.g. "jintianwanshangchishenme" -> "今天晚上吃什么")
@@ -300,6 +335,17 @@ export class SmartPinyinIme {
 
     // 3f. Leading single-syllable characters (longest valid leading syllable first)
     const leadingSyllables = this.#leadingSyllables(clean, forcedBreaks);
+    if (!leadingSyllables.length && best?.hasRawFallback) {
+      // A run of initials need not be a single dictionary word. Allow the
+      // first pair to be picked (nh + sj), then decode the remaining letters.
+      if (clean.length > 2 && !abbreviations.length) {
+        const pair = this.#abbreviations(clean.slice(0, 2), forcedBreaks);
+        for (const entry of pair.slice(0, 3)) add(entry.word, 2, entry.score, 400);
+      }
+      for (const entry of this.#prefixChars.get(clean[0]) || []) {
+        add(entry.word, 1, entry.score, 300);
+      }
+    }
     for (let sIdx = 0; sIdx < leadingSyllables.length; sIdx++) {
       const syl = leadingSyllables[sIdx];
       const chars = this.#chars.get(syl) || [];
@@ -399,7 +445,7 @@ export class SmartPinyinIme {
         const pref = this.#prefixChars.get(tail)?.[0];
         if (pref) {
           const logP = (pref.score - 12400) / 1000 + this.#userLogBoost(pref.word);
-          edges.push({ end: clean.length, len: remaining, text: pref.word, py: tail, logP, raw: false });
+          edges.push({ end: clean.length, len: remaining, text: pref.word, py: tail, logP, raw: false, partial: true });
         }
       }
     }

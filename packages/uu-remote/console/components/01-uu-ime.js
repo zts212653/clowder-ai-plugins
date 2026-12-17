@@ -70,6 +70,20 @@
     return out;
   }
 
+  // The immediate browser fallback only has a small phrase list. Compile its
+  // syllable prefixes once so mixed spellings work while the RPC is pending.
+  Object.assign(PHRASES, { nihao: ['你好'], zhongguo: ['中国'], beijing: ['北京'], shijie: ['世界'] });
+  const phrasePatterns = [];
+  for (const [key, words] of Object.entries(PHRASES)) {
+    const tokens = segmentPinyin(key);
+    if (tokens.length < 2 || !tokens.every((token) => token.exact)) continue;
+    const parts = tokens.map(({ text }) => {
+      const prefixes = Array.from(text, (_, i) => text.slice(0, i + 1));
+      return '(?:' + prefixes.join('|') + ')';
+    });
+    phrasePatterns.push({ pattern: new RegExp('^' + parts.join("'?") + '$'), words });
+  }
+
   function charsForToken(tok) {
     if (tok.exact && SYLLABLES[tok.text]) return SYLLABLES[tok.text];
     // Prefix match (e.g. 'zh' -> zhi/zhe/zhong/..., 'j' -> ji/jiu/jin/...)
@@ -149,6 +163,12 @@
     // 3. Shorthand initials match (e.g. jxtj -> 继续推进, bom -> 布偶猫)
     if (INITIALS[joined]) {
       INITIALS[joined].forEach(function (w) { addCand(w, letterLen); });
+    }
+    if (letterLen >= 2) {
+      const input = clean.replace(/'+/g, "'").replace(/^'|'$/g, '');
+      for (const { pattern, words } of phrasePatterns) {
+        if (pattern.test(input)) words.forEach((word) => addCand(word, letterLen));
+      }
     }
     // 4. Greedy multi-syllable full sentence composition!
     if (tokens.length >= 2) {
