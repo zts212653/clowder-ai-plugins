@@ -386,6 +386,9 @@ test('onboarding deep-links to connector details and exposes pairing feedback he
     'too_many_attempts',
     'addEventListener(\'focus\'',
     'visibilitychange',
+    'pcf-official-uu-remote-pushChannel',
+    'lastChannel',
+    'syncClosedPushChannel',
   ]) {
     assert.ok(script.includes(hook), `missing onboarding helper: ${hook}`);
   }

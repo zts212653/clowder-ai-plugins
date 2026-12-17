@@ -6,6 +6,7 @@
   const GUIDE_ENTRY = 'plugin:official.uu-remote/uu-remote-guide';
   const ROTATE_ENTRY = 'plugin:official.uu-remote/uu-remote';
   const STORAGE_KEY = 'clowder.uuRemote.setup.v1';
+  const PUSH_CHANNEL_SELECT_ID = 'pcf-official-uu-remote-pushChannel';
   const RPC_PATH = '/api/plugins/official.uu-remote/panel/rpc';
   const PLUGIN_PATH = '/api/plugin-manager/plugins/official.uu-remote';
   const WECHAT_CONNECTOR_SETTINGS_URL = '/#extItem-official.connector.weixin';
@@ -74,6 +75,8 @@
     autoTimer: null,
     autoAttempts: 0,
     autoDone: false,
+    channelCheckSeq: 0,
+    lastChannel: 'off',
     lastFocus: null,
   };
 
@@ -1649,6 +1652,7 @@
       const previous = state.status;
       const changed = JSON.stringify(status) !== JSON.stringify(previous);
       state.status = status;
+      state.lastChannel = normalizedPushChannel(status);
       state.statusError = '';
       if (changed) {
         if (state.step === 3) {
@@ -1727,11 +1731,13 @@
       } else {
         render();
       }
+      state.lastChannel = normalizedPushChannel(status);
     } catch (error) {
       if (session !== state.session || !state.open) return;
       state.statusLoading = false;
       state.statusError = friendlyError(error);
       if (state.step === 3) {
+        startPolling();
         state.wechat.screen = 'loading';
         state.wechat.error = '';
         void loadWechat({ resetScreen: true, showLoading: true });
@@ -1754,8 +1760,11 @@
     }
     state.autoDone = true;
     const allComplete = Boolean(state.status && state.status.allComplete);
+    const statusChannel =
+      state.status && typeof state.status.pushChannel === 'string' ? state.status.pushChannel : '';
     writeSetupRecord({
       autoShown: true,
+      lastChannel: statusChannel || state.lastChannel || 'off',
       ...(allComplete ? { completedAt: Date.now() } : { dismissedAt: Date.now() }),
     });
     const previousFocus = state.lastFocus;
@@ -1785,6 +1794,7 @@
       const status = await fetchStatus({ force: true });
       if (session !== state.session || !state.open) return;
       state.status = status;
+      state.lastChannel = normalizedPushChannel(status);
       state.busy = '';
       state.statusError = '';
       state.statusLoading = false;
@@ -2595,6 +2605,52 @@
     );
   }
 
+  function normalizedPushChannel(status) {
+    return status && typeof status.pushChannel === 'string' && status.pushChannel ? status.pushChannel : 'off';
+  }
+
+  function hasSetupHistory() {
+    const record = readSetupRecord();
+    return Boolean(record.autoShown || record.dismissedAt || record.completedAt || record.lastChannel);
+  }
+
+  // Re-open the WeChat step when the owner selects the WeChat channel in plugin
+  // settings. The generic config form does not emit a console event, and a
+  // dismissed guide stays dismissed for the initial auto-open. Poll only the
+  // just-changed select value for a short window, then let onboarding-status
+  // decide whether the channel is actually saved and still unconfigured.
+  async function syncClosedPushChannel(expectedChannel, maxAttempts) {
+    if (state.open) return;
+    const seq = ++state.channelCheckSeq;
+    const attempts = Math.max(1, maxAttempts || 1);
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      if (expectedChannel !== undefined) await delay(attempt === 0 ? 350 : 400);
+      if (seq !== state.channelCheckSeq || state.open) return;
+      let status;
+      try {
+        status = await fetchStatus({ force: attempt >= 2 });
+      } catch {
+        continue;
+      }
+      if (seq !== state.channelCheckSeq || state.open) return;
+      const channel = normalizedPushChannel(status);
+      state.lastChannel = channel;
+      if (expectedChannel !== undefined && channel !== expectedChannel) continue;
+      if (channel !== 'wechat-personal') {
+        writeSetupRecord({ lastChannel: channel });
+        return;
+      }
+      if (status.pushConfigured || status.allComplete) {
+        writeSetupRecord({ lastChannel: channel });
+        return;
+      }
+      if (readSetupRecord().lastChannel === 'wechat-personal') return;
+      writeSetupRecord({ lastChannel: channel });
+      await openWizard({ step: 3, auto: true });
+      return;
+    }
+  }
+
   function scheduleAutoOpen(attempt) {
     if (state.autoDone || state.open) return;
     if (state.autoTimer) {
@@ -2627,13 +2683,14 @@
     try {
       const status = await fetchStatus({ force: false });
       if (state.autoDone || state.open) return;
+      state.lastChannel = normalizedPushChannel(status);
       if (!status || status.pushConfigured || status.allComplete) {
         state.autoDone = true;
-        writeSetupRecord({ autoShown: true });
+        writeSetupRecord({ autoShown: true, lastChannel: normalizedPushChannel(status) });
         return;
       }
       state.autoDone = true;
-      writeSetupRecord({ autoShown: true });
+      writeSetupRecord({ autoShown: true, lastChannel: normalizedPushChannel(status) });
       await openWizard({
         step: status.currentStep >= 1 && status.currentStep <= 3 ? Number(status.currentStep) : 1,
         auto: true,
@@ -2665,13 +2722,26 @@
 
   function init() {
     bindGuideEntry();
+    document.addEventListener(
+      'change',
+      function (event) {
+        const target = event.target;
+        if (!target || target.tagName !== 'SELECT' || target.id !== PUSH_CHANNEL_SELECT_ID) return;
+        void syncClosedPushChannel(typeof target.value === 'string' ? target.value : '', 20);
+      },
+      true,
+    );
     window.addEventListener('focus', function () {
       if (state.open) void pollStatus();
+      else if (hasSetupHistory()) void syncClosedPushChannel(undefined, 1);
     });
     document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState === 'visible' && state.open) void pollStatus();
+      if (document.visibilityState !== 'visible') return;
+      if (state.open) void pollStatus();
+      else if (hasSetupHistory()) void syncClosedPushChannel(undefined, 1);
     });
     scheduleAutoOpen(0);
+    if (hasSetupHistory()) void syncClosedPushChannel(undefined, 1);
   }
 
   window.__CLOWDER_UU_SETUP__ = {
