@@ -8,7 +8,7 @@ import {
 import { cursorFor, mapMessage } from '../model/messages.js';
 import { bubbleCliOf, processSteps, processViewOf } from '../model/process.js';
 import type { ConversationDraft, Message } from '../model/protocol.js';
-import { PairingRejected, type DeviceRecord, type DeviceRegistry } from '../pairing/devices.js';
+import { PairingRejected, WatchPairingRejected, type DeviceRecord, type DeviceRegistry } from '../pairing/devices.js';
 import type { SseHub } from '../sse/hub.js';
 import type { LabelKeeper } from '../state/label-keeper.js';
 import type { Logger } from '../state/schedule.js';
@@ -182,6 +182,26 @@ export function createRoutes(s: RouteServices) {
         pairFailures.push(now);
         throw new HttpError(401, error.code, error.message);
       }
+      throw error;
+    }
+  }
+
+  /** A paired phone asks for the watch's own key and hands it over; a key it handed out before stops working. */
+  async function pairWatch(phone: DeviceRecord, req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await readJson(req);
+    const deviceName = str(body.deviceName, 100)?.trim();
+    if (!deviceName) throw new HttpError(400, 'bad_request', 'deviceName is required');
+    requireNotRevoked(phone);
+    try {
+      const { device, deviceKey, replaced } = await s.devices.pairWatch({ phoneId: phone.deviceId, deviceName });
+      for (const id of replaced) {
+        const hadFocus = s.focus.delete(id);
+        s.hub.closeDevice(id);
+        if (hadFocus) s.sync.focusChanged();
+      }
+      sendJson(res, 200, { deviceId: device.deviceId, deviceKey });
+    } catch (error) {
+      if (error instanceof WatchPairingRejected) throw new HttpError(error.code === 'phone_only' ? 403 : 401, error.code, error.message);
       throw error;
     }
   }
@@ -498,6 +518,7 @@ export function createRoutes(s: RouteServices) {
     if (method === 'POST' && path === '/v1/pair') return pair(req, res);
 
     const device = await requireDevice(req);
+    if (method === 'POST' && path === '/v1/devices/watch') return pairWatch(device, req, res);
     if (method === 'GET' && path === '/v1/events') {
       const last = req.headers['last-event-id'];
       // No await between this check and attach: a revoke cannot slip in and leave a stream open.

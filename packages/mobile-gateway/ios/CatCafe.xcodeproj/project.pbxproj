@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		7C0CAFE00000000000000032 /* CatCafeWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 7C0CAFE00000000000000031 /* CatCafeWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		7C0CAFE00000000000000033 /* CatCafeKit in Frameworks */ = {isa = PBXBuildFile; productRef = 7C0CAFE0000000000000003D /* CatCafeKit */; };
 		7C0CAFE0000000000000000B /* CatCafeKit in Frameworks */ = {isa = PBXBuildFile; productRef = 7C0CAFE0000000000000000D /* CatCafeKit */; };
 /* End PBXBuildFile section */
 
@@ -18,10 +20,32 @@
 			remoteGlobalIDString = 7C0CAFE00000000000000007;
 			remoteInfo = CatCafe;
 		};
+		7C0CAFE00000000000000034 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 7C0CAFE00000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7C0CAFE00000000000000037;
+			remoteInfo = CatCafeWatch;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		7C0CAFE00000000000000035 /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				7C0CAFE00000000000000032 /* CatCafeWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		7C0CAFE00000000000000021 /* CatCafeUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CatCafeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		7C0CAFE00000000000000031 /* CatCafeWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CatCafeWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7C0CAFE00000000000000004 /* CatCafe.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CatCafe.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -32,6 +56,13 @@
 				Info.plist,
 			);
 			target = 7C0CAFE00000000000000007 /* CatCafe */;
+		};
+		7C0CAFE00000000000000036 /* Exceptions for "CatCafeWatch" folder in "CatCafeWatch" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 7C0CAFE00000000000000037 /* CatCafeWatch */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -47,6 +78,14 @@
 		7C0CAFE00000000000000022 /* CatCafeUITests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = CatCafeUITests;
+			sourceTree = "<group>";
+		};
+		7C0CAFE00000000000000038 /* CatCafeWatch */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				7C0CAFE00000000000000036 /* Exceptions for "CatCafeWatch" folder in "CatCafeWatch" target */,
+			);
+			path = CatCafeWatch;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -67,6 +106,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7C0CAFE0000000000000003A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7C0CAFE00000000000000033 /* CatCafeKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -75,6 +122,7 @@
 			children = (
 				7C0CAFE00000000000000005 /* CatCafe */,
 				7C0CAFE00000000000000022 /* CatCafeUITests */,
+				7C0CAFE00000000000000038 /* CatCafeWatch */,
 				7C0CAFE00000000000000003 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -84,6 +132,7 @@
 			children = (
 				7C0CAFE00000000000000004 /* CatCafe.app */,
 				7C0CAFE00000000000000021 /* CatCafeUITests.xctest */,
+				7C0CAFE00000000000000031 /* CatCafeWatch.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -98,10 +147,12 @@
 				7C0CAFE00000000000000008 /* Sources */,
 				7C0CAFE00000000000000009 /* Frameworks */,
 				7C0CAFE0000000000000000A /* Resources */,
+				7C0CAFE00000000000000035 /* Embed Watch Content */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				7C0CAFE0000000000000003C /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				7C0CAFE00000000000000005 /* CatCafe */,
@@ -135,6 +186,29 @@
 			productReference = 7C0CAFE00000000000000021 /* CatCafeUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		7C0CAFE00000000000000037 /* CatCafeWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7C0CAFE0000000000000003E /* Build configuration list for PBXNativeTarget "CatCafeWatch" */;
+			buildPhases = (
+				7C0CAFE00000000000000039 /* Sources */,
+				7C0CAFE0000000000000003A /* Frameworks */,
+				7C0CAFE0000000000000003B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				7C0CAFE00000000000000038 /* CatCafeWatch */,
+			);
+			name = CatCafeWatch;
+			packageProductDependencies = (
+				7C0CAFE0000000000000003D /* CatCafeKit */,
+			);
+			productName = CatCafeWatch;
+			productReference = 7C0CAFE00000000000000031 /* CatCafeWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -146,6 +220,9 @@
 				LastUpgradeCheck = 2600;
 				TargetAttributes = {
 					7C0CAFE00000000000000007 = {
+						CreatedOnToolsVersion = 26.0;
+					};
+					7C0CAFE00000000000000037 = {
 						CreatedOnToolsVersion = 26.0;
 					};
 					7C0CAFE00000000000000026 = {
@@ -174,6 +251,7 @@
 			targets = (
 				7C0CAFE00000000000000007 /* CatCafe */,
 				7C0CAFE00000000000000026 /* CatCafeUITests */,
+				7C0CAFE00000000000000037 /* CatCafeWatch */,
 			);
 		};
 /* End PBXProject section */
@@ -187,6 +265,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		7C0CAFE00000000000000025 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7C0CAFE0000000000000003B /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -210,6 +295,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7C0CAFE00000000000000039 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -217,6 +309,11 @@
 			isa = PBXTargetDependency;
 			target = 7C0CAFE00000000000000007 /* CatCafe */;
 			targetProxy = 7C0CAFE00000000000000020 /* PBXContainerItemProxy */;
+		};
+		7C0CAFE0000000000000003C /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7C0CAFE00000000000000037 /* CatCafeWatch */;
+			targetProxy = 7C0CAFE00000000000000034 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -369,6 +466,68 @@
 			};
 			name = Release;
 		};
+		7C0CAFE0000000000000003F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = CatCafeWatch/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Cat Café";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = ai.clowder.catcafe;
+				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = ai.clowder.catcafe.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 11.0;
+			};
+			name = Debug;
+		};
+		7C0CAFE00000000000000040 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = CatCafeWatch/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Cat Café";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = ai.clowder.catcafe;
+				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = ai.clowder.catcafe.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 11.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -399,6 +558,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		7C0CAFE0000000000000003E /* Build configuration list for PBXNativeTarget "CatCafeWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7C0CAFE0000000000000003F /* Debug */,
+				7C0CAFE00000000000000040 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -410,6 +578,11 @@
 
 /* Begin XCSwiftPackageProductDependency section */
 		7C0CAFE0000000000000000D /* CatCafeKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 7C0CAFE0000000000000000C /* XCLocalSwiftPackageReference "CatCafeKit" */;
+			productName = CatCafeKit;
+		};
+		7C0CAFE0000000000000003D /* CatCafeKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 7C0CAFE0000000000000000C /* XCLocalSwiftPackageReference "CatCafeKit" */;
 			productName = CatCafeKit;

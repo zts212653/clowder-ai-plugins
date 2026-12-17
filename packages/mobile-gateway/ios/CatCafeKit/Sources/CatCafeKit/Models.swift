@@ -1019,6 +1019,13 @@ public struct SendMessageResponse: Codable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey { case clientId, messageId, status, draftRevision }
 
+    public init(clientId: String, messageId: String?, status: Status, draftRevision: Int? = nil) {
+        self.clientId = clientId
+        self.messageId = messageId
+        self.status = status
+        self.draftRevision = draftRevision
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         clientId = try c.decode(String.self, forKey: .clientId)

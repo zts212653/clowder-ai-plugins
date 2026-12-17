@@ -45,10 +45,17 @@ final class AppModel {
     var toast: String?
     /// 忽略 reasons whose dismissal failed, by waiting item id: the item's card opens with its reason again.
     var ignoreReasons: [String: String] = [:]
+    /// The Apple Watch asked for a key that does not go over by itself (its own was turned off on the Mac,
+    /// or the watch app lost it): 重新配对 beside Apple Watch in the corner list hands it a new one. Kept on
+    /// disk (`WatchKeyAsks`) until he answers it, since the app may be closed before he opens it.
+    private(set) var watchAsked = false
+    /// A watch with Cat Café on it is paired with this phone: 重新配对 for it is always there.
+    private(set) var watchInstalled = false
 
     @ObservationIgnored let disk = DiskStore()
     @ObservationIgnored let avatars = AvatarCache()
     @ObservationIgnored private let pairingStore = PairingStore()
+    @ObservationIgnored private let watchLink = WatchLink()
     @ObservationIgnored private var stores: [String: ConversationStore] = [:]
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var lastEventId: String?
@@ -80,6 +87,18 @@ final class AppModel {
         } else {
             phase = .pairing(notice: nil)
         }
+        watchLink.current = { [weak self] in
+            guard let self, let paired = self.paired, let client = self.client else { return nil }
+            return (paired, client)
+        }
+        watchLink.asked = { [weak self] in
+            guard let self, let paired = self.paired else { return }
+            WatchKeyAsks().record(phoneDeviceId: paired.deviceId)
+            self.watchAsked = true
+        }
+        watchLink.installed = { [weak self] in self?.watchInstalled = $0 }
+        if let paired { watchAsked = WatchKeyAsks().isPending(phoneDeviceId: paired.deviceId) }
+        watchLink.activate()
     }
 
     var nowMs: EpochMs { Date().epochMs + serverSkewMs }
@@ -105,7 +124,18 @@ final class AppModel {
         start()
     }
 
+    /// 重新配对 beside Apple Watch: a new key for the watch.
+    func connectWatch() async {
+        if await watchLink.connect() {
+            WatchKeyAsks().clear()
+            watchAsked = false
+        } else {
+            toast = String(localized: "没连上手表：Mac 没回应，或手表不在身边。稍后再试")
+        }
+    }
+
     func unpair(notice: String? = nil) {
+        watchAsked = false
         eventTask?.cancel()
         eventTask = nil
         pairingStore.clear()
@@ -136,6 +166,7 @@ final class AppModel {
     /// Called when the app becomes active and after pairing. Safe to call repeatedly.
     func start() {
         guard client != nil else { return }
+        watchLink.offer()
         Task { await refreshHome() }
         if eventTask == nil { startEvents() }
     }
