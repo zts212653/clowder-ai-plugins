@@ -771,12 +771,21 @@ test('official.uu-remote is a local-archive package with valid PDL console asset
   assert.match(pdl, /ns: uuRemote/);
   assert.match(pdl, /node: uuRemote\.rotate/);
   assert.match(pdl, /title: 旋转 UU 竖屏/);
+  assert.match(pdl, /title: 带猫出门/);
+  assert.match(pdl, /icon: uu-remote-guide/);
   assert.doesNotMatch(pdl, /uuRemote\.panel/);
   const css = readFileSync(new URL(root + '/console/components/uu-remote.css', import.meta.url), 'utf8');
   assert.match(css, /--uu-bg-raised:\s*var\(--bg-raised/);
   assert.match(css, /--uu-accent-fg:\s*var\(--accent-fg/);
+  const onboardingJs = readFileSync(new URL(root + '/console/components/03-onboarding.js', import.meta.url), 'utf8');
+  assert.match(onboardingJs, /onboarding-test-wechat/);
+  assert.match(onboardingJs, /plugin:official\.uu-remote\/uu-remote-guide/);
+  assert.match(onboardingJs, /data:image\/png;base64,/);
+  const onboardingCss = readFileSync(new URL(root + '/console/components/uu-onboarding.css', import.meta.url), 'utf8');
+  assert.match(onboardingCss, /\.uu-setup-overlay/);
   const readme = readFileSync(new URL(root + '/README.md', import.meta.url), 'utf8');
   assert.match(readme, /网易 UU 远程/);
+  assert.match(readme, /Server酱 Turbo/);
   assert.match(readme, /0\.1\.10/);
 });
 
@@ -975,6 +984,120 @@ test('official.uu-remote serves loopback /remote and PDL activity/IME RPC', asyn
   } finally {
     await activation.stop({ reason: 'test-cleanup' });
     assert.equal(kbdClosed, true, 'touchKeyboard worker must be closed on plugin stop');
+    await upstreamMock.close();
+  }
+});
+
+test('official.uu-remote onboarding RPC detects UU, launches the client, and tests WeChat without saving', async () => {
+  const upstreamMock = createMockUpstreamApi();
+  const upstreamBase = await upstreamMock.listen();
+  let display: Record<string, unknown> = {
+    supported: true,
+    displays: [],
+    uuRuntime: { daemonRunning: false, muxProcessActive: false, visibleUuWindows: [] },
+    presence: { uuSessionActive: false },
+  };
+  const launched: string[] = [];
+  const wechatCalls: Array<{ url: string; init?: RequestInit }> = [];
+  const fetchImpl = async (url: string | URL | Request, init?: RequestInit) => {
+    wechatCalls.push({ url: String(url), init });
+    return new Response(JSON.stringify({ code: 0 }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+  const install = {
+    supported: true,
+    platform: 'win32',
+    installed: true,
+    executable: 'D:\\software\\GameViewer\\GameViewer.exe',
+    version: '4.44.0.3919',
+    queryError: false,
+    source: 'registry',
+  };
+  const plugin = createUuRemotePlugin({
+    listenPort: 0,
+    upstreamBase,
+    sessionSettler: false,
+    pollIntervalMs: 60_000,
+    displayProbe: async () => display as never,
+    detectUuDesktop: async () => install,
+    launchUuDesktop: async (executable: string) => {
+      launched.push(executable);
+      return { launched: true };
+    },
+    fetchImpl,
+  }).create();
+  const config = new Map<string, string>();
+  const host = {
+    pluginInstanceId: 'inst-onboarding-1',
+    external: { endpoint: '', token: '' },
+    dataPath: join(tmpdir(), 'uu-remote-onboarding-unused'),
+    config: { get: async (key: string) => config.get(key) },
+    secrets: { get: async () => undefined },
+    storage: {},
+    log: () => {},
+  };
+  const activation = await plugin.start(host);
+  try {
+    const ownerCtx = {
+      kind: 'owner-http-request',
+      pluginInstanceId: host.pluginInstanceId,
+      assertCurrent: async () => {},
+    };
+    const rpc = async (op: string, payload: Record<string, unknown> = {}) => {
+      const result = await activation.actions['uu-remote.panel'](
+        { request: { method: 'POST', path: 'panel/rpc', body: { op, payload } } },
+        null,
+        ownerCtx,
+      );
+      const chunks: Buffer[] = [];
+      for await (const chunk of result.body as AsyncIterable<Buffer | string>) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      return { status: result.status, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) };
+    };
+
+    const initial = await rpc('onboarding-status');
+    assert.equal(initial.status, 200);
+    assert.equal(initial.body.ok, true);
+    assert.equal(initial.body.result.uuInstalled, true);
+    assert.equal(initial.body.result.uuRunning, false);
+    assert.equal(initial.body.result.currentStep, 1);
+    assert.equal(initial.body.result.pushConfigured, false);
+
+    const launch = await rpc('onboarding-launch-uu');
+    assert.equal(launch.body.result.launched, true);
+    assert.deepEqual(launched, ['D:\\software\\GameViewer\\GameViewer.exe']);
+
+    display = {
+      supported: true,
+      displays: [{ isGameViewer: true, attachedToDesktop: true }],
+      uuRuntime: { daemonRunning: true, muxProcessActive: false, visibleUuWindows: [] },
+      presence: { uuSessionActive: true },
+    };
+    const connected = await rpc('onboarding-status', { force: true });
+    assert.equal(connected.body.result.uuRunning, true);
+    assert.equal(connected.body.result.uuSessionActive, true);
+    assert.equal(connected.body.result.currentStep, 3);
+
+    const again = await rpc('onboarding-launch-uu');
+    assert.equal(again.body.result.alreadyRunning, true);
+    assert.equal(launched.length, 1);
+
+    const testPush = await rpc('onboarding-test-wechat', { sendKey: 'SCTtest1234567890' });
+    assert.equal(testPush.status, 200);
+    assert.equal(testPush.body.ok, true);
+    assert.equal(wechatCalls.length, 1);
+    assert.equal(wechatCalls[0]?.url, 'https://sctapi.ftqq.com/SCTtest1234567890.send');
+    assert.equal(config.get('pushChannel'), undefined, 'testing a candidate key must not save it');
+    assert.equal(config.get('pushSecret'), undefined);
+
+    const rejected = await rpc('onboarding-test-wechat', { sendKey: 'sctp12345tAbCd' });
+    assert.match(rejected.body.error, /Server酱³/);
+    assert.equal(wechatCalls.length, 1);
+  } finally {
+    await activation.stop({ reason: 'test-cleanup' });
     await upstreamMock.close();
   }
 });

@@ -340,6 +340,8 @@
 
   function isEditableTextInput(el) {
     if (!el || !el.matches) return false;
+    // The first-run/WeChat guide owns its own inputs and must never trigger the chat IME.
+    if (typeof el.closest === 'function' && el.closest('.uu-setup-overlay')) return false;
     if (el.tagName === 'TEXTAREA') return !el.disabled && !el.readOnly;
     if (el.tagName === 'INPUT') {
       const type = String(el.type || 'text').toLowerCase();

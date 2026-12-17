@@ -1,7 +1,17 @@
 ns: uuRemote
 icons:
   uu-remote-rotate: <rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M10 5h4"/><path d="M4.5 9a8 8 0 0 0 0 6"/><path d="M3 7v3h3"/><path d="M19.5 15a8 8 0 0 0 0-6"/><path d="M21 17v-3h-3"/>
+  uu-remote-guide: <circle cx="7" cy="8.5" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="6.5" r="1.5" fill="currentColor" stroke="none"/><circle cx="17" cy="8.5" r="1.5" fill="currentColor" stroke="none"/><path d="M8.2 15.2c0-2.5 1.7-4.2 3.8-4.2s3.8 1.7 3.8 4.2c0 2-1.5 3.4-3.8 3.4s-3.8-1.4-3.8-3.4Z" fill="currentColor" stroke="none"/>
 inserts:
+  - id: uu-remote-guide
+    anchor: inbox
+    at: before
+    node:
+      title: 带猫出门
+      icon: uu-remote-guide
+      open:
+        node: uuRemote.rotate
+        as: float
   - id: uu-remote
     anchor: inbox
     at: before

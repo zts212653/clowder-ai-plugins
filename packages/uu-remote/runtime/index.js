@@ -1,12 +1,14 @@
 import { readFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
-import { PushMonitor, sendTestPush } from './notifier.js';
+import { PushMonitor, readPushConfig, sendTestPush } from './notifier.js';
+import { buildOnboardingStatus, sendWechatTest } from './onboarding.js';
 import { createSessionSettler } from './session-settler.js';
 import { LoopbackRemoteServer } from './server.js';
 import { DEFAULT_REMOTE_PORT, RemoteWorkspaceService, readValidatedConfig } from './service.js';
 import { SmartPinyinIme } from './smart-ime.js';
 import { WindowsTouchKeyboardController } from './touch-keyboard.js';
 import { UpstreamClient } from './upstream.js';
+import { detectUuDesktop, launchUuDesktop } from './uu-desktop.js';
 
 function jsonResponse(status, payload) {
   return {
@@ -114,6 +116,64 @@ let sessionSettler = null;
             serverStatus: () => server.status(),
           });
 
+          const installCache = { at: 0, value: null };
+          const readUuInstall = async (force = false) => {
+            if (!force && installCache.value && Date.now() - installCache.at < 30_000) return installCache.value;
+            try {
+              installCache.value = await (options.detectUuDesktop ?? detectUuDesktop)();
+            } catch {
+              installCache.value = {
+                supported: false,
+                installed: false,
+                executable: null,
+                version: null,
+                queryError: true,
+              };
+            }
+            installCache.at = Date.now();
+            return installCache.value;
+          };
+
+          const onboardingStatus = async (force = false) => {
+            const [displayResult, install, push] = await Promise.all([
+              Promise.resolve(service.displayProbe()).catch((error) => ({
+                supported: false,
+                error: String(error?.message ?? error ?? 'display_probe_failed'),
+              })),
+              readUuInstall(force),
+              readPushConfig(host).catch(() => ({ channel: 'off' })),
+            ]);
+            return {
+              ...buildOnboardingStatus({ display: displayResult, install, push }),
+              displayError: displayResult?.supported === true ? null : String(displayResult?.error ?? 'unsupported'),
+            };
+          };
+
+          const onboardingRpc = async (op, payload = {}) => {
+            if (op === 'onboarding-status') return onboardingStatus(payload?.force === true);
+            if (op === 'onboarding-launch-uu') {
+              const display = await Promise.resolve(service.displayProbe()).catch(() => null);
+              if (display?.uuRuntime?.daemonRunning === true) {
+                return { launched: false, alreadyRunning: true, message: 'UU 远程已经在运行' };
+              }
+              const install = await readUuInstall(true);
+              if (!install?.executable) {
+                throw new Error('未找到 UU 远程安装位置，请手动打开 UU 远程或前往官网下载');
+              }
+              await (options.launchUuDesktop ?? launchUuDesktop)(install.executable);
+              return { launched: true, message: '已启动 UU 远程，请稍候…' };
+            }
+            if (op === 'onboarding-test-wechat') {
+              return (options.sendWechatTest ?? sendWechatTest)(payload?.sendKey, {
+                fetchImpl: options.fetchImpl,
+              });
+            }
+            if (op === 'onboarding-test-current') {
+              return { message: await sendTestPush(host, options.fetchImpl) };
+            }
+            throw new Error(`未知的首次设置操作: ${String(op)}`);
+          };
+
           if (typeof smartIme.ready === 'function') {
             void smartIme.ready().catch((error) => {
               host.log('warn', 'uu-remote rime-ice dictionary failed to load', {
@@ -193,6 +253,10 @@ let sessionSettler = null;
                 if (req.method === 'POST' && req.path === 'panel/rpc') {
                   const body = asRecord(req.body);
                   try {
+                    if (typeof body.op === 'string' && body.op.startsWith('onboarding-')) {
+                      const result = await onboardingRpc(body.op, asRecord(body.payload));
+                      return jsonResponse(200, { ok: true, result: result ?? null });
+                    }
                     const result = await service.dispatchRpc(body.op, asRecord(body.payload));
                     return jsonResponse(200, { ok: true, result: result ?? null });
                   } catch (err) {

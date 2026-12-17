@@ -6,7 +6,7 @@
  * HTTPS endpoint. The Android app (or WeChat) owns delivery from there.
  */
 
-const CHANNELS = new Set(['off', 'wxpusher', 'ntfy', 'serverchan3', 'wecom']);
+const CHANNELS = new Set(['off', 'wxpusher', 'ntfy', 'serverchan', 'serverchan3', 'wecom']);
 const DEFAULT_DEEP_LINK = 'uuremote://';
 const MAX_SEEN_DECISIONS = 500;
 const MAX_SUMMARY_CHARS = 120;
@@ -66,6 +66,7 @@ function channelLabel(channel) {
     {
       wxpusher: 'WxPusher',
       ntfy: 'ntfy',
+      serverchan: '微信通知（Server酱 Turbo）',
       serverchan3: 'Server酱³',
       wecom: '企业微信',
     }[channel] ?? channel
@@ -226,7 +227,12 @@ async function sendServerChan(config, payload, fetchImpl) {
     short: payload.summary,
   });
   if (result.res.status !== 200 || result.parsed?.code !== 0) {
-    throw new Error(`Server酱推送失败（HTTP ${result.res.status}）`);
+    const code = result.parsed && result.parsed.code !== undefined ? ` / code ${result.parsed.code}` : '';
+    const detail =
+      result.parsed && typeof result.parsed === 'object'
+        ? String(result.parsed.message ?? result.parsed.msg ?? '').slice(0, 160)
+        : '';
+    throw new Error(`Server酱推送失败（HTTP ${result.res.status}${code}）${detail ? `：${detail}` : ''}`);
   }
 }
 
@@ -246,6 +252,7 @@ export async function deliverPush(config, payload, fetchImpl = globalThis.fetch)
   if (typeof fetchImpl !== 'function') throw new Error('当前环境没有可用的 fetch');
   if (config.channel === 'wxpusher') return sendWxPusher(config, payload, fetchImpl);
   if (config.channel === 'ntfy') return sendNtfy(config, payload, fetchImpl);
+  if (config.channel === 'serverchan') return sendServerChan(config, payload, fetchImpl);
   if (config.channel === 'serverchan3') return sendServerChan(config, payload, fetchImpl);
   if (config.channel === 'wecom') return sendWecom(config, payload, fetchImpl);
   throw new Error(`不支持的推送通道: ${config.channel}`);
