@@ -36,7 +36,7 @@ test('fresh ordinary Host ports carry first private message and retryable source
   assert.equal(Buffer.from(bytes).toString(),'source bytes');assert.equal(state.has(`media-source/${reference}`),true);
  }
  assert.equal(downloads,2,'each completed reader releases its temporary provider cache');
- const receipt=await active.actions['weixin.outbound']!({kind:'message',deliveryId:'delivery',threadId:'thread-1',
+  const receipt=await active.actions['weixin.outbound']!({kind:'message',reason:'subscription',deliveryId:'delivery',threadId:'thread-1',
   presentation:{actor:{displayName:'Cat',emoji:'🐱'},thread:{shortId:'one'}},envelope:{messageId:'cat-message',revision:1,threadId:'thread-1',actor:{kind:'cat',id:'cat'},audience:{kind:'public'},occurredAt:'2026-10-17T00:00:00.000Z',
    payload:{provenance:{origin:{kind:'host'},epistemicStatus:'observation'},elements:[{elementId:'text',kind:'text',payload:{text:'reply'}}]}}});
  assert.deepEqual(receipt,{deliveryId:'delivery'});assert.equal(replies.length,1);

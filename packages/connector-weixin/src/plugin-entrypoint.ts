@@ -5,7 +5,7 @@ import { createWeixinSettings, type SettingsEntrypoint } from './settings.js';
 import {createConnectorCommandBridge} from '@clowder-ai/plugin-sdk';
 import {
   definePlugin,
-  defineDeliveryAction,
+  defineDeliveryAction as defineSdkDeliveryAction,
   requireConnectorOutboundDelivery,
   type ConnectorOutboundDelivery,
   type FeatureContext,
@@ -32,6 +32,24 @@ type RuntimeFactory = (
 
 const CONNECTOR_ID = 'weixin';
 const IDENTITY_ID = 'weixin-bot';
+
+/**
+ * The installed connector uses plugin-sdk 0.3.0, whose PluginDeliveryInput
+ * predates the Host's `reason` field on message subscriptions. Strip that
+ * Host-side routing field before the SDK validates the delivery. The
+ * connector does not branch on it; remove this bridge when the connector's
+ * SDK/contract dependencies are upgraded to the Host-compatible contract.
+ */
+function defineDeliveryAction(handler: Parameters<typeof defineSdkDeliveryAction>[0]) {
+  const sdkAction = defineSdkDeliveryAction(handler);
+  return async (input: unknown) => {
+    if (object(input) && 'reason' in input) {
+      const { reason: _reason, ...legacy } = input;
+      return sdkAction(legacy);
+    }
+    return sdkAction(input);
+  };
+}
 
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
