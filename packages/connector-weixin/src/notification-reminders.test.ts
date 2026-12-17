@@ -148,12 +148,20 @@ test('a pairing code expires after the attempt limit and cannot be replayed', as
   const f = fixture();
   await f.setContexts({ 'chat-a': 'ctx-a' });
   const started = await f.call('pair-start');
+  const initial = await f.call('poll-pairing', { pairingId: started.pairingId });
+  assert.equal(initial.state, 'waiting');
+  assert.equal(initial.attemptsRemaining, 5);
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const result = await consumeNotificationPairingForHost(f.host, {
       chatId: 'chat-a',
       text: `绑定 ${String(attempt).padStart(6, '0')}`,
     });
     assert.equal(result.consumed, true);
+    if (attempt === 0) {
+      const afterWrong = await f.call('poll-pairing', { pairingId: started.pairingId });
+      assert.equal(afterWrong.state, 'waiting');
+      assert.equal(afterWrong.attemptsRemaining, 4);
+    }
   }
   const late = await consumeNotificationPairingForHost(f.host, {
     chatId: 'chat-a',
@@ -163,6 +171,9 @@ test('a pairing code expires after the attempt limit and cannot be replayed', as
   assert.equal(late.paired, undefined);
   const polled = await f.call('poll-pairing', { pairingId: started.pairingId });
   assert.equal(polled.state, 'expired');
+  assert.equal(polled.reason, 'too_many_attempts');
+  assert.equal(polled.attemptsRemaining, 0);
+  assert.equal(JSON.stringify(polled).includes('chat-a'), false);
 });
 
 test('a new test supersedes the previous test, but only an explicit confirmation authorizes sending', async () => {

@@ -442,20 +442,31 @@ export async function pollNotificationPairing(input: {
   token: string;
   pairingId: string;
   now?: number;
-}): Promise<{ state: 'waiting' | 'paired' | 'expired' | 'failed'; targetRef?: string }> {
+}): Promise<{
+  state: 'waiting' | 'paired' | 'expired' | 'failed';
+  targetRef?: string;
+  attemptsRemaining?: number;
+  reason?: 'unavailable' | 'too_many_attempts' | 'expired';
+}> {
   const now = input.now ?? Date.now();
   const { state } = await readEntry(input.storage);
   const pairing = state.pairings.find((row) => row.pairingId === input.pairingId);
-  if (!pairing || state.authInvalidAt || !state.auth || state.auth.tokenFingerprint !== tokenFingerprint(input.token.trim())) return { state: 'expired' };
+  if (!pairing || state.authInvalidAt || !state.auth || state.auth.tokenFingerprint !== tokenFingerprint(input.token.trim())) {
+    return { state: 'expired', reason: 'unavailable', attemptsRemaining: 0 };
+  }
   if (pairing.consumedAt !== undefined) {
     return pairing.targetRef && state.targets.some((row) => row.targetRef === pairing.targetRef)
       ? { state: 'paired', targetRef: pairing.targetRef }
       : { state: 'failed' };
   }
-  if (pairing.expired || pairing.attempts >= PAIRING_MAX_ATTEMPTS || now > pairing.expiresAt) {
-    return { state: 'expired' };
+  const attemptsRemaining = Math.max(0, PAIRING_MAX_ATTEMPTS - pairing.attempts);
+  if (pairing.expired || pairing.attempts >= PAIRING_MAX_ATTEMPTS) {
+    return { state: 'expired', reason: 'too_many_attempts', attemptsRemaining: 0 };
   }
-  return { state: 'waiting' };
+  if (now > pairing.expiresAt) {
+    return { state: 'expired', reason: 'expired', attemptsRemaining };
+  }
+  return { state: 'waiting', attemptsRemaining };
 }
 
 /**
