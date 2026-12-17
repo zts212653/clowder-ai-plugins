@@ -22,10 +22,12 @@ import {
 import {
   buildBesideViewModel,
   buildBoardViewModel,
+  formatPlanReference,
   normalizeBesideTab,
   normalizeBoardTab,
   normalizeGroupBy,
   normalizeViewMode,
+  resolvePlanDiscussTarget,
 } from './view-model.js';
 
 const JSON_HEADERS = {
@@ -358,6 +360,33 @@ export async function handlePlansApi(
           },
         });
         return json(200, { ok: true, plan });
+      }
+
+      if (action === 'discuss') {
+        const id = readString(body, 'id') ?? '';
+        const plan = await service.get(actor.ownerId, id);
+        const target = resolvePlanDiscussTarget(plan);
+        if (!target.threadId) {
+          throw new PlansError(400, '当前规划尚未关联对话，请先编辑或开工指定承接对话');
+        }
+        const reference = formatPlanReference(plan);
+        return json(200, {
+          ok: true,
+          threadId: target.threadId,
+          reference,
+          acts: [
+            { act: 'close', args: { node: 'plans.page' } },
+            { act: 'go', args: { page: 'chat' } },
+            {
+              act: 'thread',
+              args: {
+                id: target.threadId,
+                insert: `${reference} `,
+                dedupe: `#plans/${plan.id}`,
+              },
+            },
+          ],
+        });
       }
 
       if (action === 'importLegacy') {

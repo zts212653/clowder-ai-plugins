@@ -195,6 +195,13 @@ views:
                 dependencies: "@rawDependencies"
                 memberIds: "@editMemberIds"
                 memberOptions: "@editMemberOptions"
+            - icon: chat
+              label: "@discussLabel"
+              act: plugin
+              args:
+                request: discussPlan
+                id: "@id"
+              when: "@canDiscuss"
             - icon: alert
               label: t:plans.setWaiting
               act: dialog
@@ -380,6 +387,13 @@ views:
                 dependencies: "@rawDependencies"
                 memberIds: "@editMemberIds"
                 memberOptions: "@editMemberOptions"
+            - icon: chat
+              label: "@discussLabel"
+              act: plugin
+              args:
+                request: discussPlan
+                id: "@id"
+              when: "@canDiscuss"
             - icon: alert
               label: t:plans.setWaiting
               act: dialog
@@ -674,6 +688,12 @@ requests:
       action: drop
       id: "@id"
       why: "@why"
+  discussPlan:
+    path: api
+    method: POST
+    body:
+      action: discuss
+      id: "@id"
   importLegacy:
     path: api
     method: POST

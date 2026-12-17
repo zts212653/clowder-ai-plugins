@@ -114,6 +114,9 @@ export interface PlanRowViewModel {
   readonly escalationLevel: EscalationLevel;
   readonly canStart: boolean;
   readonly canDone: boolean;
+  readonly canDiscuss: boolean;
+  readonly discussLabel: string;
+  readonly discussThreadId?: string;
   readonly canReopen: boolean;
   readonly canDefer: boolean;
   readonly canSetWaiting: boolean;
@@ -248,6 +251,34 @@ interface MemberChoices {
   readonly memberIds: readonly string[];
   readonly memberOptions: readonly SelectOptionViewModel[];
   readonly waitingOptions: readonly SelectOptionViewModel[];
+}
+
+export function formatPlanReference(plan: Pick<Plan, 'id' | 'title'>): string {
+  const label =
+    String(plan.title || plan.id)
+      .replace(/\[/g, '［')
+      .replace(/\]/g, '］')
+      .replace(/\s+/g, ' ')
+      .trim() || plan.id;
+  return `[${label}](#plans/${plan.id})`;
+}
+
+export function resolvePlanDiscussTarget(plan: Plan): {
+  readonly threadId?: string;
+  readonly isWorkThread: boolean;
+  readonly label: string;
+} {
+  const workThreadId = plan.state !== 'later' ? plan.atThreadId?.trim() || undefined : undefined;
+  const homeThreadId = plan.homeThreadId?.trim() || plan.from.threadId?.trim() || undefined;
+  const threadId = workThreadId ?? homeThreadId;
+  if (!threadId) {
+    return { isWorkThread: false, label: '' };
+  }
+  return {
+    threadId,
+    isWorkThread: Boolean(workThreadId),
+    label: workThreadId ? '去承接对话并引用规划' : '去归属对话并引用规划',
+  };
 }
 
 function formatTime(ts: number): string {
@@ -513,6 +544,7 @@ function toRow(
       sub: `${formatMemberName(step.by, members, step.by)} · ${formatTime(step.at)}`,
     }));
 
+  const discuss = resolvePlanDiscussTarget(plan);
   return {
     id: plan.id,
     title: plan.pinned ? `★ ${plan.title}` : plan.title,
@@ -538,6 +570,9 @@ function toRow(
     escalationLevel,
     canStart: plan.state === 'later',
     canDone: isOpen && unmetAcceptanceCount === 0,
+    canDiscuss: Boolean(discuss.threadId),
+    discussLabel: discuss.label,
+    ...(discuss.threadId ? { discussThreadId: discuss.threadId } : {}),
     canReopen: !isOpen,
     canDefer: plan.state === 'doing',
     canSetWaiting: plan.state === 'doing' && !plan.waiting,

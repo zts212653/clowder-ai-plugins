@@ -262,6 +262,62 @@ test('webhook API drives full PDL board, beside panel, quickNote, and legacy JSO
   assert.equal(legacyStatus.importedCount, 1);
   assert.equal(legacyStatus.withLegacyProjectIdCount, 1);
 
+  // Row-tail discuss action: jumps to home thread when `later`, work thread when `doing`, and prefills escaped plan reference
+  const discussNote = JSON.parse(
+    (
+      await callApi({
+        method: 'POST',
+        body: { action: 'note', title: '修复 [PDL] 行尾跳转语义', threadId: 'thr_1' },
+      })
+    ).body,
+  ) as { plan: { id: string } };
+  const laterBoard = JSON.parse(
+    (await callApi({ method: 'GET', query: { view: 'board', tab: 'later', q: '行尾跳转语义' } })).body,
+  ) as { items: Array<{ id: string; canDiscuss: boolean; discussLabel: string; discussThreadId?: string }> };
+  assert.equal(laterBoard.items[0]!.canDiscuss, true);
+  assert.equal(laterBoard.items[0]!.discussLabel, '去归属对话并引用规划');
+  assert.equal(laterBoard.items[0]!.discussThreadId, 'thr_1');
+
+  const discussLaterRes = await callApi({
+    method: 'POST',
+    body: { action: 'discuss', id: discussNote.plan.id },
+  });
+  assert.equal(discussLaterRes.status, 200);
+  const discussLater = JSON.parse(discussLaterRes.body) as {
+    threadId: string;
+    reference: string;
+    acts: Array<{ act: string; args: Record<string, unknown> }>;
+  };
+  assert.equal(discussLater.threadId, 'thr_1');
+  assert.equal(discussLater.reference, `[修复 ［PDL］ 行尾跳转语义](#plans/${discussNote.plan.id})`);
+  assert.deepEqual(discussLater.acts, [
+    { act: 'close', args: { node: 'plans.page' } },
+    { act: 'go', args: { page: 'chat' } },
+    {
+      act: 'thread',
+      args: {
+        id: 'thr_1',
+        insert: `[修复 ［PDL］ 行尾跳转语义](#plans/${discussNote.plan.id}) `,
+        dedupe: `#plans/${discussNote.plan.id}`,
+      },
+    },
+  ]);
+
+  await callApi({
+    method: 'POST',
+    body: { action: 'start', id: discussNote.plan.id, threadId: 'thr_work_2' },
+  });
+  const doingBoard = JSON.parse(
+    (await callApi({ method: 'GET', query: { view: 'board', tab: 'doing', q: '行尾跳转语义' } })).body,
+  ) as { items: Array<{ id: string; canDiscuss: boolean; discussLabel: string; discussThreadId?: string }> };
+  assert.equal(doingBoard.items[0]!.discussLabel, '去承接对话并引用规划');
+  assert.equal(doingBoard.items[0]!.discussThreadId, 'thr_work_2');
+  const discussDoing = JSON.parse(
+    (await callApi({ method: 'POST', body: { action: 'discuss', id: discussNote.plan.id } })).body,
+  ) as { threadId: string; acts: Array<{ act: string; args: Record<string, unknown> }> };
+  assert.equal(discussDoing.threadId, 'thr_work_2');
+  assert.equal(discussDoing.acts[2]!.args.id, 'thr_work_2');
+
   await activation.stop();
 });
 
