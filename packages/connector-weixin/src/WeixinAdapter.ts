@@ -41,6 +41,7 @@ const QRCODE_TIMEOUT_MS = 5 * 60 * 1000;
 const ILINK_TRANSIENT_ERRCODE = -2;
 const SENDMESSAGE_MAX_ATTEMPTS = 2;
 const SENDMESSAGE_RETRY_DELAY_MS = 250;
+const TARGETED_SEND_TIMEOUT_MS = 20_000;
 const CONTENT_DEDUP_TTL_MS = 5 * 60 * 1000;
 const CONTENT_DEDUP_MAX_ENTRIES = 10_000;
 
@@ -599,9 +600,14 @@ export class WeixinAdapter {
           for (const msg of messages) {
             if (!this.polling || pollingToken !== this.botToken) break;
             const tokenHash = msg.contextToken.slice(-8);
-            this.contextTokens.set(msg.chatId, msg.contextToken);
-            this.persistSessionState();
-            this.log.info({ chatId: msg.chatId, tokenHash }, '[WeixinAdapter] Inbound token cached');
+            // Provider-marked group messages must never replace a private
+            // chat's context token. Reminder targets are private-only and the
+            // two conversations can share the same sender identifier.
+            if (!msg.groupId) {
+              this.contextTokens.set(msg.chatId, msg.contextToken);
+              this.persistSessionState();
+              this.log.info({ chatId: msg.chatId, tokenHash }, '[WeixinAdapter] Inbound token cached');
+            }
 
             const contentDedupFingerprint = this.buildContentDedupFingerprint(msg);
             if (contentDedupFingerprint && this.hasRecentContentDedupFingerprint(contentDedupFingerprint)) {
@@ -1148,6 +1154,7 @@ export class WeixinAdapter {
     chatId: string,
     text: string,
     clientId: string,
+    timeoutMs = TARGETED_SEND_TIMEOUT_MS,
   ): Promise<WeixinTargetedSendOutcome> {
     if (!this.hasBotToken()) {
       return { outcome: 'failed', reason: 'not_logged_in', staleSession: false };
@@ -1168,9 +1175,21 @@ export class WeixinAdapter {
       },
       base_info: { channel_version: '1.0.0' },
     };
-    let response: { data: ILinkSendResponse };
+    let response: { data: unknown };
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      response = await this.postSendMessageOnce('sendmessage', chatId, body);
+      const timedOut = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new Error('sendmessage timed out'));
+        }, Math.max(1, timeoutMs));
+        timer.unref?.();
+      });
+      response = await Promise.race([
+        this.postSendMessageOnce('sendmessage', chatId, body, controller.signal),
+        timedOut,
+      ]);
     } catch (error) {
       const message = error instanceof Error ? error.message : '';
       const explicitClientError = /^sendmessage HTTP 4\d\d:/.test(message);
@@ -1178,10 +1197,21 @@ export class WeixinAdapter {
         return { outcome: 'failed', reason: 'provider_rejected_request', staleSession: false };
       }
       return { outcome: 'unknown', reason: 'transport_or_unreadable_response' };
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    const code = response.data.errcode !== undefined ? response.data.errcode : response.data.ret;
-    if (code === undefined || code === 0) return { outcome: 'accepted' };
-    const message = typeof response.data.errmsg === 'string' ? response.data.errmsg : '';
+    const data = response?.data;
+    if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+      return { outcome: 'unknown', reason: 'unreadable_response' };
+    }
+    const result = data as ILinkSendResponse;
+    const rawCode = result.errcode !== undefined ? result.errcode : result.ret;
+    if (typeof rawCode !== 'number' || !Number.isFinite(rawCode)) {
+      return { outcome: 'unknown', reason: 'unreadable_response' };
+    }
+    const code = rawCode;
+    if (code === 0) return { outcome: 'accepted' };
+    const message = typeof result.errmsg === 'string' ? result.errmsg : '';
     const staleSession =
       code === ERRCODE_SESSION_EXPIRED ||
       (code === ILINK_TRANSIENT_ERRCODE && /unknown error/i.test(message));
@@ -1242,11 +1272,13 @@ export class WeixinAdapter {
     operation: 'sendmessage' | 'sendMedia',
     chatId: string,
     body: Record<string, unknown>,
+    signal?: AbortSignal,
   ): Promise<{ data: ILinkSendResponse; rawText: string }> {
     const res = await this.fetchFn(`${ILINK_BASE_URL}/ilink/bot/sendmessage`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify(body),
+      ...(signal ? { signal } : {}),
     });
 
     if (!res.ok) {

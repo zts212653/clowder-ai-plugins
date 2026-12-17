@@ -185,44 +185,59 @@ export function createWeixinNotificationActions(host: NotificationActionHost) {
         });
         let state = began.state;
         let staleSession = false;
-        if (began.isNew) {
-          const text = `【UU 远程】这是一条测试提醒。\n请回到 Clowder 确认是否收到。\n核对码：${began.code}`;
-          const chatId = began.chatId;
-          if (!chatId) throw new NotificationTargetError('target_missing', '接收微信已失效，请重新选择');
-          const outcome = await withAdapter(context.token, context.sessionState, (adapter) =>
-            adapter.sendTargetedOnce(chatId, text, clientIdFrom(requestId)),
+        let settled = !began.isNew;
+        try {
+          if (began.isNew) {
+            const text = `【UU 远程】这是一条测试提醒。\n请回到 Clowder 确认是否收到。\n核对码：${began.code}`;
+            const chatId = began.chatId;
+            if (!chatId) throw new NotificationTargetError('target_missing', '接收微信已失效，请重新选择');
+            const outcome = await withAdapter(context.token, context.sessionState, (adapter) =>
+              adapter.sendTargetedOnce(chatId, text, clientIdFrom(requestId)),
+            );
+            const fields = outcomeFields(outcome);
+            state = fields.state;
+            staleSession = fields.staleSession;
+            await finishNotificationTest({
+              storage,
+              generation,
+              testId: began.testId,
+              state,
+              ...(outcome.outcome === 'failed' ? { reason: outcome.reason } : {}),
+              ...(outcome.outcome === 'unknown' ? { reason: outcome.reason } : {}),
+              staleSession,
+            });
+            settled = true;
+          }
+          return success(
+            state === 'accepted'
+              ? '测试提醒已提交给微信。请在微信里核对，是否收到这条消息。'
+              : state === 'unknown'
+                ? '暂时无法确认测试是否已送达，请检查微信，或稍后重新发送。'
+                : state === 'failed'
+                  ? '测试提醒没有发出，请检查微信连接后重试。'
+                  : '测试提醒正在发送，请稍候。',
+            {
+              testId: began.testId,
+              code: String(began.code),
+              expiresAt: began.expiresAt,
+              targetRef,
+              generation,
+              state,
+              ...(staleSession ? { reason: 'needs_login' } : {}),
+            },
           );
-          const fields = outcomeFields(outcome);
-          state = fields.state;
-          staleSession = fields.staleSession;
-          await finishNotificationTest({
-            storage,
-            generation,
-            testId: began.testId,
-            state,
-            ...(outcome.outcome === 'failed' ? { reason: outcome.reason } : {}),
-            ...(outcome.outcome === 'unknown' ? { reason: outcome.reason } : {}),
-            staleSession,
-          });
+        } catch (error) {
+          if (!settled) {
+            await finishNotificationTest({
+              storage,
+              generation,
+              testId: began.testId,
+              state: 'unknown',
+              reason: 'send_exception',
+            }).catch(() => {});
+          }
+          throw error;
         }
-        return success(
-          state === 'accepted'
-            ? '测试提醒已提交给微信。请在微信里核对，是否收到这条消息。'
-            : state === 'unknown'
-              ? '暂时无法确认测试是否已送达，请检查微信，或稍后重新发送。'
-              : state === 'failed'
-                ? '测试提醒没有发出，请检查微信连接后重试。'
-                : '测试提醒正在发送，请稍候。',
-          {
-            testId: began.testId,
-            code: String(began.code),
-            expiresAt: began.expiresAt,
-            targetRef,
-            generation,
-            state,
-            ...(staleSession ? { reason: 'needs_login' } : {}),
-          },
-        );
       } catch (error) {
         throw publicError(error);
       }
@@ -235,7 +250,7 @@ export function createWeixinNotificationActions(host: NotificationActionHost) {
         const generation = typeof input.generation === 'string' ? input.generation : '';
         const testId = typeof input.testId === 'string' ? input.testId : '';
         const context = await readContext(host);
-        await confirmNotificationTest({
+        const confirmed = await confirmNotificationTest({
           storage,
           token: context.token,
           sessionState: context.sessionState,
@@ -245,7 +260,7 @@ export function createWeixinNotificationActions(host: NotificationActionHost) {
         });
         return success('测试已确认，可以把提醒发到这个微信了', {
           targetRef,
-          generation,
+          generation: confirmed.generation,
           label: targetLabel(targetRef),
           state: 'active',
         });
@@ -276,23 +291,37 @@ export function createWeixinNotificationActions(host: NotificationActionHost) {
         if (!began.isNew) {
           return success('已处理这条提醒请求', { state: began.state });
         }
-        const chatId = began.chatId;
-        if (!chatId) throw new NotificationTargetError('target_missing', '接收微信已失效，请重新选择');
-        const outcome = await withAdapter(context.token, context.sessionState, (adapter) =>
-          adapter.sendTargetedOnce(chatId, text, clientIdFrom(requestId)),
-        );
-        const fields = outcomeFields(outcome);
-        await finishNotificationDelivery({
-          storage,
-          generation,
-          requestId,
-          state: fields.state,
-          staleSession: fields.staleSession,
-        });
-        return success(
-          fields.state === 'accepted' ? '提醒已提交给微信' : fields.state === 'unknown' ? '暂时无法确认是否送达' : '提醒没有发出',
-          { state: fields.state, ...(fields.staleSession ? { reason: 'needs_login' } : {}) },
-        );
+        let settled = false;
+        try {
+          const chatId = began.chatId;
+          if (!chatId) throw new NotificationTargetError('target_missing', '接收微信已失效，请重新选择');
+          const outcome = await withAdapter(context.token, context.sessionState, (adapter) =>
+            adapter.sendTargetedOnce(chatId, text, clientIdFrom(requestId)),
+          );
+          const fields = outcomeFields(outcome);
+          await finishNotificationDelivery({
+            storage,
+            generation,
+            requestId,
+            state: fields.state,
+            staleSession: fields.staleSession,
+          });
+          settled = true;
+          return success(
+            fields.state === 'accepted' ? '提醒已提交给微信' : fields.state === 'unknown' ? '暂时无法确认是否送达' : '提醒没有发出',
+            { state: fields.state, ...(fields.staleSession ? { reason: 'needs_login' } : {}) },
+          );
+        } catch (error) {
+          if (!settled) {
+            await finishNotificationDelivery({
+              storage,
+              generation,
+              requestId,
+              state: 'unknown',
+            }).catch(() => {});
+          }
+          throw error;
+        }
       } catch (error) {
         throw publicError(error);
       }

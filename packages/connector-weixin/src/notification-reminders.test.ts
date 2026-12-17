@@ -201,10 +201,12 @@ test('a new test supersedes the previous test, but only an explicit confirmation
     );
     const confirmed = await f.call('confirm', { testId: second.testId, targetRef, generation });
     assert.equal(confirmed.state, 'active');
+    assert.equal(typeof confirmed.generation, 'string');
+    assert.notEqual(confirmed.generation, generation);
 
     const duplicate = await f.call('test', {
       targetRef,
-      generation,
+      generation: confirmed.generation,
       requestId: 'uu-test-00000002',
     });
     assert.equal(duplicate.testId, second.testId);
@@ -223,11 +225,12 @@ test('sending rechecks authorization and exact target, and the same request id n
   const network = fakeWeixinFetch(() => accepted());
   try {
     const test = await f.call('test', { targetRef, generation, requestId: 'uu-test-00000010' });
-    await f.call('confirm', { testId: test.testId, targetRef, generation });
+    const confirmed = await f.call('confirm', { testId: test.testId, targetRef, generation });
+    const activeGeneration = confirmed.generation;
     const before = network.requests.length;
     const sent = await f.call('send', {
       targetRef,
-      generation,
+      generation: activeGeneration,
       requestId: 'uu-send-00000010',
       text: '【UU 远程】猫猫需要你确认，请回到 Clowder 查看。',
     });
@@ -237,7 +240,7 @@ test('sending rechecks authorization and exact target, and the same request id n
     assert.equal('chat-b' in (network.requests.at(-1) ?? {}), false);
     const replay = await f.call('send', {
       targetRef,
-      generation,
+      generation: activeGeneration,
       requestId: 'uu-send-00000010',
       text: '【UU 远程】猫猫需要你确认，请回到 Clowder 查看。',
     });
@@ -360,10 +363,12 @@ for (const action of ['test', 'send']) {
       return new Response(JSON.stringify({ errcode: -14 }));
     });
     try {
+      let activeGeneration = generation;
       if (action === 'send') {
-        await f.call('confirm', await f.call('test', { generation, targetRef, requestId: 'prepare-1' }));
+        const confirmed = await f.call('confirm', await f.call('test', { generation, targetRef, requestId: 'prepare-1' }));
+        activeGeneration = confirmed.generation;
       }
-      await f.call(action, { generation, targetRef, requestId: 'request-1', text: '提醒' });
+      await f.call(action, { generation: activeGeneration, targetRef, requestId: 'request-1', text: '提醒' });
       assert.equal((await f.call('inspect')).loggedIn, true);
     } finally { network.restore(); }
   });
@@ -401,3 +406,179 @@ test('disconnect clears notification authorization while ordinary observation do
   assert.equal(logs.includes('token-a'), false);
   assert.equal(logs.includes('chat-a'), false);
 });
+
+test('confirming a new target revokes the old target before it can send again', async () => {
+  const f = fixture();
+  const a = await pairTarget(f, 'chat-a', 'ctx-a');
+  await f.setContexts({ 'chat-a': 'ctx-a', 'chat-b': 'ctx-b' });
+  const b = await pairTarget(f, 'chat-b', 'ctx-b');
+  const { generation } = await f.call('inspect');
+  const network = fakeWeixinFetch(() => accepted());
+  try {
+    const aTest = await f.call('test', { targetRef: a.targetRef, generation, requestId: 'rebind-test-a' });
+    const aActive = await f.call('confirm', { testId: aTest.testId, targetRef: a.targetRef, generation });
+    assert.equal(aActive.state, 'active');
+    assert.equal(typeof aActive.generation, 'string');
+    assert.notEqual(aActive.generation, generation, 'confirmation advances the authorization version');
+    const sentA = await f.call('send', {
+      targetRef: a.targetRef,
+      generation: aActive.generation,
+      requestId: 'rebind-send-old-a-before',
+      text: '【UU 远程】切换前的 A 请求',
+    });
+    assert.equal(sentA.state, 'accepted');
+
+    const bTest = await f.call('test', {
+      targetRef: b.targetRef,
+      generation: aActive.generation,
+      requestId: 'rebind-test-b',
+    });
+    assert.equal(
+      (await f.call('inspect', { targetRef: a.targetRef, generation: aActive.generation })).binding.state,
+      'active',
+      'starting a test for another target does not revoke the current target before confirmation',
+    );
+
+    const bActive = await f.call('confirm', {
+      testId: bTest.testId,
+      targetRef: b.targetRef,
+      generation: aActive.generation,
+    });
+    assert.equal(bActive.state, 'active');
+    assert.notEqual(bActive.generation, aActive.generation);
+    assert.equal(
+      (await f.call('inspect', { targetRef: a.targetRef, generation: aActive.generation })).binding.state,
+      'auth_changed',
+      'the old authorization generation is stale after the switch',
+    );
+    assert.equal(
+      (await f.call('inspect', { targetRef: a.targetRef, generation: bActive.generation })).binding.state,
+      'not_confirmed',
+      'the old target is not an active confirmation under the new authorization version',
+    );
+
+    const before = network.requests.length;
+    await assert.rejects(
+      () =>
+        f.call('send', {
+          targetRef: a.targetRef,
+          generation: aActive.generation,
+          requestId: 'rebind-send-old-a',
+          text: '【UU 远程】旧目标不应再发送',
+        }),
+      /登录已变化|尚未通过测试|auth_changed|not_confirmed/,
+    );
+    assert.equal(network.requests.length, before, 'revoked authorization must not call WeChat');
+    const beforeOldReplay = network.requests.length;
+    await assert.rejects(
+      () =>
+        f.call('send', {
+          targetRef: a.targetRef,
+          generation: aActive.generation,
+          requestId: 'rebind-send-old-a-before',
+          text: '【UU 远程】切换前的 A 请求',
+        }),
+      /登录已变化|auth_changed/,
+    );
+    assert.equal(network.requests.length, beforeOldReplay, 'an old request id must not become valid again');
+    await assert.rejects(
+      () => f.call('confirm', { testId: aTest.testId, targetRef: a.targetRef, generation: aActive.generation }),
+      /登录已变化|测试已失效|auth_changed|test_invalid/,
+    );
+    const sent = await f.call('send', {
+      targetRef: b.targetRef,
+      generation: bActive.generation,
+      requestId: 'rebind-send-new-b',
+      text: '【UU 远程】新目标已确认',
+    });
+    assert.equal(sent.state, 'accepted');
+    assert.equal(network.requests.at(-1)?.to, 'chat-b');
+
+    const aTestAgain = await f.call('test', {
+      targetRef: a.targetRef,
+      generation: bActive.generation,
+      requestId: 'rebind-test-a-again',
+    });
+    const aAgain = await f.call('confirm', {
+      testId: aTestAgain.testId,
+      targetRef: a.targetRef,
+      generation: bActive.generation,
+    });
+    assert.equal(aAgain.state, 'active');
+    assert.notEqual(aAgain.generation, bActive.generation);
+    await assert.rejects(
+      () =>
+        f.call('send', {
+          targetRef: b.targetRef,
+          generation: bActive.generation,
+          requestId: 'rebind-send-b-revoked',
+          text: '【UU 远程】旧 B 目标不应再发送',
+        }),
+      /登录已变化|尚未通过测试|auth_changed|not_confirmed/,
+    );
+    const beforeOldReplayAgain = network.requests.length;
+    await assert.rejects(
+      () =>
+        f.call('send', {
+          targetRef: a.targetRef,
+          generation: aActive.generation,
+          requestId: 'rebind-send-old-a-before',
+          text: '【UU 远程】切换前的 A 请求',
+        }),
+      /登录已变化|auth_changed/,
+    );
+    assert.equal(network.requests.length, beforeOldReplayAgain);
+    const sentAgain = await f.call('send', {
+      targetRef: a.targetRef,
+      generation: aAgain.generation,
+      requestId: 'rebind-send-a-again',
+      text: '【UU 远程】重新确认 A 后',
+    });
+    assert.equal(sentAgain.state, 'accepted');
+    assert.equal(network.requests.at(-1)?.to, 'chat-a');
+  } finally {
+    network.restore();
+  }
+});
+
+for (const action of ['test', 'send'] as const) {
+  for (const [receipt, body] of [
+    ['an empty object', '{}'],
+    ['null', 'null'],
+  ] as const) {
+    test(`${action} treats HTTP 200 with ${receipt} as unknown and settles the request`, async () => {
+      const f = fixture();
+      const { targetRef } = await pairTarget(f);
+      let generation = (await f.call('inspect')).generation;
+      const network = fakeWeixinFetch(async () => {
+        if (action === 'send' && network.requests.length === 1) return accepted();
+        return new Response(body, { status: 200, headers: { 'content-type': 'application/json' } });
+      });
+      try {
+        if (action === 'send') {
+          const prepared = await f.call('test', { targetRef, generation, requestId: 'receipt-prepare-test' });
+          const active = await f.call('confirm', { testId: prepared.testId, targetRef, generation });
+          generation = active.generation;
+        }
+        const result = await f.call(action, {
+          targetRef,
+          generation,
+          requestId: `receipt-${action}-request`,
+          text: '【UU 远程】回执测试',
+        });
+        assert.equal(result.state, 'unknown');
+        const requestsAfterFirst = network.requests.length;
+        const retry = await f.call(action, {
+          targetRef,
+          generation,
+          requestId: `receipt-${action}-request`,
+          text: '【UU 远程】回执测试',
+        });
+        assert.equal(retry.state, 'unknown');
+        assert.equal(network.requests.length, requestsAfterFirst, 'retrying an unreadable receipt must not resend');
+      } finally {
+        network.restore();
+      }
+    });
+  }
+}

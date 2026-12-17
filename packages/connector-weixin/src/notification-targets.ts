@@ -13,6 +13,7 @@ export const NOTIFICATION_STATE_KEY = 'weixin.notification.v2';
 const PAIRING_TTL_MS = 5 * 60_000;
 const PAIRING_MAX_ATTEMPTS = 5;
 const TEST_TTL_MS = 10 * 60_000;
+const STALE_SENDING_MS = 60_000;
 const MAX_TARGETS = 50;
 const MAX_TESTS = 20;
 const MAX_DELIVERIES = 40;
@@ -391,7 +392,7 @@ export async function inspectNotificationState(input: {
   const record = input.testId ? state.tests.find((row) => row.testId === input.testId) : undefined;
   if (record) {
     const confirmed = state.confirmations.some(
-      (row) => row.targetRef === record.targetRef && row.generation === record.generation,
+      (row) => row.testId === record.testId && row.targetRef === record.targetRef,
     );
     test = {
       state: record.superseded ? 'superseded' : now > record.expiresAt ? 'expired' : record.state,
@@ -569,14 +570,27 @@ export async function beginNotificationTest(input: {
       if (duplicate.targetRef !== input.targetRef || duplicate.superseded || now >= duplicate.expiresAt) {
         throw new NotificationTargetError('test_invalid', '测试已失效，请重新发送测试提醒');
       }
+      let nextState = state;
+      let nextStatus = duplicate.state;
+      if (duplicate.state === 'sending' && now - duplicate.createdAt > STALE_SENDING_MS) {
+        nextStatus = 'unknown';
+        nextState = {
+          ...state,
+          tests: state.tests.map((row) =>
+            row.testId === duplicate.testId
+              ? { ...row, state: 'unknown' as TestState, reason: 'send_receipt_missing' }
+              : row,
+          ),
+        };
+      }
       return {
-        state,
+        state: nextState,
         value: {
           testId: duplicate.testId,
           code: duplicate.code,
           expiresAt: duplicate.expiresAt,
           isNew: false,
-          state: duplicate.state,
+          state: nextStatus,
         },
       };
     }
@@ -614,20 +628,29 @@ export async function finishNotificationTest(input: {
   staleSession?: boolean;
   now?: number;
 }): Promise<void> {
-  await mutate(input.storage, (current) => ({
-    state: current.auth?.generation !== input.generation || !current.tests.some(row =>
-      row.testId === input.testId && !row.superseded && row.state === 'sending'
-    ) ? current : {
-      ...current,
-      ...(input.staleSession ? { authInvalidAt: current.authInvalidAt || (input.now ?? Date.now()) } : {}),
-      tests: current.tests.map((row) =>
-        row.testId === input.testId && row.state === 'sending'
-          ? { ...row, state: input.state, ...(input.reason ? { reason: input.reason } : {}) }
-          : row,
-      ),
-    },
-    value: undefined,
-  }));
+  await mutate(input.storage, (current) => {
+    const pending = current.tests.some(
+      (row) => row.testId === input.testId && !row.superseded && row.state === 'sending',
+    );
+    if (!pending) return { state: current, value: undefined };
+    const sameAuthorization = current.auth?.generation === input.generation;
+    return {
+      state: {
+        ...current,
+        // A late response may settle its own record after a rebind rotated the
+        // generation, but it must never invalidate the newly active login.
+        ...(sameAuthorization && input.staleSession
+          ? { authInvalidAt: current.authInvalidAt || (input.now ?? Date.now()) }
+          : {}),
+        tests: current.tests.map((row) =>
+          row.testId === input.testId && row.state === 'sending'
+            ? { ...row, state: input.state, ...(input.reason ? { reason: input.reason } : {}) }
+            : row,
+        ),
+      },
+      value: undefined,
+    };
+  });
 }
 
 export async function confirmNotificationTest(input: {
@@ -638,10 +661,10 @@ export async function confirmNotificationTest(input: {
   targetRef: string;
   generation: string;
   now?: number;
-}): Promise<void> {
+}): Promise<{ generation: string }> {
   const now = input.now ?? Date.now();
   const token = input.token.trim();
-  await mutate(input.storage, (current) => {
+  return mutate<{ generation: string }>(input.storage, (current) => {
     const state = rotateAuth(current, token, now);
     confirmCurrent(state, token);
     if (state.auth?.generation !== input.generation) {
@@ -663,22 +686,23 @@ export async function confirmNotificationTest(input: {
     if (now > record.expiresAt) {
       throw new NotificationTargetError('test_expired', '测试已过期，请重新发送测试提醒');
     }
+    const nextGeneration = randomUUID();
     return {
       state: {
         ...state,
-        confirmations: [
-          ...state.confirmations.filter(
-            (row) => !(row.targetRef === input.targetRef && row.generation === input.generation),
-          ),
-          {
-            targetRef: input.targetRef,
-            generation: input.generation,
-            testId: input.testId,
-            confirmedAt: now,
-          },
-        ],
+        // A connector login has one active reminder recipient. Confirming a
+        // new private chat revokes every older confirmation and advances the
+        // authorization generation, so delayed work for A cannot become valid
+        // again after an A -> B -> A switch.
+        auth: { ...state.auth!, generation: nextGeneration },
+        confirmations: [{
+          targetRef: input.targetRef,
+          generation: nextGeneration,
+          testId: input.testId,
+          confirmedAt: now,
+        }],
       },
-      value: undefined,
+      value: { generation: nextGeneration },
     };
   });
 }
@@ -701,16 +725,29 @@ export async function beginNotificationDelivery(input: {
   const token = input.token.trim();
   return mutate<{ isNew: boolean; state: DeliveryState; chatId?: string }>(input.storage, (current) => {
     const state = rotateAuth(current, token, now);
+    confirmCurrent(state, token);
+    if (state.auth?.generation !== input.generation) {
+      throw new NotificationTargetError('auth_changed', '微信登录已变化，请重新确认接收微信');
+    }
     const existing = state.deliveries.find((row) => row.requestId === requestId);
     if (existing) {
       if (existing.targetRef !== input.targetRef || existing.generation !== input.generation) {
         throw new NotificationTargetError('request_conflict', '请求标识与接收对象不一致');
       }
-      return { state, value: { isNew: false, state: existing.state } };
-    }
-    confirmCurrent(state, token);
-    if (state.auth?.generation !== input.generation) {
-      throw new NotificationTargetError('auth_changed', '微信登录已变化，请重新确认接收微信');
+      let nextState = state;
+      let nextStatus = existing.state;
+      if (existing.state === 'sending' && now - existing.createdAt > STALE_SENDING_MS) {
+        nextStatus = 'unknown';
+        nextState = {
+          ...state,
+          deliveries: state.deliveries.map((row) =>
+            row.requestId === requestId && row.generation === input.generation
+              ? { ...row, state: 'unknown' as DeliveryState }
+              : row,
+          ),
+        };
+      }
+      return { state: nextState, value: { isNew: false, state: nextStatus } };
     }
     const target = findUsableTarget(state, input.sessionState, input.targetRef);
     if (
@@ -747,18 +784,30 @@ export async function finishNotificationDelivery(input: {
   staleSession?: boolean;
   now?: number;
 }): Promise<void> {
-  await mutate(input.storage, (current) => ({
-    state: current.auth?.generation !== input.generation || !current.deliveries.some(row =>
-      row.requestId === input.requestId && row.generation === input.generation && row.state === 'sending'
-    ) ? current : {
-      ...current,
-      ...(input.staleSession ? { authInvalidAt: current.authInvalidAt || (input.now ?? Date.now()) } : {}),
-      deliveries: current.deliveries.map((row) =>
-        row.requestId === input.requestId && row.state === 'sending' ? { ...row, state: input.state } : row,
-      ),
-    },
-    value: undefined,
-  }));
+  await mutate(input.storage, (current) => {
+    const pending = current.deliveries.some(
+      (row) =>
+        row.requestId === input.requestId &&
+        row.generation === input.generation &&
+        row.state === 'sending',
+    );
+    if (!pending) return { state: current, value: undefined };
+    const sameAuthorization = current.auth?.generation === input.generation;
+    return {
+      state: {
+        ...current,
+        ...(sameAuthorization && input.staleSession
+          ? { authInvalidAt: current.authInvalidAt || (input.now ?? Date.now()) }
+          : {}),
+        deliveries: current.deliveries.map((row) =>
+          row.requestId === input.requestId && row.generation === input.generation && row.state === 'sending'
+            ? { ...row, state: input.state }
+            : row,
+        ),
+      },
+      value: undefined,
+    };
+  });
 }
 
 /** Clear notification authorization when the connector explicitly disconnects. */
