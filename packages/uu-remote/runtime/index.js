@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
-import { PushMonitor, readPushConfig, sendTestPush } from './notifier.js';
-import { buildOnboardingStatus, sendWechatTest } from './onboarding.js';
+import { buildTestPayload, PushMonitor, readPushConfig, sendTestPush } from './notifier.js';
+import { buildOnboardingStatus } from './onboarding.js';
 import { createSessionSettler } from './session-settler.js';
 import { LoopbackRemoteServer } from './server.js';
 import { DEFAULT_REMOTE_PORT, RemoteWorkspaceService, readValidatedConfig } from './service.js';
@@ -26,12 +26,20 @@ export function createUuRemotePlugin(options = {}) {
   return {
     create() {
       let activeServer = null;
+      let activeService = null;
       let pushMonitor = null;
 let sessionSettler = null;
 
+      const wechatDeliver = (payload) => {
+        if (!activeService) {
+          throw new Error('UU 远程插件尚未启动，无法通过微信个人连接器发送提醒');
+        }
+        return activeService.deliverWechatNotice(payload);
+      };
+
       const testPushAction = async (host) => ({
         render: 'text',
-        data: { text: await sendTestPush(host, options.fetchImpl) },
+        data: { text: await sendTestPush(host, options.fetchImpl, { wechatDeliver }) },
       });
 
       const checkConfig = async (host) => {
@@ -115,6 +123,7 @@ let sessionSettler = null;
             listenPortOverride: options.listenPort,
             serverStatus: () => server.status(),
           });
+          activeService = service;
 
           const installCache = { at: 0, value: null };
           const readUuInstall = async (force = false) => {
@@ -135,16 +144,27 @@ let sessionSettler = null;
           };
 
           const onboardingStatus = async (force = false) => {
-            const [displayResult, install, push] = await Promise.all([
+            const [displayResult, install, push, wechatPersonal] = await Promise.all([
               Promise.resolve(service.displayProbe()).catch((error) => ({
                 supported: false,
                 error: String(error?.message ?? error ?? 'display_probe_failed'),
               })),
               readUuInstall(force),
               readPushConfig(host).catch(() => ({ channel: 'off' })),
+              service.wechatPersonalOverview().catch(() => ({
+                known: false,
+                installed: false,
+                enabled: false,
+                running: false,
+                configReady: false,
+                threadsKnown: false,
+                threads: [],
+                selectedThreadId: '',
+                ready: false,
+              })),
             ]);
             return {
-              ...buildOnboardingStatus({ display: displayResult, install, push }),
+              ...buildOnboardingStatus({ display: displayResult, install, push, wechatPersonal }),
               displayError: displayResult?.supported === true ? null : String(displayResult?.error ?? 'unsupported'),
             };
           };
@@ -163,13 +183,19 @@ let sessionSettler = null;
               await (options.launchUuDesktop ?? launchUuDesktop)(install.executable);
               return { launched: true, message: '已启动 UU 远程，请稍候…' };
             }
-            if (op === 'onboarding-test-wechat') {
-              return (options.sendWechatTest ?? sendWechatTest)(payload?.sendKey, {
-                fetchImpl: options.fetchImpl,
-              });
+            if (op === 'onboarding-test-wechat-personal') {
+              const threadId = typeof payload?.threadId === 'string' ? payload.threadId.trim() : '';
+              await service.deliverWechatNotice(
+                buildTestPayload({ channel: 'wechat-personal' }),
+                threadId ? { threadId } : {},
+              );
+              return {
+                sent: true,
+                message: '测试提醒已提交到微信个人连接器会话，请在微信里查看。收到后再开启提醒。',
+              };
             }
             if (op === 'onboarding-test-current') {
-              return { message: await sendTestPush(host, options.fetchImpl) };
+              return { message: await sendTestPush(host, options.fetchImpl, { wechatDeliver }) };
             }
             throw new Error(`未知的首次设置操作: ${String(op)}`);
           };
@@ -220,6 +246,7 @@ let sessionSettler = null;
             service?.dispose?.();
             upstream.close();
             if (activeServer === server) activeServer = null;
+            if (activeService === service) activeService = null;
             throw error;
           }
 
@@ -291,6 +318,7 @@ let sessionSettler = null;
                 service?.dispose?.();
                 upstream.close();
                 if (activeServer === server) activeServer = null;
+                if (activeService === service) activeService = null;
               }
             },
           };

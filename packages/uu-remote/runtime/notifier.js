@@ -1,12 +1,21 @@
 /**
  * Outbound-only mobile notifications for official.uu-remote.
  *
- * The notifier never opens a listener and never forwards the Host API. It only
- * sends a small, redacted event summary to an explicitly configured external
- * HTTPS endpoint. The Android app (or WeChat) owns delivery from there.
+ * The notifier never opens a listener and never forwards the Host API. It sends
+ * a small, redacted event summary either to an explicitly configured external
+ * HTTPS endpoint, or through the already-bound WeChat Personal Connector thread
+ * (handled by the Host messaging bridge, not by an HTTP fetch here).
  */
 
-const CHANNELS = new Set(['off', 'wxpusher', 'ntfy', 'serverchan', 'serverchan3', 'wecom']);
+const CHANNELS = new Set([
+  'off',
+  'wechat-personal',
+  'wxpusher',
+  'ntfy',
+  'serverchan',
+  'serverchan3',
+  'wecom',
+]);
 const DEFAULT_DEEP_LINK = 'uuremote://';
 const MAX_SEEN_DECISIONS = 500;
 const MAX_SUMMARY_CHARS = 120;
@@ -66,6 +75,7 @@ function channelLabel(channel) {
     {
       wxpusher: 'WxPusher',
       ntfy: 'ntfy',
+      'wechat-personal': '微信个人连接器',
       serverchan: '微信通知（Server酱 Turbo）',
       serverchan3: 'Server酱³',
       wecom: '企业微信',
@@ -249,6 +259,9 @@ async function sendWecom(config, payload, fetchImpl) {
 /** Deliver one already-redacted payload through the selected channel. */
 export async function deliverPush(config, payload, fetchImpl = globalThis.fetch) {
   if (config.channel === 'off') throw new Error('手机推送通道未开启');
+  if (config.channel === 'wechat-personal') {
+    throw new Error('微信个人连接器通道需要通过宿主插件消息发送，不能走外部 HTTP 推送');
+  }
   if (typeof fetchImpl !== 'function') throw new Error('当前环境没有可用的 fetch');
   if (config.channel === 'wxpusher') return sendWxPusher(config, payload, fetchImpl);
   if (config.channel === 'ntfy') return sendNtfy(config, payload, fetchImpl);
@@ -267,6 +280,16 @@ export function buildDecisionPayload(decisions) {
   const thread = oneLine(first?.threadTitle || first?.threadId || '当前会话', 80);
   const firstSummary = oneLine(first?.summary || '需要你的确认', 100);
   const title = `✦ ${thread} · 待你拍板`;
+  const wechatText = [
+    `【UU 远程】${thread} · 待你拍板`,
+    `${who} 等 ${count} 项待确认：`,
+    ...items.map((item) => {
+      const itemThread = oneLine(item.threadTitle || item.threadId || '当前会话', 60);
+      const summary = oneLine(item.summary || '需要你的确认', 100);
+      return `· ${itemThread}：${summary}`;
+    }),
+    '打开手机 UU 远程处理。',
+  ].join('\n');
   const markdown = [
     `### ${thread} · 待你拍板`,
     `**${who} 等 ${count} 项待确认：**`,
@@ -283,6 +306,7 @@ export function buildDecisionPayload(decisions) {
     title,
     summary: `${who} 等 ${count} 项待确认：${firstSummary}`,
     markdown,
+    wechatText,
     icon: pushIconFor(items.map((item) => item.catId).filter(Boolean)),
   };
 }
@@ -296,18 +320,21 @@ export function buildDonePayload(meta) {
     title,
     summary: `${who} 刚刚收工`,
     markdown: `### ${thread} · 已完成\n${who} 刚刚收工\n\n> 打开手机「网易 UU 远程」查看完整结果。`,
+    wechatText: `【UU 远程】${thread} · 已完成\n${who} 刚刚收工\n打开手机 UU 远程查看完整结果。`,
     icon: pushIconFor(meta.catIds),
   };
 }
 
 export function buildTestPayload(config) {
+  const label = channelLabel(config.channel);
   return {
     kind: 'test',
     title: '✦ 推送测试 · 已连通',
     summary: '手机推送通道已连通，点开 UU 远程继续。',
+    wechatText: `【UU 远程】通知测试 · 已连通\n通过 ${label} 发送\n打开手机 UU 远程继续。`,
     markdown: [
       '### 推送测试 · 已连通',
-      `- **通道**：${channelLabel(config.channel)}`,
+      `- **通道**：${label}`,
       '- **状态**：配置已生效',
       '',
       '> 打开手机「网易 UU 远程」即可继续。',
@@ -405,6 +432,13 @@ export class PushMonitor {
   async #notify(payload) {
     if (!this.config || this.config.channel === 'off') return false;
     try {
+      if (this.config.channel === 'wechat-personal') {
+        if (typeof this.service?.deliverWechatNotice !== 'function') {
+          throw new Error('微信个人连接器发送器不可用');
+        }
+        await this.service.deliverWechatNotice(payload);
+        return true;
+      }
       await deliverPush(this.config, payload, this.fetchImpl);
       return true;
     } catch (error) {
@@ -600,9 +634,16 @@ export class PushMonitor {
   }
 }
 
-export async function sendTestPush(host, fetchImpl = globalThis.fetch) {
+export async function sendTestPush(host, fetchImpl = globalThis.fetch, options = {}) {
   const config = await readPushConfig(host);
   const payload = buildTestPayload(config);
+  if (config.channel === 'wechat-personal') {
+    if (typeof options.wechatDeliver !== 'function') {
+      throw new Error('当前无法使用微信个人连接器发送测试提醒，请确认插件已启动');
+    }
+    await options.wechatDeliver(payload);
+    return '✅ 测试提醒已发送到微信个人连接器绑定的会话，请在微信里查看！';
+  }
   await deliverPush(config, payload, fetchImpl);
   return `✅ 测试推送已发送至 ${channelLabel(config.channel)}，请查看手机通知栏！`;
 }

@@ -14,7 +14,6 @@
   const UU_WINDOWS_DIRECT_URL = 'https://adl.netease.com/d/g/uuremote/c/gw?type=pc';
   const UU_ANDROID_URL = 'https://adl.netease.com/d/g/uuremote/c/gw?type=android';
   const UU_IOS_URL = 'https://apps.apple.com/cn/app/id1642306791';
-  const SERVERCHAN_URL = 'https://sct.ftqq.com/';
   const QR_ANDROID = 'data:image/png;base64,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';
   const QR_IOS = 'data:image/png;base64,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';
   const STEP_TITLES = ['电脑准备', '连接手机', '通知设置'];
@@ -34,12 +33,11 @@
     statusError: '',
     actionError: '',
     busy: '',
-    wechatKey: '',
-    wechatVisible: false,
+    wechatThreadId: '',
     wechatPhase: 'idle',
     wechatError: '',
     wechatNotice: '',
-    wechatTestedKey: '',
+    wechatTestedThread: '',
     wechatFormForced: false,
     reviewing: false,
     testNotice: '',
@@ -219,10 +217,7 @@
 
   function friendlyError(error, secretHint) {
     let message = error && typeof error.message === 'string' ? error.message : String(error || '');
-    for (const secret of [secretHint, state.wechatKey, state.wechatTestedKey]) {
-      if (secret && secret.length >= 8) message = message.split(secret).join('***');
-    }
-    message = message.replace(/\bSCT[A-Za-z0-9_-]{4,}\b/g, 'SCT***');
+    if (secretHint && secretHint.length >= 8) message = message.split(secretHint).join('***');
     const status = error && Number.isInteger(error.status) ? error.status : 0;
     if (status === 401 || status === 403) {
       return '当前 Clowder 会话没有权限完成这个操作，请刷新页面后重试，或在插件设置里手动配置。';
@@ -233,14 +228,6 @@
     return message || '操作没有成功，请重试。';
   }
 
-  function withoutSecret(value) {
-    let text = String(value == null ? '' : value);
-    for (const secret of [state.wechatKey, state.wechatTestedKey]) {
-      if (secret && secret.length >= 8) text = text.split(secret).join('***');
-    }
-    return text.replace(/\bSCT[A-Za-z0-9_-]{4,}\b/g, 'SCT***');
-  }
-
   function esc(value) {
     return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
@@ -248,7 +235,7 @@
   }
 
   function safeText(value) {
-    return esc(withoutSecret(value));
+    return esc(value);
   }
 
   function button(label, action, options) {
@@ -346,6 +333,37 @@
     return 'form';
   }
 
+  function selectedWechatThreadId(personal) {
+    const threads = Array.isArray(personal && personal.threads) ? personal.threads : [];
+    if (state.wechatThreadId && threads.some(function (thread) {
+      return thread.threadId === state.wechatThreadId;
+    })) {
+      return state.wechatThreadId;
+    }
+    if (personal && personal.selectedThreadId && threads.some(function (thread) {
+      return thread.threadId === personal.selectedThreadId;
+    })) {
+      return personal.selectedThreadId;
+    }
+    return threads[0] ? threads[0].threadId : '';
+  }
+
+  function syncWechatThreadSelection(status) {
+    const personal = status && status.wechatPersonal;
+    const threads = Array.isArray(personal && personal.threads) ? personal.threads : [];
+    if (state.wechatThreadId && !threads.some(function (thread) {
+      return thread.threadId === state.wechatThreadId;
+    })) {
+      state.wechatThreadId = '';
+      if (state.wechatPhase === 'sent') {
+        state.wechatPhase = 'idle';
+        state.wechatNotice = '';
+        state.wechatTestedThread = '';
+      }
+    }
+    if (!state.wechatThreadId) state.wechatThreadId = selectedWechatThreadId(personal);
+  }
+
   function renderHeader() {
     const step = currentStep();
     const steps = (state.status && state.status.steps) || {};
@@ -370,7 +388,7 @@
       '<div class="uu-setup-head">' +
       '<p class="uu-setup-eyebrow">🐾 带猫出门</p>' +
       '<h2 class="uu-setup-title" id="uu-setup-title">三步，把猫猫装进口袋</h2>' +
-      '<p class="uu-setup-subtitle">用 UU 远程把猫猫带到手机，用微信接收猫猫的消息。</p>' +
+      '<p class="uu-setup-subtitle">用 UU 远程把猫猫带到手机，用 WeChat Personal Connector 接收提醒。</p>' +
       '<button type="button" class="uu-setup-close" data-uu-setup-action="close" aria-label="稍后设置">×</button>' +
       '<ol class="uu-setup-steps" role="tablist" aria-label="设置步骤">' +
       tabs +
@@ -667,10 +685,10 @@
 
   function renderCompletion() {
     const status = state.status || {};
-    const wechat = status.pushChannel === 'serverchan';
-    const channel = wechat ? '微信通知' : '手机通知';
+    const wechat = status.pushChannel === 'wechat-personal';
+    const channel = wechat ? '微信个人连接器' : '手机通知';
     const channelDetail = wechat
-      ? 'Server酱 Turbo · 每天免费 5 条'
+      ? 'WeChat Personal Connector · 已绑定微信会话'
       : status.pushChannelLabel || '已开启';
     return (
       '<div class="uu-setup-complete">' +
@@ -678,7 +696,7 @@
       '<h3 class="uu-setup-complete-title" tabindex="-1">全部就绪，带猫出门吧</h3>' +
       '<p class="uu-setup-lead">' +
       (wechat
-        ? '手机已经连上，微信也能收到猫猫的提醒。以后打开 Clowder 就能直接用，不需要重复设置。'
+        ? '手机已经连上，猫猫的提醒会通过 WeChat Personal Connector 发到你的微信。以后打开 Clowder 就能直接用，不需要重复设置。'
         : '手机已经连上，猫猫的提醒也会发到你的手机。以后打开 Clowder 就能直接用，不需要重复设置。') +
       '</p></div>' +
       '<div class="uu-setup-status">' +
@@ -710,8 +728,8 @@
 
   function renderConfigured() {
     const status = state.status || {};
-    const wechat = status.pushChannel === 'serverchan';
-    const label = status.pushChannelLabel || (wechat ? '微信通知（Server酱 Turbo）' : '手机通知');
+    const wechat = status.pushChannel === 'wechat-personal';
+    const label = status.pushChannelLabel || (wechat ? '微信个人连接器' : '手机通知');
     const busyTest = state.busy === 'push-test';
     const notes = [];
     if (state.testNotice) {
@@ -727,29 +745,30 @@
       notes.push(note('warn', '手机还没有连接。连接 UU 后，猫猫的提醒会正常发出。'));
     }
     return (
-      '<span class="uu-setup-pill">' + (wechat ? '微信通知已开启' : '当前通道：' + esc(label)) + '</span>' +
+      '<span class="uu-setup-pill">' + (wechat ? '微信个人连接器已开启' : '当前通道：' + esc(label)) + '</span>' +
       '<h3 class="uu-setup-heading" tabindex="-1">' +
       (wechat ? '猫猫找你时，微信会响' : '手机通知已经开启') +
       '</h3>' +
       '<p class="uu-setup-lead">' +
       (wechat
-        ? '猫猫需要你拍板、@你或长任务完成时，会通过 Server酱 Turbo 发到你的微信。'
-        : '当前使用 <strong>' + esc(label) + '</strong> 接收提醒。也可以改用微信通知，不用另装 App。') +
+        ? '猫猫需要你拍板、@你或长任务完成时，会通过 WeChat Personal Connector 发到你已绑定的微信会话。'
+        : '当前使用 <strong>' + esc(label) + '</strong> 接收提醒。也可以改用 WeChat Personal Connector，直接在你已有的微信里接收提醒。') +
       '</p>' +
       '<div class="uu-setup-card-panel">' +
       statusRow({
         state: 'ok',
         icon: '✓',
-        label: wechat ? '微信通知' : '手机通知',
-        detail: wechat ? 'Server酱 Turbo · 每天免费 5 条' : label,
+        label: wechat ? '微信个人连接器' : '手机通知',
+        detail: wechat ? 'WeChat Personal Connector · 微信会话已绑定' : label,
         badge: '已开启',
       }) +
       '<div class="uu-setup-actions">' +
       button(busyTest ? '正在发送测试…' : '发送测试通知', 'send-current-test', {
         disabled: busyTest || state.saveBusy,
       }) +
-      button(wechat ? '更换 SendKey' : '改用微信通知', wechat ? 'change-wechat-key' : 'switch-wechat-form', {
+      button(wechat ? '更换通知会话' : '改用微信个人连接器', 'switch-wechat-form', {
         quiet: wechat,
+        primary: !wechat,
         disabled: busyTest || state.saveBusy,
       }) +
       '</div>' +
@@ -760,14 +779,16 @@
 
   function renderWechatForm() {
     const status = state.status || {};
+    const personal = status.wechatPersonal || {};
     const configured = Boolean(status.pushConfigured);
     const phase = state.wechatPhase;
     const sending = phase === 'sending';
     const sent = phase === 'sent';
     const saving = state.saveBusy;
-    const readOnly = sending || sent || saving;
-    const key = state.wechatKey || '';
-    const sendDisabled = sending || saving || !key.trim();
+    const threads = Array.isArray(personal.threads) ? personal.threads : [];
+    const selectedId = selectedWechatThreadId(personal);
+    const changingThread =
+      configured && state.wechatFormForced && status.pushChannel === 'wechat-personal';
     const notes = [];
     if (state.wechatError) {
       notes.push(note('bad', safeText(state.wechatError), null, ' data-uu-setup-wechat-error="1"'));
@@ -775,72 +796,116 @@
     if (sent && state.wechatNotice) {
       notes.push(note('ok', safeText(state.wechatNotice)));
     }
-    const formActions = sent
-      ? button(saving ? '正在保存…' : '我收到了，完成设置', 'confirm-wechat', {
-          primary: true,
-          disabled: saving || sending,
-        }) +
-        button('重新发送测试', 'resend-wechat-test', {
-          quiet: true,
-          disabled: saving || sending,
-        }) +
-        button('修改 SendKey', 'edit-wechat-key', {
-          quiet: true,
-          disabled: saving || sending,
-        })
-      : button(sending ? '正在发送测试…' : '发送测试通知', 'send-wechat-test', {
-          primary: true,
-          disabled: sendDisabled,
-        });
-
     const replaceNote =
       configured && state.wechatFormForced
         ? note(
             'warn',
-            '保存后会替换当前的通知通道' +
-              (status.pushChannelLabel ? '（当前：' + esc(status.pushChannelLabel) + '）' : '') +
-              '。',
+            changingThread
+              ? '保存后会更换微信通知会话；提醒会发到选中的新会话。'
+              : '保存后会替换当前的通知通道' +
+                  (status.pushChannelLabel ? '（当前：' + esc(status.pushChannelLabel) + '）' : '') +
+                  '。',
           )
         : '';
+    const refreshButton = button('重新检测', 'refresh-status', {
+      small: true,
+      disabled: sending || saving,
+    });
+    let controls = '';
+    if (!personal.known) {
+      controls =
+        note('warn', '暂时无法读取 WeChat Personal Connector 状态。请确认插件已安装并启用，然后重新检测。') +
+        '<div class="uu-setup-actions">' +
+        refreshButton +
+        '</div>';
+    } else if (!personal.installed) {
+      controls =
+        note('warn', '还没有安装 WeChat Personal Connector。') +
+        '<p class="uu-setup-hint">打开 Clowder「设置 → 插件」安装并启用 <strong>WeChat Personal Connector</strong>，按它的说明用微信扫码登录，然后回来点「重新检测」。</p>' +
+        '<div class="uu-setup-actions">' +
+        refreshButton +
+        '</div>';
+    } else if (!personal.enabled) {
+      controls =
+        note('warn', 'WeChat Personal Connector 已安装，但还没有启用。') +
+        '<p class="uu-setup-hint">打开 Clowder「设置 → 插件」启用它，必要时在它的设置里用微信扫码登录；完成后回来点「重新检测」。</p>' +
+        '<div class="uu-setup-actions">' +
+        refreshButton +
+        '</div>';
+    } else if (!personal.configReady) {
+      controls =
+        note('warn', 'WeChat Personal Connector 还没有完成微信登录。') +
+        '<p class="uu-setup-hint">打开它的插件设置，用微信扫码登录并启用，然后回来点「重新检测」。</p>' +
+        '<div class="uu-setup-actions">' +
+        refreshButton +
+        '</div>';
+    } else if (threads.length === 0) {
+      controls =
+        note('warn', '已经连上连接器，但还没有绑定微信会话。') +
+        '<p class="uu-setup-hint">现在用你的微信给 WeChat Personal Connector 发一条消息。收到后这里会自动出现「微信通知会话」，再把提醒发到你的微信。</p>' +
+        '<div class="uu-setup-actions">' +
+        refreshButton +
+        '</div>' +
+        note('', '正在等待微信绑定；留在此页面即可，检测到会话后会自动更新。');
+    } else {
+      const options = threads
+        .map(function (thread) {
+          return (
+            '<option value="' +
+            esc(thread.threadId) +
+            '"' +
+            (thread.threadId === selectedId ? ' selected' : '') +
+            '>' +
+            esc(thread.title) +
+            '</option>'
+          );
+        })
+        .join('');
+      const actions = sent
+        ? button(saving ? '正在保存…' : '我收到了，开启微信提醒', 'confirm-wechat', {
+            primary: true,
+            disabled: saving || sending,
+          }) +
+          button('重新发送测试', 'resend-wechat-test', {
+            quiet: true,
+            disabled: saving || sending,
+          })
+        : button(sending ? '正在发送测试…' : '发送测试提醒', 'send-wechat-test', {
+            primary: true,
+            disabled: sending || saving || !selectedId,
+          });
+      controls =
+        '<label class="uu-setup-field">' +
+        '<span class="uu-setup-label">通知发到这条微信会话</span>' +
+        '<select class="uu-setup-input" data-uu-setup-wechat-thread' +
+        (sending || saving ? ' disabled' : '') +
+        '>' +
+        options +
+        '</select>' +
+        '</label>' +
+        '<p class="uu-setup-hint">WeChat Personal Connector 会把提醒转发到对应的微信聊天。建议单独用一条微信会话接收通知，避免和日常聊天混在一起。</p>' +
+        '<div class="uu-setup-actions">' +
+        actions +
+        '</div>';
+      controls += '<div class="uu-setup-actions">' + refreshButton + '</div>';
+    }
 
     return (
-      '<span class="uu-setup-pill">推荐 · 无需安装 App</span>' +
+      '<span class="uu-setup-pill">推荐 · 用已有的微信接收</span>' +
       '<h3 class="uu-setup-heading" tabindex="-1">' +
-      (configured && state.wechatFormForced ? '改用微信通知' : '猫猫找你时，微信叫一声') +
+      (changingThread
+        ? '更换微信通知会话'
+        : configured && state.wechatFormForced
+          ? '改用微信个人连接器'
+          : '用微信接收猫猫提醒') +
       '</h3>' +
-      '<p class="uu-setup-lead">不用额外安装 ntfy。通过 <strong>Server酱 Turbo</strong>，猫猫的提醒会直接发到你的微信；每天免费 5 条，通常够个人使用。</p>' +
+      '<p class="uu-setup-lead">通过 <strong>WeChat Personal Connector</strong>，猫猫的提醒会发到你的微信；不需要额外注册推送服务，也没有每日 5 条额度。需要先让连接器绑定一条微信会话。</p>' +
       replaceNote +
       '<div class="uu-setup-card-panel">' +
-      '<ol class="uu-setup-how">' +
-      '<li><span class="uu-setup-how-num" aria-hidden="true">1</span><span>打开 Server酱，用微信扫码登录（只需一次）。</span></li>' +
-      '<li><span class="uu-setup-how-num" aria-hidden="true">2</span><span>在「SendKey」页面复制以 <span class="uu-setup-code">SCT</span> 开头的密钥。</span></li>' +
-      '<li><span class="uu-setup-how-num" aria-hidden="true">3</span><span>回到这里粘贴，发送测试通知；微信收到后点「我收到了」。</span></li>' +
-      '</ol>' +
-      '<div class="uu-setup-actions">' +
-      externalButton('打开 Server酱 · 微信扫码登录', SERVERCHAN_URL, { small: true }) +
-      '</div>' +
-      '<p class="uu-setup-hint">登录后进入「SendKey」页面复制密钥。Server酱 Turbo 与 Server酱³ 的密钥不通用，这里需要 SCT 开头的 Turbo SendKey。</p>' +
+      controls +
       '</div>' +
       '<div class="uu-setup-form">' +
-      '<label class="uu-setup-field">' +
-      '<span class="uu-setup-label">Server酱 SendKey</span>' +
-      '<span class="uu-setup-field-row">' +
-      '<input class="uu-setup-input" data-uu-setup-key type="' +
-      (state.wechatVisible ? 'text' : 'password') +
-      '" placeholder="粘贴 SCT 开头的 SendKey" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"' +
-      (readOnly ? ' readonly' : '') +
-      ' />' +
-      button(state.wechatVisible ? '隐藏' : '显示', 'toggle-key-visibility', {
-        small: true,
-        ariaLabel: '显示或隐藏 SendKey',
-      }) +
-      '</span>' +
-      '</label>' +
-      '<p class="uu-setup-hint">密钥只保存在这台电脑的 Clowder 插件配置中，不会写入页面存储或日志。</p>' +
       notes.join('') +
-      '<div class="uu-setup-actions">' +
-      formActions +
-      '</div>' +
       '</div>'
     );
   }
@@ -917,7 +982,6 @@
 
   function focusTokenFor(element) {
     if (!element || !state.overlay || !state.overlay.contains(element)) return null;
-    if (element.hasAttribute && element.hasAttribute('data-uu-setup-key')) return 'key';
     if (element.classList && element.classList.contains('uu-setup-close')) return 'close';
     if (
       element.classList &&
@@ -938,8 +1002,7 @@
   function focusByToken(token) {
     if (!token || !state.overlay) return false;
     let element = null;
-    if (token === 'key') element = state.overlay.querySelector('[data-uu-setup-key]');
-    else if (token === 'close') element = state.overlay.querySelector('.uu-setup-close');
+    if (token === 'close') element = state.overlay.querySelector('.uu-setup-close');
     else if (token === 'heading') {
       element = state.overlay.querySelector('.uu-setup-heading, .uu-setup-complete-title');
     } else if (typeof token === 'string' && token.startsWith('action:')) {
@@ -964,14 +1027,6 @@
         return false;
       }
     }
-    if (token === 'key' && typeof element.setSelectionRange === 'function') {
-      const end = String(element.value || '').length;
-      try {
-        element.setSelectionRange(end, end);
-      } catch {
-        /* readonly/password inputs can reject selection restoration */
-      }
-    }
     return true;
   }
 
@@ -992,11 +1047,6 @@
       '</div>' +
       renderFooter() +
       '</div>';
-    const input = overlay.querySelector('[data-uu-setup-key]');
-    if (input) {
-      input.value = state.wechatKey || '';
-      if (state.wechatVisible) input.type = 'text';
-    }
     const newBody = overlay.querySelector('.uu-setup-body');
     if (newBody && scrollTop > 0) newBody.scrollTop = scrollTop;
     if (opts.focusToken) {
@@ -1012,7 +1062,7 @@
     overlay.className = 'uu-setup-overlay';
     overlay.setAttribute('data-uu-setup', '1');
     overlay.addEventListener('click', onOverlayClick);
-    overlay.addEventListener('input', onOverlayInput);
+    overlay.addEventListener('change', onOverlayChange);
     overlay.addEventListener('keydown', onOverlayKeydown);
     overlay.addEventListener('pointerdown', function (event) {
       event.stopPropagation();
@@ -1043,19 +1093,17 @@
     });
   }
 
-  function onOverlayInput(event) {
+  function onOverlayChange(event) {
     event.stopPropagation();
     const target = event.target;
     if (!target || typeof target.closest !== 'function') return;
-    if (!target.matches('[data-uu-setup-key]')) return;
-    state.wechatKey = target.value || '';
-    if (state.wechatError) {
-      state.wechatError = '';
-      const node = state.overlay && state.overlay.querySelector('[data-uu-setup-wechat-error]');
-      if (node) node.remove();
-    }
-    const submit = state.overlay && state.overlay.querySelector('[data-uu-setup-action="send-wechat-test"]');
-    if (submit) submit.disabled = !state.wechatKey.trim() || state.busy === 'wechat-send';
+    if (!target.matches('[data-uu-setup-wechat-thread]')) return;
+    state.wechatThreadId = target.value || '';
+    state.wechatPhase = 'idle';
+    state.wechatError = '';
+    state.wechatNotice = '';
+    state.wechatTestedThread = '';
+    render({ preserveScroll: true, focusToken: 'heading' });
   }
 
   function onOverlayKeydown(event) {
@@ -1085,24 +1133,6 @@
         first.focus();
       }
       return;
-    }
-    if (event.key === 'Enter') {
-      const target = event.target;
-      if (target && target.matches && target.matches('[data-uu-setup-key]')) {
-        if (state.wechatPhase === 'sent') {
-          event.preventDefault();
-          void handleConfirmWechat().catch(function (error) {
-            state.wechatError = friendlyError(error);
-            render();
-          });
-        } else if (state.wechatPhase !== 'sending' && !state.saveBusy) {
-          event.preventDefault();
-          void handleSendWechatTest().catch(function (error) {
-            state.wechatError = friendlyError(error);
-            render();
-          });
-        }
-      }
     }
   }
 
@@ -1142,7 +1172,11 @@
 
   async function pollStatus() {
     if (!state.open || state.pollInFlight || state.busy || state.saveBusy) return;
-    if (state.step !== 1 && state.step !== 2) return;
+    if (state.step === 3) {
+      if (wechatView() !== 'form' || state.wechatPhase !== 'idle') return;
+    } else if (state.step !== 1 && state.step !== 2) {
+      return;
+    }
     state.pollInFlight = true;
     try {
       const status = await pluginRpc('onboarding-status', {});
@@ -1150,6 +1184,7 @@
       const previous = state.status;
       const changed = JSON.stringify(status) !== JSON.stringify(previous);
       state.status = status;
+      syncWechatThreadSelection(status);
       state.statusError = '';
       if (changed) {
         render({ preserveScroll: true });
@@ -1186,12 +1221,11 @@
     state.statusError = '';
     state.actionError = '';
     state.busy = '';
-    state.wechatKey = '';
-    state.wechatVisible = false;
+    state.wechatThreadId = '';
     state.wechatPhase = 'idle';
     state.wechatError = '';
     state.wechatNotice = '';
-    state.wechatTestedKey = '';
+    state.wechatTestedThread = '';
     state.wechatFormForced = false;
     state.reviewing = false;
     state.testNotice = '';
@@ -1215,6 +1249,7 @@
       const status = await fetchStatus({ force: true });
       if (session !== state.session || !state.open) return;
       state.status = status;
+      syncWechatThreadSelection(status);
       state.statusLoading = false;
       state.statusError = '';
       if (state.step === 0) {
@@ -1248,9 +1283,6 @@
     });
     const previousFocus = state.lastFocus;
     state.lastFocus = null;
-    state.wechatKey = '';
-    state.wechatTestedKey = '';
-    state.wechatVisible = false;
     if (state.overlay) {
       state.overlay.remove();
       state.overlay = null;
@@ -1276,6 +1308,7 @@
       const status = await fetchStatus({ force: true });
       if (session !== state.session || !state.open) return;
       state.status = status;
+      syncWechatThreadSelection(status);
       state.busy = '';
       state.statusError = '';
       state.statusLoading = false;
@@ -1309,6 +1342,7 @@
           const status = await fetchStatus({ force: attempt === 0 });
           if (session !== state.session || !state.open) return;
           state.status = status;
+          syncWechatThreadSelection(status);
           state.statusError = '';
           render();
           if (status.uuRunning) break;
@@ -1326,46 +1360,51 @@
 
   async function handleSendWechatTest() {
     if (state.wechatPhase === 'sending' || state.saveBusy) return;
-    const key = String(state.wechatKey || '').trim();
-    if (!key) {
+    const personal = state.status && state.status.wechatPersonal;
+    const threadId = selectedWechatThreadId(personal);
+    if (!personal || personal.ready !== true || !threadId) {
       state.wechatPhase = 'idle';
-      state.wechatError = '请先粘贴 Server酱 Turbo 的 SendKey。';
-      render({ focusToken: 'key' });
+      state.wechatError = '请先启用 WeChat Personal Connector 并绑定微信会话。';
+      render({ focusToken: 'heading' });
       return;
     }
+    state.wechatThreadId = threadId;
     state.wechatPhase = 'sending';
     state.wechatError = '';
     state.wechatNotice = '';
     render({ focusToken: 'action:send-wechat-test:' });
     const session = state.session;
     try {
-      const result = await pluginRpc('onboarding-test-wechat', { sendKey: key });
+      const result = await pluginRpc('onboarding-test-wechat-personal', { threadId });
       if (session !== state.session || !state.open) return;
-      state.wechatKey = key;
-      state.wechatTestedKey = key;
+      state.wechatTestedThread = threadId;
       state.wechatPhase = 'sent';
       state.wechatNotice =
         (result && typeof result.message === 'string' && result.message) ||
-        '测试通知已发送。请在微信里确认是否收到，收到后再完成设置。';
+        '测试提醒已提交到微信个人连接器会话。请在微信里确认是否收到，收到后再开启提醒。';
       render({ focusToken: 'action:confirm-wechat:' });
     } catch (error) {
       if (session !== state.session || !state.open) return;
       state.wechatPhase = 'idle';
-      state.wechatError = friendlyError(error, key);
-      render({ focusToken: 'key' });
+      state.wechatError = friendlyError(error);
+      render({ focusToken: 'heading' });
     }
   }
 
   function optimisticWechatStatus(previous) {
     const base = previous || {};
+    const personal = base.wechatPersonal
+      ? { ...base.wechatPersonal, selectedThreadId: state.wechatThreadId, ready: true }
+      : null;
     const steps = { ...(base.steps || {}), wechat: true };
     const allComplete = Boolean(base.uuRunning && base.uuSessionActive);
     return {
       ...base,
       pushConfigured: true,
       wechatConfigured: true,
-      pushChannel: 'serverchan',
-      pushChannelLabel: '微信通知（Server酱 Turbo）',
+      pushChannel: 'wechat-personal',
+      pushChannelLabel: '微信个人连接器',
+      wechatPersonal: personal,
       steps,
       allComplete,
       currentStep: 3,
@@ -1379,8 +1418,7 @@
       try {
         const status = await pluginRpc('onboarding-status', {});
         if (!status || typeof status !== 'object') continue;
-        if (status.pushConfigured && status.pushChannel === 'serverchan') return status;
-        if (status.pushConfigured) return status;
+        if (status.pushConfigured && status.pushChannel === 'wechat-personal') return status;
       } catch {
         /* the restarted runtime may take a moment to answer */
       }
@@ -1390,13 +1428,15 @@
 
   async function handleConfirmWechat() {
     if (state.saveBusy) return;
-    const key = String(state.wechatKey || '').trim();
-    if (state.wechatPhase !== 'sent' || !key || key !== state.wechatTestedKey) {
+    const personal = state.status && state.status.wechatPersonal;
+    const threadId = selectedWechatThreadId(personal);
+    if (state.wechatPhase !== 'sent' || !threadId || threadId !== state.wechatTestedThread) {
       state.wechatPhase = 'idle';
-      state.wechatError = '请先发送测试通知并确认微信收到，再完成设置。';
-      render({ focusToken: 'key' });
+      state.wechatError = '请先发送一条测试提醒，并在微信收到后确认。';
+      render({ focusToken: 'heading' });
       return;
     }
+    state.wechatThreadId = threadId;
     state.saveBusy = true;
     state.wechatError = '';
     state.reviewing = true;
@@ -1419,8 +1459,8 @@
             body: {
               expectedRevision,
               updates: [
-                { key: 'pushChannel', value: 'serverchan' },
-                { key: 'pushSecret', value: key },
+                { key: 'pushChannel', value: 'wechat-personal' },
+                { key: 'wechatThread', value: threadId },
               ],
             },
           });
@@ -1438,17 +1478,16 @@
       if (session !== state.session || !state.open) return;
       state.saveBusy = false;
       state.wechatPhase = 'saved';
-      state.wechatNotice = '微信通知已开启。';
-      state.wechatKey = '';
-      state.wechatTestedKey = '';
-      state.wechatVisible = false;
+      state.wechatNotice = '微信提醒已开启。';
+      state.wechatTestedThread = '';
       state.wechatFormForced = false;
       state.reviewing = false;
       state.status = optimisticWechatStatus(state.status);
       render({ focusToken: 'heading' });
-      const latest = await waitForWechatStatus(session, 6);
+      const latest = await waitForWechatStatus(session, 8);
       if (session !== state.session || !state.open) return;
       if (latest) state.status = latest;
+      syncWechatThreadSelection(state.status);
       writeSetupRecord({
         autoShown: true,
         notificationsAt: Date.now(),
@@ -1459,7 +1498,7 @@
       if (session !== state.session || !state.open) return;
       state.saveBusy = false;
       state.wechatPhase = 'sent';
-      state.wechatError = friendlyError(error, key);
+      state.wechatError = friendlyError(error);
       if (/无法读取插件版本状态/.test(state.wechatError)) {
         state.wechatError = '保存失败：' + state.wechatError;
       }
@@ -1496,12 +1535,12 @@
     state.wechatPhase = 'idle';
     state.wechatError = '';
     state.wechatNotice = '';
-    state.wechatTestedKey = '';
-    state.wechatKey = '';
-    state.wechatVisible = false;
+    state.wechatTestedThread = '';
+    state.wechatThreadId = '';
     state.testNotice = '';
     state.testError = '';
-    render({ focusToken: 'key' });
+    syncWechatThreadSelection(state.status);
+    render({ focusToken: 'heading' });
   }
 
   function cancelWechatForm() {
@@ -1509,9 +1548,7 @@
     state.wechatPhase = 'idle';
     state.wechatError = '';
     state.wechatNotice = '';
-    state.wechatTestedKey = '';
-    state.wechatKey = '';
-    state.wechatVisible = false;
+    state.wechatTestedThread = '';
     state.reviewing = !(state.status && state.status.allComplete);
     render({ focusToken: 'heading' });
   }
@@ -1562,26 +1599,11 @@
       await handleConfirmWechat();
       return;
     }
-    if (action === 'edit-wechat-key') {
-      state.wechatPhase = 'idle';
-      state.wechatTestedKey = '';
-      state.wechatError = '';
-      state.wechatNotice = '';
-      render({ focusToken: 'key' });
-      return;
-    }
-    if (action === 'toggle-key-visibility') {
-      state.wechatVisible = !state.wechatVisible;
-      const input = state.overlay && state.overlay.querySelector('[data-uu-setup-key]');
-      if (input) input.type = state.wechatVisible ? 'text' : 'password';
-      if (element) element.textContent = state.wechatVisible ? '隐藏' : '显示';
-      return;
-    }
     if (action === 'send-current-test') {
       await handleSendCurrentTest();
       return;
     }
-    if (action === 'switch-wechat-form' || action === 'change-wechat-key') {
+    if (action === 'switch-wechat-form') {
       openWechatForm();
       return;
     }
@@ -1695,7 +1717,7 @@
         open: state.open,
         step: state.step,
         status: state.status,
-        wechatKey: state.wechatKey,
+        wechatThreadId: state.wechatThreadId,
         wechatPhase: state.wechatPhase,
         wechatError: state.wechatError,
       };

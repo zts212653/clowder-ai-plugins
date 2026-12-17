@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parse } from 'yaml';
-import { buildOnboardingStatus, isPushConfigured, normalizeWechatSendKey, sendWechatTest } from '../runtime/onboarding.js';
+import { buildOnboardingStatus, isPushConfigured } from '../runtime/onboarding.js';
 import { deliverPush, readPushConfigFromValues } from '../runtime/notifier.js';
 import {
   detectUuDesktop,
@@ -46,15 +46,6 @@ function onboardingBase() {
   };
 }
 
-test('WeChat SendKey validation accepts only a ServerChan Turbo key', () => {
-  assert.equal(normalizeWechatSendKey('  SCTabcdef123456  '), 'SCTabcdef123456');
-  assert.throws(() => normalizeWechatSendKey(''), /请先粘贴/);
-  assert.throws(() => normalizeWechatSendKey('sctp12345tAbCd'), /Server酱³/);
-  assert.throws(() => normalizeWechatSendKey('sctabcdef'), /大写 SCT/);
-  assert.throws(() => normalizeWechatSendKey('SCTabc def123'), /空格或换行/);
-  assert.throws(() => normalizeWechatSendKey('SCT'), /不完整/);
-});
-
 test('notification readiness requires the selected channel credentials', () => {
   assert.equal(isPushConfigured({ channel: 'off' }), false);
   assert.equal(isPushConfigured({ channel: 'serverchan', secret: 'SCTkey' }), true);
@@ -64,6 +55,15 @@ test('notification readiness requires the selected channel credentials', () => {
   assert.equal(isPushConfigured({ channel: 'wxpusher', target: 'UID_1', secret: 'AT_1' }), true);
   assert.equal(isPushConfigured({ channel: 'wxpusher', target: 'UID_1' }), false);
   assert.equal(isPushConfigured({ channel: 'wecom', secret: 'https://qyapi.weixin.qq.com/x' }), true);
+  assert.equal(
+    isPushConfigured({ channel: 'wechat-personal' }, { wechatPersonal: { ready: true } }),
+    true,
+  );
+  assert.equal(
+    isPushConfigured({ channel: 'wechat-personal' }, { wechatPersonal: { ready: false } }),
+    false,
+  );
+  assert.equal(isPushConfigured({ channel: 'wechat-personal' }), false);
 });
 
 test('onboarding status maps live UU and push state into three steps', () => {
@@ -83,13 +83,28 @@ test('onboarding status maps live UU and push state into three steps', () => {
       displays: [{ isGameViewer: true, attachedToDesktop: true }],
       presence: { uuSessionActive: true },
     },
-    push: { channel: 'serverchan', target: '', secret: 'SCTsecret123' },
+    push: { channel: 'wechat-personal', target: '', secret: '' },
+    wechatPersonal: { known: true, installed: true, enabled: true, running: true, configReady: true, ready: true },
   });
   assert.equal(connectedOnWechat.currentStep, 3);
   assert.equal(connectedOnWechat.allComplete, true);
   assert.equal(connectedOnWechat.wechatConfigured, true);
-  assert.equal(connectedOnWechat.pushChannelLabel, '微信通知（Server酱 Turbo）');
+  assert.equal(connectedOnWechat.pushChannelLabel, '微信个人连接器');
   assert.deepEqual(connectedOnWechat.steps, { computer: true, phone: true, wechat: true });
+
+  const connectorNotReady = buildOnboardingStatus({
+    ...base,
+    display: {
+      ...base.display,
+      displays: [{ isGameViewer: true, attachedToDesktop: true }],
+      presence: { uuSessionActive: true },
+    },
+    push: { channel: 'wechat-personal', target: '', secret: '' },
+    wechatPersonal: { known: true, installed: true, enabled: true, running: true, ready: false },
+  });
+  assert.equal(connectorNotReady.pushConfigured, false);
+  assert.equal(connectorNotReady.steps.wechat, false);
+  assert.equal(connectorNotReady.allComplete, false);
 
   const installedNotRunning = buildOnboardingStatus({
     ...base,
@@ -127,42 +142,6 @@ test('onboarding status maps live UU and push state into three steps', () => {
   assert.equal(desktopWindowOnly.uuSessionActive, false, 'an open UU desktop window is not a phone connection');
   assert.equal(desktopWindowOnly.currentStep, 2);
   assert.equal(desktopWindowOnly.allComplete, false);
-});
-
-test('serverchan channel delivers WeChat test messages without saving a key', async () => {
-  const spy = jsonResponseSpy({ code: 0 });
-  const result = await sendWechatTest('SCTtest1234567890', { fetchImpl: spy.fetchImpl });
-  assert.equal(result.sent, true);
-  assert.match(result.message, /测试通知已发送/);
-  assert.equal(spy.calls.length, 1);
-  assert.equal(spy.calls[0]?.url, 'https://sctapi.ftqq.com/SCTtest1234567890.send');
-  const body = JSON.parse(String(spy.calls[0]?.init?.body));
-  assert.match(body.title, /微信通知 · 已连通/);
-  assert.match(body.desp, /Server酱 Turbo/);
-  assert.match(body.short, /微信/);
-
-  const invalid = jsonResponseSpy({});
-  await assert.rejects(() => sendWechatTest('sctp12345tAbCd', { fetchImpl: invalid.fetchImpl }), /Server酱³/);
-  assert.equal(invalid.calls.length, 0);
-});
-
-test('WeChat test errors are readable and never repeat the SendKey', async () => {
-  const key = 'SCTsupersecret123456';
-  const authFailure = await sendWechatTest(key, {
-    fetchImpl: jsonResponseSpy({ code: 40001, message: `bad key ${key}` }).fetchImpl,
-  }).catch((error: Error) => error);
-  assert.ok(authFailure instanceof Error);
-  assert.match(authFailure.message, /测试发送失败/);
-  assert.match(authFailure.message, /code 40001/);
-  assert.equal(authFailure.message.includes(key), false);
-
-  const offline = await sendWechatTest(key, {
-    fetchImpl: async () => {
-      throw new Error('fetch failed');
-    },
-  }).catch((error: Error) => error);
-  assert.ok(offline instanceof Error);
-  assert.match(offline.message, /无法连接 Server酱/);
 });
 
 test('legacy and new WeChat channels share the ServerChan payload contract', async () => {
@@ -295,9 +274,23 @@ test('the onboarding guide declares its rail entry and assets', () => {
   const pushOptions = manifest.configuration
     .find((field: { key: string }) => field.key === 'pushChannel')
     .options.map((option: { value: string }) => option.value);
+  assert.ok(pushOptions.includes('wechat-personal'));
   assert.ok(pushOptions.includes('serverchan'));
   assert.ok(pushOptions.includes('ntfy'));
   assert.ok(pushOptions.includes('serverchan3'));
+  const wechatThread = manifest.configuration.find((field: { key: string }) => field.key === 'wechatThread');
+  assert.equal(wechatThread?.kind, 'thread');
+  const identity = manifest.contributions.find(
+    (contribution: { type: string; id: string }) =>
+      contribution.type === 'identity' && contribution.id === 'uu-remote-reminder',
+  );
+  assert.ok(identity, 'the Host requires a declared identity for plugin-authored notifications');
+  assert.ok(
+    manifest.features[0].contributions.some(
+      (contribution: { type: string; id: string }) =>
+        contribution.type === 'identity' && contribution.id === 'uu-remote-reminder',
+    ),
+  );
 });
 
 test('console onboarding script parses and keeps the guide/rpc/config hooks', () => {
@@ -307,20 +300,21 @@ test('console onboarding script parses and keeps the guide/rpc/config hooks', ()
     'plugin:official.uu-remote/uu-remote-guide',
     'onboarding-status',
     'onboarding-launch-uu',
-    'onboarding-test-wechat',
+    'onboarding-test-wechat-personal',
     'onboarding-test-current',
     'contributions/configuration',
     'pushChannel',
-    'pushSecret',
-    'serverchan',
-    'Server酱 Turbo',
+    'wechatThread',
+    'wechat-personal',
+    'WeChat Personal Connector',
     "'send-wechat-test'",
     "'confirm-wechat'",
     'clowder.uuRemote.setup.v1',
   ];
   for (const hook of hooks) assert.ok(script.includes(hook), `missing onboarding hook: ${hook}`);
-  assert.doesNotMatch(script, /localStorage\.[A-Za-z]+\([^)]*wechatKey/i);
-  assert.doesNotMatch(script, /console\.log\([^)]*wechatKey/i);
+  assert.doesNotMatch(script, /Server酱|serverchan|SCT/);
+  assert.doesNotMatch(script, /localStorage\.[A-Za-z]+\([^)]*wechatThread/i);
+  assert.doesNotMatch(script, /console\.log\([^)]*wechatThread/i);
   const chatScript = readFileSync(new URL('../console/components/02-uu-remote.js', import.meta.url), 'utf8');
   assert.match(chatScript, /closest\('\.uu-setup-overlay'\)/);
 });

@@ -1,6 +1,7 @@
 import { decideHubApproval, listPendingDecisions, resolveUserMention, respondRuntimeInteraction } from './decisions.js';
 import { createDisplayProbe } from './display-probe.js';
 import { focusClowderWindow, maximizeClowderWindow } from './window-focus.js';
+import { deliverWechatPersonalNotice, readWechatPersonalOverview } from './wechat-personal.js';
 
 export const DEFAULT_REMOTE_PORT = 48125;
 export const FORBIDDEN_PORTS = new Set([3001, 3002, 3003, 3004, 3011, 3012, 5102, 6379, 6397, 6398, 6399]);
@@ -469,6 +470,33 @@ export class RemoteWorkspaceService {
     const avatarPath = cats.avatars.get(catId);
     if (!avatarPath) return null;
     return this.#fetchAvatarBytes(avatarPath);
+  }
+
+  async #wechatThreadSetting() {
+    const value = await this.host.config.get('wechatThread').catch(() => undefined);
+    return typeof value === 'string' ? value.trim() : '';
+  }
+
+  /** Public connector + bound-thread state for the setup wizard. */
+  async wechatPersonalOverview() {
+    return readWechatPersonalOverview(this.upstream, {
+      configuredThreadId: await this.#wechatThreadSetting(),
+    });
+  }
+
+  /** Deliver one already-redacted reminder through WeChat Personal Connector. */
+  async deliverWechatNotice(payload, options = {}) {
+    const configuredThread = await this.#wechatThreadSetting();
+    const threadId =
+      typeof options.threadId === 'string' && options.threadId.trim()
+        ? options.threadId.trim()
+        : configuredThread;
+    return deliverWechatPersonalNotice({
+      host: this.host,
+      upstream: this.upstream,
+      payload,
+      threadId,
+    });
   }
 
   dispose() {

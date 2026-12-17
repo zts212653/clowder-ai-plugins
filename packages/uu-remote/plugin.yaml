@@ -1,20 +1,20 @@
 pluginId: official.uu-remote
-version: 0.1.29
+version: 0.1.30
 contractVersion: 0.4.0-candidate.0
 name: UU 远程竖屏工作台
 description:
-  default: 面向网易 UU 远程的原生竖屏工作台：自动识别 UU 虚拟屏并旋转为竖屏，复用 Clowder 猫猫会话；内置随画面正立的雾凇拼音竖屏键盘，支持手指滑动、选猫发送，并提供首次设置向导与免装 App 的微信通知。
+  default: 面向网易 UU 远程的原生竖屏工作台：自动识别 UU 虚拟屏并旋转为竖屏，复用 Clowder 猫猫会话；内置随画面正立的雾凇拼音竖屏键盘，支持手指滑动、选猫发送，并提供首次设置向导与通过 WeChat Personal Connector 直达微信的通知。
   translations:
-    en: "Native portrait workspace for NetEase UU Remote: detects the UU virtual display and rotates it upright, keeps the Clowder cat conversation, and adds an upright Rime Ice keyboard, finger scrolling, cat routing, one-tap send, a first-run setup guide, and outbound notifications including WeChat without an extra notification app."
+    en: "Native portrait workspace for NetEase UU Remote: detects the UU virtual display and rotates it upright, keeps the Clowder cat conversation, and adds an upright Rime Ice keyboard, finger scrolling, cat routing, one-tap send, a first-run setup guide, and WeChat notifications through the WeChat Personal Connector."
 icon:
   type: svg
   src: assets/icon.svg
 steps:
-  - text: 首次使用点击左侧「带猫出门」打开设置向导：检测 UU 电脑端、扫码在手机安装并连接 UU、用微信接收通知，三步走完即可出门。
+  - text: 首次使用点击左侧「带猫出门」打开设置向导：检测 UU 电脑端、扫码在手机安装并连接 UU、通过 WeChat Personal Connector 用微信接收通知，三步走完即可出门。
   - text: 启用插件后进入 UU 虚拟屏，插件会自动旋转为竖屏；也可点左侧「旋转 UU 竖屏」手动切换。手机端 UU 点「旋转屏幕」后，原生猫猫会话即正立铺满。
   - text: 点击输入框会弹出随画面正立的「内嵌竖屏中文拼音键盘」，支持全拼/简拼连打、中英数切换、@选猫与一键发送。
   - text: 手指按住聊天流或输入框上下滑动即可滚动；回到电脑点右上角「✕桌面」立即还原。
-  - text: 在向导或插件配置里开启手机通知后，审批、提问、@你或任务完成时会单向通知你；微信通知使用 Server酱 Turbo，无需另装 ntfy。锁屏、熄屏或物理屏不在线时不会误发。
+  - text: 在向导或插件配置里开启手机通知后，审批、提问、@你或任务完成时会单向通知你；微信通知通过 WeChat Personal Connector 发送，不需要 Server酱。锁屏、熄屏或物理屏不在线时不会误发。
 test:
   action:
     method: uu-remote.check
@@ -52,33 +52,40 @@ configuration:
     default: 继续推进,按推荐方案执行,跑测试并汇报,汇总当前进度,先暂停等我回电脑
   - key: pushChannel
     label: 手机通知通道
-    description: 当猫猫等你审批、@你或任务全部跑完时发送提醒。推荐「微信通知（Server酱 Turbo）」，不用另装 ntfy；首次使用可点左侧「带猫出门」按向导自动配置。
+    description: 当猫猫等你审批、@你或任务全部跑完时发送提醒。推荐「微信个人连接器」（WeChat Personal Connector），不需要 Server酱，也没有 Server酱 的每日 5 条额度；首次使用可点左侧「带猫出门」按向导绑定微信会话。
     kind: select
     required: false
     default: off
     options:
       - value: off
         label: 关闭推送
-      - value: serverchan
-        label: 微信通知（Server酱 Turbo · 无需安装 App · 推荐）
+      - value: wechat-personal
+        label: 微信个人连接器（WeChat Personal Connector · 推荐）
       - value: ntfy
         label: 开源原生通知（ntfy · 需安装 App · 支持一键拉起 UU）
       - value: wxpusher
         label: WxPusher（需安装 App 或绑定 ClawBot）
-      - value: serverchan3
-        label: Server酱³（独立 App · 多设备）
       - value: wecom
         label: 企业微信机器人 / 微信插件
+      - value: serverchan
+        label: Server酱 Turbo（旧方案 · 每天 5 条免费）
+      - value: serverchan3
+        label: Server酱³（旧方案 · 独立 App · 多设备）
   - key: pushTarget
     label: 推送目标标识（UID / Topic / 服务地址）
-    description: 按所选通道填写：WxPusher 填你的 UID（如 UID_xxx）；ntfy 填频道名或完整 https://ntfy.sh/频道名；Server酱与企微可留空。微信通知建议直接在「带猫出门」向导中绑定，无需填写目标。
+    description: 按所选通道填写：WxPusher 填你的 UID（如 UID_xxx）；ntfy 填频道名或完整 https://ntfy.sh/频道名；企微可留空。微信个人连接器不需要填写目标，向导会自动识别绑定会话；Server酱 旧方案可留空。
     kind: string
     required: false
     default: ""
   - key: pushSecret
     label: 推送密钥（SendKey / AppToken / Webhook URL）
-    description: 仅保存在本机 Clowder 插件配置中（当前系统用户可读）：微信通知填 Server酱 Turbo 的 SCT 开头 SendKey；Server酱³ 填 sctp...t...；WxPusher 填 AT_xxx；企微填完整 https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...；ntfy 公开频道可留空（私有频道填 tk_xxx Bearer Token）。
+    description: 仅保存在本机 Clowder 插件配置中（当前系统用户可读）。微信个人连接器不需要本字段。WxPusher 填 AT_xxx；企微填完整 https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...；ntfy 公开频道可留空（私有频道填 tk_xxx Bearer Token）；Server酱 旧方案填 SCT 开头 SendKey。
     kind: secret
+    required: false
+  - key: wechatThread
+    label: 微信通知会话（WeChat Personal Connector）
+    description: 选择 WeChat Personal Connector 绑定后创建的微信会话（通常标题以 WeChat 开头）。留空时自动使用最新一条 WeChat 会话；在「带猫出门」向导里会自动识别并验证。
+    kind: thread
     required: false
   - key: pushEvents
     label: 推送触发范围
@@ -112,6 +119,9 @@ configuration:
         action:
           method: uu-remote.test-push
 contributions:
+  - type: identity
+    id: uu-remote-reminder
+    displayName: UU 远程提醒
   - type: webhook
     id: uu-remote.page
     path: panel
@@ -139,6 +149,8 @@ features:
     name: UU 远程竖屏工作台
     resources: []
     contributions:
+      - type: identity
+        id: uu-remote-reminder
       - type: webhook
         id: uu-remote.page
       - type: webhook
