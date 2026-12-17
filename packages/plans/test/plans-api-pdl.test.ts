@@ -5,6 +5,8 @@ import test from 'node:test';
 import { parse } from 'yaml';
 import { createPlansModule } from '../src/index.js';
 import type { ModuleHost, StorageEntry, StorageHost } from '../src/host.js';
+import type { Plan } from '../src/model.js';
+import { buildLineageGraph } from '../src/view-model.js';
 
 function createMemoryStorage(): StorageHost {
   const map = new Map<string, StorageEntry>();
@@ -285,6 +287,12 @@ test('console/pdl.yaml and i18n bundles are structurally complete and all refere
   assert.equal(pdl.ns, 'plans');
   assert.equal(typeof zh.plans, 'undefined', 'console/i18n/zh.yaml must use flat keys under pdl.ns');
   assert.equal(typeof en.plans, 'undefined', 'console/i18n/en.yaml must use flat keys under pdl.ns');
+  assert.ok(!/type:\s*search\b/.test(pdlRaw), 'pdl.yaml must use type: input (not type: search) so plugSet args propagate');
+  assert.ok(/use:\s*graph\b/.test(pdlRaw), 'pdl.yaml must render lineage via component use: graph');
+  assert.ok(pdlRaw.includes('plans-scope'), 'pdl.yaml must expose scope filter');
+  assert.ok(pdlRaw.includes('plans-member-filter'), 'pdl.yaml must expose member filter');
+  assert.ok(pdlRaw.includes('plans-group-by'), 'pdl.yaml must expose groupBy switcher');
+  assert.ok(pdlRaw.includes('plans-beside-search'), 'pdl.yaml must expose beside panel search');
   assert.deepEqual(
     pdl.inserts.map((i) => i.anchor),
     ['nav.cafe', 'panel.tools', 'chat.message.actions'],
@@ -329,4 +337,200 @@ test('console/pdl.yaml and i18n bundles are structurally complete and all refere
       }
     }
   }
+});
+
+test('board API supports dependency lineage graph, multi-dimensional filters, groupBy, doingSummary, and beside search', async () => {
+  const threads = [
+    { id: 'thr_1', title: '核心开发线程', projectRef: '/repo-a' },
+    { id: 'thr_2', title: '插件适配线程', projectRef: '/repo-b' },
+  ];
+  const host: ModuleHost = {
+    ...createHost(),
+    threads: {
+      async get(id) {
+        return threads.find((t) => t.id === id) ?? null;
+      },
+      async list() {
+        return threads;
+      },
+    },
+  };
+  const activation = await createPlansModule().create({}).start(host);
+  const ctx = { kind: 'owner-http-request', userId: 'u_owner' } as const;
+  const callApi = async (request: Record<string, unknown>) =>
+    (await activation.actions['plans.api']!({ request }, {}, ctx)) as { status: number; body: string };
+
+  const noteA = (await activation.actions['plans.mcp.note']!(
+    { title: '阶段一：内核契约', threadId: 'thr_1', projectPath: '/repo-a' },
+    {},
+    ctx,
+  )) as { plan: { id: string } };
+  await callApi({ method: 'POST', body: { action: 'done', id: noteA.plan.id } });
+
+  const noteB = (await activation.actions['plans.mcp.note']!(
+    {
+      title: '阶段二：插件升级',
+      threadId: 'thr_2',
+      projectPath: '/repo-b',
+      prerequisites: [noteA.plan.id],
+    },
+    {},
+    ctx,
+  )) as { plan: { id: string } };
+  await callApi({ method: 'POST', body: { action: 'start', id: noteB.plan.id, member: 'cat_codex' } });
+
+  const noteC = (await activation.actions['plans.mcp.note']!(
+    {
+      title: '阶段三：灰度发布',
+      threadId: 'thr_1',
+      projectPath: '/repo-a',
+      prerequisites: [noteB.plan.id],
+    },
+    {},
+    ctx,
+  )) as { plan: { id: string } };
+
+  // 1. Lineage graph view: 3 nodes, 2 directed edges, topological left-to-right columns, node click jumps back to list
+  const lineageRes = await callApi({
+    method: 'GET',
+    query: { view: 'board', viewMode: 'lineage', threadId: 'thr_1' },
+  });
+  assert.equal(lineageRes.status, 200);
+  const lineageBoard = JSON.parse(lineageRes.body) as {
+    viewMode: string;
+    showGraph: boolean;
+    showList: boolean;
+    graphCycle: boolean;
+    doingSummary: string;
+    graph: {
+      nodes: Array<{
+        id: string;
+        x: number;
+        y: number;
+        tone: string;
+        on: boolean;
+        dim: boolean;
+        act: string;
+        args: { plugin: string; k: string; v: string; also: { tab: string; q: string } };
+      }>;
+      edges: Array<{ from: [number, number]; to: [number, number] }>;
+      legend: { items: Array<{ tone: string; label: string }> };
+    };
+  };
+  assert.equal(lineageBoard.viewMode, 'lineage');
+  assert.equal(lineageBoard.showGraph, true);
+  assert.equal(lineageBoard.showList, false);
+  assert.equal(lineageBoard.graphCycle, false);
+  assert.equal(lineageBoard.doingSummary, '');
+  assert.equal(lineageBoard.graph.nodes.length, 3);
+  assert.equal(lineageBoard.graph.edges.length, 2);
+  assert.equal(lineageBoard.graph.legend.items.length, 4);
+  const nodeById = new Map(lineageBoard.graph.nodes.map((n) => [n.id, n]));
+  assert.ok(nodeById.get(noteA.plan.id)!.x < nodeById.get(noteB.plan.id)!.x);
+  assert.ok(nodeById.get(noteB.plan.id)!.x < nodeById.get(noteC.plan.id)!.x);
+  assert.equal(nodeById.get(noteB.plan.id)!.act, 'plugSet');
+  assert.deepEqual(nodeById.get(noteB.plan.id)!.args, {
+    plugin: 'official.plans',
+    k: 'viewMode',
+    v: 'list',
+    also: { tab: 'doing', q: noteB.plan.id },
+  });
+
+  // 2. Lineage graph highlights matched nodes and dims unmatched nodes when a filter is active
+  const filteredLineageRes = await callApi({
+    method: 'GET',
+    query: { view: 'board', viewMode: 'lineage', member: 'cat_codex', threadId: 'thr_1' },
+  });
+  const filteredLineage = JSON.parse(filteredLineageRes.body) as {
+    hasFilters: boolean;
+    graph: { nodes: Array<{ id: string; on: boolean; dim: boolean }> };
+  };
+  assert.equal(filteredLineage.hasFilters, true);
+  const filteredById = new Map(filteredLineage.graph.nodes.map((n) => [n.id, n]));
+  assert.equal(filteredById.get(noteB.plan.id)!.on, true);
+  assert.equal(filteredById.get(noteB.plan.id)!.dim, false);
+  assert.equal(filteredById.get(noteA.plan.id)!.on, false);
+  assert.equal(filteredById.get(noteA.plan.id)!.dim, true);
+
+  // 3. Multi-dimensional filters (scope=current, scope=project:..., member=...) + groupBy + doingSummary
+  const doingRes = await callApi({
+    method: 'GET',
+    query: { view: 'board', tab: 'doing', groupBy: 'project', member: 'cat_codex', threadId: 'thr_1' },
+  });
+  const doingBoard = JSON.parse(doingRes.body) as {
+    groupBy: string;
+    hasFilters: boolean;
+    doingSummary: string;
+    groups: Array<{ id: string; title: string; count: number; items: Array<{ id: string }> }>;
+  };
+  assert.equal(doingBoard.groupBy, 'project');
+  assert.equal(doingBoard.hasFilters, true);
+  assert.ok(doingBoard.doingSummary.includes('Codex 1'), `expected Codex load in doingSummary: ${doingBoard.doingSummary}`);
+  assert.equal(doingBoard.groups.length, 1);
+  assert.equal(doingBoard.groups[0]!.title, 'repo-b');
+  assert.equal(doingBoard.groups[0]!.items[0]!.id, noteB.plan.id);
+
+  const currentScopeRes = await callApi({
+    method: 'GET',
+    query: { view: 'board', tab: 'later', scope: 'current', groupBy: 'thread', threadId: 'thr_1' },
+  });
+  const currentScopeBoard = JSON.parse(currentScopeRes.body) as {
+    scope: string;
+    groupBy: string;
+    counts: { later: number; doing: number; done: number };
+    groups: Array<{ title: string; items: Array<{ id: string }> }>;
+  };
+  assert.equal(currentScopeBoard.scope, 'current');
+  assert.equal(currentScopeBoard.counts.later, 1);
+  assert.equal(currentScopeBoard.counts.doing, 0);
+  assert.equal(currentScopeBoard.counts.done, 1);
+  assert.equal(currentScopeBoard.groups[0]!.title, '核心开发线程');
+  assert.equal(currentScopeBoard.groups[0]!.items[0]!.id, noteC.plan.id);
+
+  // 4. Beside panel search filters thread plans
+  const besideSearchRes = await callApi({
+    method: 'GET',
+    query: { view: 'beside', besideTab: 'later', threadId: 'thr_1', q: '灰度' },
+  });
+  const besideSearch = JSON.parse(besideSearchRes.body) as {
+    laterCount: number;
+    items: Array<{ id: string }>;
+  };
+  assert.equal(besideSearch.laterCount, 1);
+  assert.equal(besideSearch.items[0]!.id, noteC.plan.id);
+
+  const besideMissRes = await callApi({
+    method: 'GET',
+    query: { view: 'beside', besideTab: 'later', threadId: 'thr_1', q: '不存在关键词' },
+  });
+  const besideMiss = JSON.parse(besideMissRes.body) as { laterCount: number; items: Array<{ id: string }> };
+  assert.equal(besideMiss.laterCount, 0);
+  assert.equal(besideMiss.items.length, 0);
+
+  await activation.stop();
+});
+
+test('buildLineageGraph detects prerequisite cycles safely without infinite looping', () => {
+  const now = Date.now();
+  const base = {
+    from: { threadId: 'thr_1' },
+    createdAt: now,
+    updatedAt: now,
+    createdBy: 'owner',
+    trail: [],
+  };
+  const cyclicPlans: Plan[] = [
+    { ...base, id: 'plan_cyclea01', title: '循环 A', state: 'later', dependencies: '#plans/plan_cycleb02' },
+    { ...base, id: 'plan_cycleb02', title: '循环 B', state: 'doing', dependencies: '#plans/plan_cyclea01' },
+  ];
+  const graph = buildLineageGraph({
+    allPlans: cyclicPlans,
+    matchedIds: new Set(['plan_cyclea01', 'plan_cycleb02']),
+    highlight: false,
+    threads: new Map(),
+    members: new Map(),
+  });
+  assert.equal(graph.cycle, true);
+  assert.equal(graph.nodes.length, 2);
+  assert.equal(graph.edges.length, 2);
 });

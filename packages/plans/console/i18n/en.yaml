@@ -5,7 +5,12 @@ title: Planning Workbench
 panelTitle: Thread Plans
 loading: Loading plans…
 error: Failed to load plans
-searchPlaceholder: Search plans…
+searchPlaceholder: Search plans (title / member / thread / ID)…
+filterScope: Scope
+filterMember: Member
+groupByLabel: Group by
+clearFilters: Clear filters
+lineageCycle: This dependency graph contains a cycle. Edit the affected plans to break it.
 tabLater: Planned
 tabDoing: Doing
 tabClosed: Closed

@@ -24,6 +24,8 @@ import {
   buildBoardViewModel,
   normalizeBesideTab,
   normalizeBoardTab,
+  normalizeGroupBy,
+  normalizeViewMode,
 } from './view-model.js';
 
 const JSON_HEADERS = {
@@ -164,12 +166,14 @@ export async function handlePlansApi(
 
       if (view === 'beside') {
         const besideTab = normalizeBesideTab(readString(query, 'besideTab'));
+        const besideQ = readString(query, 'q') ?? '';
         return json(
           200,
           buildBesideViewModel({
             allPlans,
             threadId,
             tab: besideTab,
+            query: besideQ,
             threads,
             threadStatus,
             members,
@@ -181,12 +185,21 @@ export async function handlePlansApi(
 
       const tab = normalizeBoardTab(readString(query, 'tab'));
       const q = readString(query, 'q') ?? '';
+      const groupBy = normalizeGroupBy(readString(query, 'groupBy'));
+      const viewMode = normalizeViewMode(readString(query, 'viewMode'));
+      const memberFilter = readString(query, 'member') ?? '';
+      const scope = readString(query, 'scope') ?? 'all';
       return json(
         200,
         buildBoardViewModel({
           allPlans,
           tab,
           query: q,
+          groupBy,
+          viewMode,
+          memberFilter,
+          scope,
+          currentThreadId: threadId,
           threads,
           threadStatus,
           members,

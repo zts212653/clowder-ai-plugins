@@ -67,6 +67,59 @@ views:
             disabled: $.pending
       - type: toolbar
         items:
+          - type: input
+            id: plans-search
+            placeholder: t:plans.searchPlaceholder
+            value: $.state.q
+            input: plugSet
+            args:
+              k: q
+          - type: select
+            id: plans-scope
+            label: t:plans.filterScope
+            options: $.board.scopeOptions
+            value: $.board.scope
+            change: plugSet
+            args:
+              k: scope
+          - type: select
+            id: plans-member-filter
+            label: t:plans.filterMember
+            options: $.board.memberFilterOptions
+            value: $.board.memberFilter
+            change: plugSet
+            args:
+              k: member
+          - type: select
+            id: plans-group-by
+            label: t:plans.groupByLabel
+            options: $.board.groupByOptions
+            value: $.board.groupBy
+            change: plugSet
+            args:
+              k: groupBy
+            when: $.board.showList
+          - type: button
+            label: t:plans.clearFilters
+            act: plugSet
+            args:
+              k: q
+              v: ""
+              also:
+                member: ""
+                scope: all
+            when: $.board.hasFilters
+          - type: grow
+          - type: button
+            icon: git
+            label: $.board.switchViewLabel
+            act: plugSet
+            args:
+              k: viewMode
+              v: $.board.nextViewMode
+      - type: toolbar
+        when: $.board.showList
+        items:
           - type: seg
             variant: tabs
             value: $.board.tab
@@ -84,16 +137,21 @@ views:
             act: plugSet
             args:
               k: tab
-          - type: grow
-          - type: search
-            id: plans-search
-            placeholder: t:plans.searchPlaceholder
-            value: $.state.q
-            input: plugSet
-            args:
-              k: q
+      - type: text
+        variant: meta
+        text: $.board.doingSummary
+        when: $.board.doingSummary
+      - type: notice
+        tone: warn
+        text: t:plans.lineageCycle
+        when: $.board.graphCycle
+      - type: component
+        use: graph
+        props: $.board.graph
+        when: $.board.showGraph
       - type: list
         id: plans-board-list
+        when: $.board.showList
         groups: $.board.groups
         group:
           title: "@title"
@@ -268,6 +326,16 @@ views:
               memberIds: $.beside.memberIds
               memberOptions: $.beside.memberOptions
             disabled: $.pending
+      - type: toolbar
+        when: $.beside.hasThread
+        items:
+          - type: input
+            id: plans-beside-search
+            placeholder: t:plans.searchPlaceholder
+            value: $.state.besideQ
+            input: plugSet
+            args:
+              k: besideQ
       - type: list
         id: plans-beside-list
         when: $.beside.hasThread
@@ -496,11 +564,17 @@ requests:
       view: board
       tab: state.tab
       q: state.q
+      groupBy: state.groupBy
+      viewMode: state.viewMode
+      member: state.member
+      scope: state.scope
+      threadId: host:currentThread.id
   beside:
     path: api
     query:
       view: beside
       besideTab: state.besideTab
+      q: state.besideQ
       threadId: host:currentThread.id
   createPlan:
     path: api

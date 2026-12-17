@@ -23,9 +23,48 @@ import {
 
 export type BoardTab = 'later' | 'doing' | 'closed';
 export type BesideTab = 'later' | 'doing' | 'closed';
+export type BoardGroupBy = 'status' | 'thread' | 'project';
+export type BoardViewMode = 'list' | 'lineage';
 export type LaterBucket = 'ready' | 'conditions' | 'parked';
 export type DoingBucket = 'owner' | 'stuck' | 'running' | 'member';
 export type ClosedBucket = 'done' | 'dropped';
+
+export interface LineageGraphNodeViewModel {
+  readonly id: string;
+  readonly x: number;
+  readonly y: number;
+  readonly text: string;
+  readonly tip: string;
+  readonly shape: 'card';
+  readonly tone: 'idle' | 'live' | 'ok' | 'err';
+  readonly on: boolean;
+  readonly dim: boolean;
+  readonly act: 'plugSet';
+  readonly args: {
+    readonly plugin: string;
+    readonly k: 'viewMode';
+    readonly v: 'list';
+    readonly also: { readonly tab: BoardTab; readonly q: string };
+  };
+}
+
+export interface LineageGraphEdgeViewModel {
+  readonly from: readonly [number, number];
+  readonly to: readonly [number, number];
+  readonly dash?: string;
+}
+
+export interface LineageGraphViewModel {
+  readonly label: string;
+  readonly view: readonly [number, number, number, number];
+  readonly nodes: readonly LineageGraphNodeViewModel[];
+  readonly edges: readonly LineageGraphEdgeViewModel[];
+  readonly legend?: {
+    readonly items: readonly { readonly tone: string; readonly label: string }[];
+  };
+  readonly empty: string;
+  readonly cycle: boolean;
+}
 
 export interface SelectOptionViewModel {
   readonly v: string;
@@ -116,7 +155,20 @@ export interface BoardCountsViewModel {
 export interface BoardViewModel {
   readonly tab: BoardTab;
   readonly query: string;
+  readonly groupBy: BoardGroupBy;
+  readonly groupByOptions: readonly SelectOptionViewModel[];
+  readonly viewMode: BoardViewMode;
+  readonly nextViewMode: BoardViewMode;
+  readonly showList: boolean;
+  readonly showGraph: boolean;
+  readonly switchViewLabel: string;
+  readonly memberFilter: string;
+  readonly memberFilterOptions: readonly SelectOptionViewModel[];
+  readonly scope: string;
+  readonly scopeOptions: readonly SelectOptionViewModel[];
+  readonly hasFilters: boolean;
   readonly summaryLine: string;
+  readonly doingSummary: string;
   readonly tabLater: boolean;
   readonly tabDoing: boolean;
   readonly tabClosed: boolean;
@@ -125,6 +177,8 @@ export interface BoardViewModel {
   readonly memberIds: readonly string[];
   readonly memberOptions: readonly SelectOptionViewModel[];
   readonly waitingOptions: readonly SelectOptionViewModel[];
+  readonly graph: LineageGraphViewModel | null;
+  readonly graphCycle: boolean;
   readonly groups: readonly BoardGroupViewModel[];
   readonly items: readonly PlanRowViewModel[];
 }
@@ -133,6 +187,7 @@ export interface BesideViewModel {
   readonly hasThread: boolean;
   readonly noThread: boolean;
   readonly tab: BesideTab;
+  readonly query: string;
   readonly threadId: string;
   readonly threadTitle: string;
   readonly laterCount: number;
@@ -544,10 +599,318 @@ export function normalizeBesideTab(raw: string | undefined): BesideTab {
   return normalizeBoardTab(raw);
 }
 
+const PLUGIN_ID = 'official.plans';
+
+const GRAPH_STATE_TONES: Record<PlanState, 'idle' | 'live' | 'ok' | 'err'> = {
+  later: 'idle',
+  doing: 'live',
+  done: 'ok',
+  dropped: 'err',
+};
+
+const GRAPH_STATE_LABELS: Record<PlanState, string> = {
+  later: '规划',
+  doing: '进行中',
+  done: '做完',
+  dropped: '不做了',
+};
+
+function boardTabOfState(state: PlanState): BoardTab {
+  if (state === 'later') return 'later';
+  if (state === 'doing') return 'doing';
+  return 'closed';
+}
+
+export function normalizeGroupBy(raw: string | undefined): BoardGroupBy {
+  if (raw === 'thread' || raw === 'project') return raw;
+  return 'status';
+}
+
+export function normalizeViewMode(raw: string | undefined): BoardViewMode {
+  return raw === 'lineage' ? 'lineage' : 'list';
+}
+
+function projectDisplayName(projectPath: string | undefined): string {
+  const trimmed = projectPath?.trim();
+  if (!trimmed) return '未绑定项目';
+  const normalized = trimmed.replace(/[\\/]+$/, '');
+  const parts = normalized.split(/[\\/]/).filter(Boolean);
+  return parts.at(-1) || normalized;
+}
+
+function truncateGraphLabel(text: string, maxChars = 12): string {
+  const chars = [...text.trim()];
+  return chars.length > maxChars ? `${chars.slice(0, maxChars - 1).join('')}…` : chars.join('');
+}
+
+function planMatchesQuery(row: PlanRowViewModel, plan: Plan, queryLower: string): boolean {
+  if (!queryLower) return true;
+  const hay = [
+    row.id,
+    row.rawTitle,
+    row.rawDescription,
+    row.rawAssignee,
+    row.assigneeLabel,
+    row.handlerLabel,
+    row.createdByLabel,
+    row.rawDependencies,
+    row.threadLabel,
+    plan.projectPath,
+    row.sub,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  return hay.includes(queryLower);
+}
+
+function planMatchesMember(
+  plan: Plan,
+  memberFilter: string,
+  members: ReadonlyMap<string, MemberSummary>,
+): boolean {
+  if (!memberFilter) return true;
+  const canonicalFilter =
+    memberFilter === DEFAULT_OWNER_ID
+      ? DEFAULT_OWNER_ID
+      : resolveCanonicalMemberId(memberFilter, members) ?? memberFilter;
+  const resolveId = (raw: string | undefined): string | undefined => {
+    if (!raw) return undefined;
+    if (raw === DEFAULT_OWNER_ID) return DEFAULT_OWNER_ID;
+    return resolveCanonicalMemberId(raw, members) ?? raw;
+  };
+  const candidates = [
+    resolveId(plan.assignee),
+    resolveId(deriveHandler(plan)),
+    resolveId(plan.waiting?.on),
+    resolveId(plan.createdBy),
+  ];
+  return candidates.includes(canonicalFilter);
+}
+
+function planMatchesScope(plan: Plan, scope: string, currentThreadId?: string): boolean {
+  if (!scope || scope === 'all') return true;
+  if (scope === 'current') {
+    if (!currentThreadId) return true;
+    return (
+      plan.homeThreadId === currentThreadId ||
+      plan.atThreadId === currentThreadId ||
+      plan.from.threadId === currentThreadId
+    );
+  }
+  if (scope.startsWith('thread:')) {
+    const targetId = scope.slice('thread:'.length);
+    return (
+      plan.homeThreadId === targetId ||
+      plan.atThreadId === targetId ||
+      plan.from.threadId === targetId
+    );
+  }
+  if (scope.startsWith('project:')) {
+    const targetProject = scope.slice('project:'.length);
+    return (plan.projectPath?.trim() ?? '') === targetProject;
+  }
+  return true;
+}
+
+function buildGroupsByThread(
+  visible: readonly { readonly row: PlanRowViewModel; readonly plan: Plan }[],
+): BoardGroupViewModel[] {
+  const byKey = new Map<string, { title: string; items: PlanRowViewModel[] }>();
+  for (const { row, plan } of visible) {
+    const threadId = plan.atThreadId ?? plan.homeThreadId ?? plan.from.threadId ?? '__none__';
+    const title = row.threadLabel || (threadId === '__none__' ? '未关联对话' : threadId);
+    const existing = byKey.get(threadId);
+    if (existing) existing.items.push(row);
+    else byKey.set(threadId, { title, items: [row] });
+  }
+  return [...byKey.entries()]
+    .sort((a, b) => b[1].items.length - a[1].items.length || a[1].title.localeCompare(b[1].title))
+    .map(([key, bucket]) => ({
+      id: `thread-${key}`,
+      title: bucket.title,
+      count: bucket.items.length,
+      items: bucket.items,
+    }));
+}
+
+function buildGroupsByProject(
+  visible: readonly { readonly row: PlanRowViewModel; readonly plan: Plan }[],
+): BoardGroupViewModel[] {
+  const byKey = new Map<string, { title: string; items: PlanRowViewModel[] }>();
+  for (const { row, plan } of visible) {
+    const projectKey = plan.projectPath?.trim() || '__none__';
+    const title = projectDisplayName(plan.projectPath);
+    const existing = byKey.get(projectKey);
+    if (existing) existing.items.push(row);
+    else byKey.set(projectKey, { title, items: [row] });
+  }
+  return [...byKey.entries()]
+    .sort((a, b) => b[1].items.length - a[1].items.length || a[1].title.localeCompare(b[1].title))
+    .map(([key, bucket]) => ({
+      id: `project-${key}`,
+      title: bucket.title,
+      count: bucket.items.length,
+      items: bucket.items,
+    }));
+}
+
+export function buildLineageGraph(input: {
+  readonly allPlans: readonly Plan[];
+  readonly matchedIds: ReadonlySet<string>;
+  readonly highlight: boolean;
+  readonly threads: ReadonlyMap<string, ThreadSummary>;
+  readonly members: ReadonlyMap<string, MemberSummary>;
+}): LineageGraphViewModel {
+  const columnGap = 184;
+  const rowGap = 56;
+  const byId = new Map(input.allPlans.map((p) => [p.id, p]));
+  const parents = new Map<string, string[]>();
+  const children = new Map<string, string[]>();
+  for (const p of input.allPlans) {
+    const refs = planRefs(p.dependencies).filter((id) => byId.has(id));
+    parents.set(p.id, refs);
+    children.set(p.id, []);
+  }
+  for (const [id, refs] of parents) {
+    for (const ref of refs) {
+      children.get(ref)?.push(id);
+    }
+  }
+
+  const placed = new Set<string>();
+  const nodes: LineageGraphNodeViewModel[] = [];
+  const edges: LineageGraphEdgeViewModel[] = [];
+  let width = 460;
+  let height = 16;
+  let cycle = false;
+
+  for (const id of input.matchedIds) {
+    if (placed.has(id)) continue;
+    const hasLink = (parents.get(id)?.length ?? 0) > 0 || (children.get(id)?.length ?? 0) > 0;
+    if (!hasLink) continue;
+
+    const component: string[] = [id];
+    placed.add(id);
+    for (let i = 0; i < component.length; i += 1) {
+      const key = component[i]!;
+      for (const near of [...(parents.get(key) ?? []), ...(children.get(key) ?? [])]) {
+        if (placed.has(near)) continue;
+        placed.add(near);
+        component.push(near);
+      }
+    }
+
+    const pending = new Map(component.map((key) => [key, parents.get(key)?.length ?? 0]));
+    const depth = new Map<string, number>();
+    const ready = component.filter((key) => (pending.get(key) ?? 0) === 0);
+    let maxDepth = 0;
+    for (let i = 0; i < ready.length; i += 1) {
+      const key = ready[i]!;
+      const nextDepth = (depth.get(key) ?? 0) + 1;
+      maxDepth = Math.max(maxDepth, nextDepth - 1);
+      for (const child of children.get(key) ?? []) {
+        if (!pending.has(child)) continue;
+        depth.set(child, Math.max(depth.get(child) ?? 0, nextDepth));
+        const rem = (pending.get(child) ?? 1) - 1;
+        pending.set(child, rem);
+        if (rem === 0) ready.push(child);
+      }
+    }
+    if (ready.length < component.length) cycle = true;
+
+    const columns = new Map<number, string[]>();
+    for (const key of component) {
+      const rank = (pending.get(key) ?? 0) === 0 ? (depth.get(key) ?? 0) : maxDepth + 1;
+      const col = columns.get(rank) ?? [];
+      col.push(key);
+      columns.set(rank, col);
+    }
+
+    const rowsCount = Math.max(...[...columns.values()].map((keys) => keys.length), 1);
+    const points = new Map<string, { x: number; y: number }>();
+    for (const [column, keys] of [...columns.entries()].sort((a, b) => a[0] - b[0])) {
+      width = Math.max(width, 176 + column * columnGap);
+      keys.forEach((key, rowIdx) => {
+        const plan = byId.get(key)!;
+        const x = 84 + column * columnGap;
+        const y = height + 24 + (rowIdx + (rowsCount - keys.length) / 2) * rowGap;
+        points.set(key, { x, y });
+        const threadId = plan.atThreadId ?? plan.homeThreadId ?? plan.from.threadId;
+        const threadLabel = threadId ? input.threads.get(threadId)?.title?.trim() || threadId : '';
+        const handlerId = deriveHandler(plan);
+        const handlerLabel = handlerId ? formatMemberName(handlerId, input.members, '') : '';
+        nodes.push({
+          id: key,
+          x,
+          y,
+          text: truncateGraphLabel(plan.title),
+          tip: [plan.title, GRAPH_STATE_LABELS[plan.state], threadLabel, handlerLabel]
+            .filter(Boolean)
+            .join(' · '),
+          shape: 'card',
+          tone: GRAPH_STATE_TONES[plan.state],
+          on: input.highlight && input.matchedIds.has(key),
+          dim: input.highlight && !input.matchedIds.has(key),
+          act: 'plugSet',
+          args: {
+            plugin: PLUGIN_ID,
+            k: 'viewMode',
+            v: 'list',
+            also: { tab: boardTabOfState(plan.state), q: key },
+          },
+        });
+      });
+    }
+
+    for (const key of component) {
+      for (const parent of parents.get(key) ?? []) {
+        if (parent === key) continue;
+        const a = points.get(parent);
+        const b = points.get(key);
+        if (!a || !b) continue;
+        const horizontal = a.x !== b.x;
+        const direction = Math.sign(b.y - a.y) || 1;
+        edges.push({
+          from: horizontal ? [a.x + 76, a.y] : [a.x, a.y + direction * 18],
+          to: horizontal ? [b.x - 70, b.y] : [b.x, b.y - direction * 18],
+          ...(horizontal ? {} : { dash: '4 3' }),
+        });
+      }
+    }
+
+    height += rowsCount * rowGap + 24;
+  }
+
+  return {
+    label: '规划谱系图',
+    view: [0, 0, width, Math.max(160, height)],
+    nodes,
+    edges,
+    ...(nodes.length > 0
+      ? {
+          legend: {
+            items: (Object.keys(GRAPH_STATE_TONES) as PlanState[]).map((state) => ({
+              tone: GRAPH_STATE_TONES[state],
+              label: GRAPH_STATE_LABELS[state],
+            })),
+          },
+        }
+      : {}),
+    empty: '当前筛选范围内没有规划前置依赖关系。',
+    cycle,
+  };
+}
+
 export function buildBoardViewModel(input: {
   readonly allPlans: readonly Plan[];
   readonly tab: BoardTab;
   readonly query: string;
+  readonly groupBy?: BoardGroupBy;
+  readonly viewMode?: BoardViewMode;
+  readonly memberFilter?: string;
+  readonly scope?: string;
+  readonly currentThreadId?: string;
   readonly threads: ReadonlyMap<string, ThreadSummary>;
   readonly threadStatus?: ThreadArchiveLookup;
   readonly members: ReadonlyMap<string, MemberSummary>;
@@ -558,6 +921,11 @@ export function buildBoardViewModel(input: {
   const now = input.now ?? Date.now();
   const config = input.config ?? DEFAULT_CONFIG;
   const patrolEntries = input.patrolEntries ?? {};
+  const groupBy = input.groupBy ?? 'status';
+  const viewMode = input.viewMode ?? 'list';
+  const memberFilter = input.memberFilter?.trim() ?? '';
+  const scope = input.scope?.trim() || 'all';
+  const currentThreadId = input.currentThreadId?.trim() || undefined;
   const memberChoices = buildMemberChoices(input.members);
   const activeCountByMember = countActivePlansByMember(
     input.allPlans,
@@ -575,23 +943,35 @@ export function buildBoardViewModel(input: {
     now,
   };
 
-  const allRows = [...input.allPlans]
+  const sortedPairs = [...input.allPlans]
     .sort((a, b) => {
       if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
       return b.updatedAt - a.updatedAt;
     })
-    .map((p) => toRow(p, input.threads, input.members, rowContext));
+    .map((plan) => ({ plan, row: toRow(plan, input.threads, input.members, rowContext) }));
 
-  const laterCount = allRows.filter((r) => r.state === 'later').length;
-  const doingRows = allRows.filter((r) => r.state === 'doing');
-  const doingCount = doingRows.length;
-  const doneCount = allRows.filter((r) => r.state === 'done').length;
-  const droppedCount = allRows.filter((r) => r.state === 'dropped').length;
-  const ownerWaiting = doingRows.filter((r) => r.doingBucket === 'owner').length;
-  const stuckCount = doingRows.filter((r) => r.doingBucket === 'stuck').length;
+  const q = input.query.trim().toLowerCase();
+  const scopedPairs = sortedPairs.filter(
+    ({ plan }) =>
+      planMatchesScope(plan, scope, currentThreadId) &&
+      planMatchesMember(plan, memberFilter, input.members),
+  );
+  const matchedPairs = q
+    ? scopedPairs.filter(({ plan, row }) => planMatchesQuery(row, plan, q))
+    : scopedPairs;
+
+  const laterCount = scopedPairs.filter(({ row }) => row.state === 'later').length;
+  const doingPairs = scopedPairs.filter(({ row }) => row.state === 'doing');
+  const doingCount = doingPairs.length;
+  const doneCount = scopedPairs.filter(({ row }) => row.state === 'done').length;
+  const droppedCount = scopedPairs.filter(({ row }) => row.state === 'dropped').length;
+  const ownerWaiting = doingPairs.filter(({ row }) => row.doingBucket === 'owner').length;
+  const stuckCount = doingPairs.filter(({ row }) => row.doingBucket === 'stuck').length;
+  const runningCount = doingPairs.filter(({ row }) => row.doingBucket === 'running').length;
+  const memberWaiting = doingPairs.filter(({ row }) => row.doingBucket === 'member').length;
   const attentionCount = ownerWaiting + stuckCount;
-  const blockedCount = doingRows.filter((r) => r.isBlocked).length;
-  const legacyCount = allRows.filter((r) => r.isLegacy).length;
+  const blockedCount = doingPairs.filter(({ row }) => row.isBlocked).length;
+  const legacyCount = scopedPairs.filter(({ row }) => row.isLegacy).length;
 
   const counts: BoardCountsViewModel = {
     open: laterCount + doingCount,
@@ -600,7 +980,7 @@ export function buildBoardViewModel(input: {
     done: doneCount,
     dropped: droppedCount,
     closed: doneCount + droppedCount,
-    all: allRows.length,
+    all: scopedPairs.length,
     ownerWaiting,
     stuck: stuckCount,
     attention: attentionCount,
@@ -620,38 +1000,119 @@ export function buildBoardViewModel(input: {
     ...(legacyCount > 0 ? [`旧 Backlog ${legacyCount}`] : []),
   ];
 
-  const q = input.query.trim().toLowerCase();
-  const visible = allRows.filter((row) => {
-    if (input.tab === 'later' && row.state !== 'later') return false;
-    if (input.tab === 'doing' && row.state !== 'doing') return false;
-    if (input.tab === 'closed' && OPEN_STATES.includes(row.state)) return false;
-    if (q) {
-      const hay = [
-        row.id,
-        row.rawTitle,
-        row.rawDescription,
-        row.rawAssignee,
-        row.assigneeLabel,
-        row.handlerLabel,
-        row.createdByLabel,
-        row.rawDependencies,
-        row.sub,
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
+  const memberLoads = new Map<string, number>();
+  for (const { plan } of doingPairs) {
+    if (!plan.assignee) continue;
+    const label = formatMemberName(plan.assignee, input.members, '');
+    memberLoads.set(label, (memberLoads.get(label) ?? 0) + 1);
+  }
+  const loadText = [...memberLoads.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([name, n]) => `${name} ${n}`)
+    .join(' · ');
+  const doingSummary =
+    viewMode === 'list' && input.tab === 'doing' && doingCount > 0
+      ? [
+          [
+            ownerWaiting > 0 ? `等你 ${ownerWaiting}` : '',
+            stuckCount > 0 ? `卡住 ${stuckCount}` : '',
+            runningCount > 0 ? `在跑 ${runningCount}` : '',
+            memberWaiting > 0 ? `等成员 ${memberWaiting}` : '',
+          ]
+            .filter(Boolean)
+            .join(' · '),
+          loadText ? `成员负载：${loadText}` : '',
+        ]
+          .filter(Boolean)
+          .join('　｜　')
+      : '';
+
+  const tabPairs = matchedPairs.filter(({ row }) => {
+    if (input.tab === 'later') return row.state === 'later';
+    if (input.tab === 'doing') return row.state === 'doing';
+    return !OPEN_STATES.includes(row.state);
   });
 
-  const groups = buildGroupsForTab(input.tab, visible);
+  const groups =
+    groupBy === 'thread'
+      ? buildGroupsByThread(tabPairs)
+      : groupBy === 'project'
+        ? buildGroupsByProject(tabPairs)
+        : buildGroupsForTab(
+            input.tab,
+            tabPairs.map(({ row }) => row),
+          );
   const items = groups.flatMap((g) => g.items);
+
+  const scopeOptions: SelectOptionViewModel[] = [{ v: 'all', label: '全部范围' }];
+  if (currentThreadId) {
+    const title = input.threads.get(currentThreadId)?.title?.trim() || currentThreadId;
+    scopeOptions.push({ v: 'current', label: `当前对话 · ${title}` });
+  }
+  const projectSet = new Set<string>();
+  for (const p of input.allPlans) {
+    const projectPath = p.projectPath?.trim();
+    if (projectPath) projectSet.add(projectPath);
+  }
+  for (const projectPath of [...projectSet].sort()) {
+    scopeOptions.push({ v: `project:${projectPath}`, label: `项目 · ${projectDisplayName(projectPath)}` });
+  }
+  const threadSet = new Set<string>();
+  for (const p of input.allPlans) {
+    const tid = p.atThreadId ?? p.homeThreadId ?? p.from.threadId;
+    if (tid && tid !== currentThreadId) threadSet.add(tid);
+  }
+  for (const tid of [...threadSet].sort()) {
+    const title = input.threads.get(tid)?.title?.trim() || tid;
+    scopeOptions.push({ v: `thread:${tid}`, label: `对话 · ${title}` });
+  }
+  if (scope !== 'all' && !scopeOptions.some((o) => o.v === scope)) {
+    scopeOptions.push({ v: scope, label: scope });
+  }
+
+  const memberFilterOptions: SelectOptionViewModel[] = [
+    { v: '', label: '全部成员' },
+    ...memberChoices.waitingOptions,
+  ];
+  if (memberFilter && !memberFilterOptions.some((o) => o.v === memberFilter)) {
+    memberFilterOptions.push({ v: memberFilter, label: formatMemberName(memberFilter, input.members, memberFilter) });
+  }
+
+  const groupByOptions: SelectOptionViewModel[] = [
+    { v: 'status', label: '按状态分组' },
+    { v: 'thread', label: '按对话分组' },
+    { v: 'project', label: '按项目分组' },
+  ];
+
+  const hasFilters = Boolean(q || memberFilter || scope !== 'all');
+  const showGraph = viewMode === 'lineage';
+  const graph = showGraph
+    ? buildLineageGraph({
+        allPlans: input.allPlans,
+        matchedIds: new Set(matchedPairs.map(({ plan }) => plan.id)),
+        highlight: hasFilters,
+        threads: input.threads,
+        members: input.members,
+      })
+    : null;
 
   return {
     tab: input.tab,
     query: input.query,
+    groupBy,
+    groupByOptions,
+    viewMode,
+    nextViewMode: showGraph ? 'list' : 'lineage',
+    showList: !showGraph,
+    showGraph,
+    switchViewLabel: showGraph ? '列表视图' : '谱系图',
+    memberFilter,
+    memberFilterOptions,
+    scope,
+    scopeOptions,
+    hasFilters,
     summaryLine: summaryParts.join(' · '),
+    doingSummary,
     tabLater: input.tab === 'later',
     tabDoing: input.tab === 'doing',
     tabClosed: input.tab === 'closed',
@@ -660,6 +1121,8 @@ export function buildBoardViewModel(input: {
     memberIds: memberChoices.memberIds,
     memberOptions: memberChoices.memberOptions,
     waitingOptions: memberChoices.waitingOptions,
+    graph,
+    graphCycle: Boolean(graph?.cycle),
     groups,
     items,
   };
@@ -669,6 +1132,7 @@ export function buildBesideViewModel(input: {
   readonly allPlans: readonly Plan[];
   readonly threadId: string | undefined;
   readonly tab?: BesideTab;
+  readonly query?: string;
   readonly threads: ReadonlyMap<string, ThreadSummary>;
   readonly threadStatus?: ThreadArchiveLookup;
   readonly members: ReadonlyMap<string, MemberSummary>;
@@ -677,6 +1141,7 @@ export function buildBesideViewModel(input: {
   readonly now?: number;
 }): BesideViewModel {
   const tab = input.tab ?? 'later';
+  const query = input.query ?? '';
   const now = input.now ?? Date.now();
   const config = input.config ?? DEFAULT_CONFIG;
   const patrolEntries = input.patrolEntries ?? {};
@@ -701,6 +1166,7 @@ export function buildBesideViewModel(input: {
       hasThread: false,
       noThread: true,
       tab,
+      query,
       threadId: '',
       threadTitle: '',
       laterCount: 0,
@@ -714,17 +1180,19 @@ export function buildBesideViewModel(input: {
       items: [],
     };
   }
-  const linkedRows = input.allPlans
+  const q = query.trim().toLowerCase();
+  const linkedPairs = input.allPlans
     .filter((p) => p.homeThreadId === threadId || p.atThreadId === threadId || p.from.threadId === threadId)
     .sort((a, b) => {
       if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
       return b.updatedAt - a.updatedAt;
     })
-    .map((p) => toRow(p, input.threads, input.members, rowContext));
+    .map((plan) => ({ plan, row: toRow(plan, input.threads, input.members, rowContext) }))
+    .filter(({ plan, row }) => planMatchesQuery(row, plan, q));
 
-  const laterRows = linkedRows.filter((r) => r.state === 'later');
-  const doingRows = linkedRows.filter((r) => r.state === 'doing');
-  const closedRows = linkedRows.filter((r) => !OPEN_STATES.includes(r.state));
+  const laterRows = linkedPairs.filter(({ row }) => row.state === 'later').map(({ row }) => row);
+  const doingRows = linkedPairs.filter(({ row }) => row.state === 'doing').map(({ row }) => row);
+  const closedRows = linkedPairs.filter(({ row }) => !OPEN_STATES.includes(row.state)).map(({ row }) => row);
   const attentionCount = doingRows.filter(
     (r) => r.doingBucket === 'owner' || r.doingBucket === 'stuck',
   ).length;
@@ -737,6 +1205,7 @@ export function buildBesideViewModel(input: {
     hasThread: true,
     noThread: false,
     tab,
+    query,
     threadId,
     threadTitle: input.threads.get(threadId)?.title?.trim() || threadId,
     laterCount: laterRows.length,

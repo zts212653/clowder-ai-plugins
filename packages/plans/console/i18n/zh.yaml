@@ -5,7 +5,12 @@ title: 规划工作台
 panelTitle: 当前对话规划
 loading: 正在加载规划…
 error: 规划数据加载失败
-searchPlaceholder: 搜索规划…
+searchPlaceholder: 搜索规划（标题 / 成员 / 对话 / 编号）…
+filterScope: 范围
+filterMember: 成员
+groupByLabel: 分组
+clearFilters: 清空筛选
+lineageCycle: 谱系图中存在循环依赖，可在对应规划中编辑前置依赖解除。
 tabLater: 规划
 tabDoing: 进行中
 tabClosed: 结项
