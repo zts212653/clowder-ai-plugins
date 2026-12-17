@@ -52,7 +52,9 @@ final class AppModel {
     /// A watch with Cat Café on it is paired with this phone: 重新配对 for it is always there.
     private(set) var watchInstalled = false
 
-    @ObservationIgnored let disk = DiskStore()
+    /// One folder per pairing (`PairingFolders`): `disk` is the folder of the Mac paired now.
+    @ObservationIgnored private let folders = PairingFolders()
+    @ObservationIgnored private(set) var disk: DiskStore = PairingFolders().unpairedStore
     @ObservationIgnored let avatars = AvatarCache()
     @ObservationIgnored let pictures = PictureCache()
     @ObservationIgnored private let pairingStore = PairingStore()
@@ -78,7 +80,8 @@ final class AppModel {
     init() {
         if let saved = pairingStore.load() {
             paired = saved.gateway
-            if disk.storeOwner == nil { disk.setStoreOwner(saved.gateway.endpoint.fingerprint) }
+            // Builds before per-pairing folders kept one store, always this pairing's: it becomes this folder.
+            disk = folders.store(for: saved.gateway.endpoint.fingerprint, adoptingLegacy: true)
             client = GatewayClient(endpoint: saved.gateway.endpoint, deviceKey: saved.deviceKey)
             phase = .paired
             if let data = disk.read(key: "home.json"), let cached = try? JSONDecoder().decode(HomeResponse.self, from: data) {
@@ -102,38 +105,23 @@ final class AppModel {
         watchLink.installed = { [weak self] in self?.watchInstalled = $0 }
         if let paired { watchAsked = WatchKeyAsks().isPending(phoneDeviceId: paired.deviceId) }
         watchLink.activate()
-        refreshKept()
+        refreshEarlier()
     }
 
     var nowMs: EpochMs { Date().epochMs + serverSkewMs }
 
     // MARK: Pairing
 
-    /// Keeping his unsent words and pictures failed, so the step that would have removed them did not happen.
-    struct KeepingFailed: LocalizedError {
-        let underlying: Error
-        var errorDescription: String? { underlying.localizedDescription }
-    }
-
     func pair(with link: PairingLink) async throws {
-        // Anything unsent still in the store (the Mac had revoked this phone and keeping failed then) is kept first;
-        // if that fails, nothing is paired or emptied.
-        do { try disk.setAside(for: disk.storeOwner ?? "", keeping: LocalKeys.isUnsent(fileName:)) } catch { throw KeepingFailed(underlying: error) }
         let pairing = GatewayClient(endpoint: link.endpoint, deviceKey: nil)
         let response = try await pairing.pair(code: link.code, deviceName: UIDevice.current.name)
         let gateway = PairedGateway(endpoint: link.endpoint, deviceId: response.deviceId, ownerName: response.ownerName, pairedAt: Date().epochMs)
         try pairingStore.save(gateway, deviceKey: response.deviceKey)
-        disk.setStoreOwner(link.endpoint.fingerprint)
-        // His unsent words and pictures from before come back when this is the same Mac (by its certificate,
-        // over the LAN or a tunnel alike); unconfirmed sends come back as 「没确认送到」 for him to send again.
-        // Sets of other pairings stay listed under 「全部」.
-        do {
-            try disk.restoreAside(for: link.endpoint.fingerprint)
-        } catch {
-            toast = String(localized: "之前没发出去的内容有些没放回来，在「全部」里还能找到")
-        }
-        refreshKept()
         dropStores()
+        // The same Mac (by its certificate, over the LAN or a tunnel alike) opens its folder as he left it:
+        // unconfirmed sends show 「没确认送到」 for him to send again. Other pairings' folders stay read-only.
+        disk = folders.store(for: link.endpoint.fingerprint)
+        refreshEarlier()
         home = nil
         ledger = HomeLedger()
         lastEventId = nil
@@ -158,20 +146,15 @@ final class AppModel {
         }
     }
 
-    /// Unpairs. `notice` set means the Mac no longer knows this phone: it unpairs whatever happens. Without it he
-    /// asked to, and when his unsent words cannot be kept it stays paired, says why, and returns false.
-    @discardableResult
-    func unpair(notice: String? = nil) -> Bool {
-        // Copies of what the Mac has go; what he wrote or picked that the Mac may not have yet is kept for this Mac
-        // (pairing again to it, say to move onto a tunnel, brings it back). Kept only once copied; if keeping fails
-        // the files stay in the store, which remembers its Mac, and pairing keeps them before anything else.
-        do {
-            try disk.setAside(for: paired?.endpoint.fingerprint ?? disk.storeOwner ?? "", keeping: LocalKeys.isUnsent(fileName:))
-        } catch {
-            if notice == nil {
-                toast = String(localized: "没能先存好还没发出去的内容，先没断开：") + error.localizedDescription
-                return false
-            }
+    func unpair(notice: String? = nil) {
+        // What he wrote or picked that the Mac may not have yet stays in this pairing's folder, untouched: pairing
+        // to the same Mac again (say, to move onto a tunnel) opens it as he left it, any other pairing can only read
+        // it (「全部」). Only the copies of what the Mac has go; one left behind stays in this folder alone.
+        if let paired {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: disk.directory.path)) ?? []
+            let ids = Set(names.compactMap { LocalKeys.Unsent(fileName: $0)?.conversationId })
+            let titles = Dictionary(uniqueKeysWithValues: ids.compactMap { id in knownConversation(id).map { (id, $0.title) } })
+            folders.close(disk, fingerprint: paired.endpoint.fingerprint, macName: paired.endpoint.displayName, titles: titles)
         }
         watchAsked = false
         eventTask?.cancel()
@@ -189,38 +172,17 @@ final class AppModel {
         path = []
         connection = .connecting
         phase = .pairing(notice: notice)
-        refreshKept()
-        return true
+        disk = folders.unpairedStore
+        refreshEarlier()
     }
 
-    // MARK: Kept from other pairings
+    // MARK: Earlier pairings
 
-    /// Sets of his unsent words no pairing took back (another Mac's, or this Mac's before its certificate changed).
-    private(set) var kept: [KeptSet] = []
+    /// Other pairings' folders that still hold his unsent words (another Mac's, or this Mac's before its certificate
+    /// changed). Read-only: shown and copied, never brought in, synced or sent.
+    private(set) var earlier: [EarlierPairing] = []
 
-    func refreshKept() { kept = disk.keptSets() }
-
-    /// He brings a set back. Open conversations go first so none writes over what comes in; unconfirmed sends come
-    /// back as 「没确认送到」 and wait for him to retry.
-    func bringBack(_ set: KeptSet) {
-        path = []
-        dropStores()
-        do {
-            let restored = try disk.restore(set)
-            refreshKept()
-            toast = kept.contains { $0.id == set.id }
-                ? String(localized: "放回来 \(restored) 项；同一对话里已有更新的，旧的还留着")
-                : String(localized: "放回来了")
-        } catch {
-            refreshKept()
-            toast = String(localized: "没全放回来，剩下的还留着：") + error.localizedDescription
-        }
-    }
-
-    func forget(_ set: KeptSet) {
-        do { try disk.forget(set) } catch { toast = String(localized: "没删掉：") + error.localizedDescription }
-        refreshKept()
-    }
+    func refreshEarlier() { earlier = folders.earlier(excluding: disk) }
 
     /// Any call that got `401 device_unknown` ends up here.
     func handle(_ error: Error) {

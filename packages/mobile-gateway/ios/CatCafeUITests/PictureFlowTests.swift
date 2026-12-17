@@ -251,19 +251,19 @@ final class PictureFlowTests: XCTestCase {
         XCTAssertEqual(sends.count, 1, "the kept send waits for 重试; it is not sent again on its own")
     }
 
-    /// The same Mac with a new certificate (another fingerprint, the same conversations), here a second mock with its
-    /// own certificate: nothing comes back by itself, 「全部」 lists what was kept with his words in it, and 放回来
-    /// brings it into the conversation; the kept send still waits for 重试 and neither Mac gets it again.
-    func testTheSameMacWithANewCertificateListsWhatWasNotSentAndBringsItBack() throws {
+    /// Another certificate (here a second mock with its own: another fingerprint, the same conversations), then back
+    /// to the first Mac. On the second, nothing comes in by itself; 「全部」 shows the first pairing's words read-only,
+    /// to copy. Back on the first Mac, everything is where he left it, and neither mock got a second send.
+    func testAnotherCertificateShowsWhatWasNotSentReadOnlyAndTheFirstMacStillHasIt() throws {
         guard let renewed = ProcessInfo.processInfo.environment["CATCAFE_PAIR_LINK_RENEWED"], !renewed.isEmpty else {
             throw XCTSkip("Start a second DevMock/mock_gateway.py with another --cert-dir and pass TEST_RUNNER_CATCAFE_PAIR_LINK_RENEWED.")
         }
         // Its own conversation: the same-Mac test leaves its kept picture in the garden.
-        let garden = "thread_demo_reading"
+        let reading = "thread_demo_reading"
         let link = try start()
         let mockRenewed = try XCTUnwrap(MockGateway(link: renewed), "the second link names the second mock")
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        open(garden)
+        open(reading)
         let composerPictures = app.descendants(matching: .any).matching(identifier: "composerPicture")
         let before = mock.lastSeq()
         let beforeRenewed = mockRenewed.lastSeq()
@@ -280,9 +280,9 @@ final class PictureFlowTests: XCTestCase {
         waitCount(composerPictures, 1, timeout: 15)
 
         pairAgain(renewed)
-        open(garden)
+        open(reading)
         sleep(2)
-        shot("n01-new-certificate-nothing-by-itself")
+        shot("n01-other-certificate-nothing-by-itself")
         XCTAssertEqual(composerPictures.count, 0, "another fingerprint gets nothing by itself")
         XCTAssertFalse(text(containing: "续证前还没确认的一句").exists)
 
@@ -290,31 +290,34 @@ final class PictureFlowTests: XCTestCase {
         let all = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "全部")).firstMatch
         must(all, 10)
         all.tap()
-        let kept = app.buttons["keptSet"]
-        for _ in 0..<6 where !(kept.exists && kept.isHittable) { app.swipeUp() }
-        must(kept, 5)
+        let earlier = app.buttons["earlierPairing"]
+        for _ in 0..<6 where !(earlier.exists && earlier.isHittable) { app.swipeUp() }
+        must(earlier, 5)
         shot("n02-listed-in-all")
-        kept.tap()
+        earlier.tap()
         must(text(containing: "续证前还没确认的一句"), 10)
         must(text(containing: "没确认送到"), 5)
-        shot("n03-what-it-holds")
-        app.buttons["bringBack"].tap()
+        must(app.buttons["copyEarlier"], 5)
+        XCTAssertFalse(app.buttons["bringBack"].exists, "read-only: nothing is brought into another Mac's store")
+        shot("n03-read-only")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
         must(app.buttons["allDone"], 10)
-        XCTAssertFalse(app.buttons["keptSet"].waitForExistence(timeout: 2), "nothing is left kept")
         app.buttons["allDone"].tap()
 
-        open(garden)
+        // Back to the first Mac: its folder, as he left it. This also leaves the app on the first mock for the
+        // tests after this one.
+        pairAgain(link)
+        open(reading)
         sleep(2)
         waitCount(composerPictures, 1, timeout: 15)
         must(text(containing: "续证前还没确认的一句"), 10)
         must(text(containing: "没确认送到"), 10)
-        shot("n04-brought-back")
-        let path = "/v1/conversations/\(garden)/messages"
-        XCTAssertEqual(mock.requests(since: before).filter { $0.method == "POST" && $0.path == path }.count, 1)
+        shot("n04-back-on-the-first-mac")
+        let path = "/v1/conversations/\(reading)/messages"
+        XCTAssertEqual(mock.requests(since: before).filter { $0.method == "POST" && $0.path == path }.count, 1,
+                       "the kept send waits for 重试; it is not sent again on its own")
         XCTAssertEqual(mockRenewed.requests(since: beforeRenewed).filter { $0.method == "POST" && $0.path == path }.count, 0,
-                       "the kept send waits for 重试; it is not sent on its own")
-        // The tests after this one drive the first mock: leave the app paired to it.
-        pairAgain(link)
+                       "nothing of the first pairing reaches the second")
     }
 
     private func start(environment: [String: String] = [:]) throws -> String {
@@ -352,9 +355,10 @@ final class PictureFlowTests: XCTestCase {
         must(element("composerField"), 10)
     }
 
-    /// Back home, 全部 → 重新配对 → 断开并重新配对, then the same link again.
+    /// Back home (from a conversation, or already there), 全部 → 重新配对 → 断开并重新配对, then `link`.
     private func pairAgain(_ link: String) {
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let back = app.navigationBars.buttons.element(boundBy: 0)
+        if back.exists { back.tap() }
         let all = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "全部")).firstMatch
         must(all, 10)
         all.tap()
