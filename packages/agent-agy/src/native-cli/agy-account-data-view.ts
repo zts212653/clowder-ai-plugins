@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { linkSync, lstatSync, mkdirSync, renameSync, rmSync, symlinkSync } from 'node:fs';
+import { linkSync, lstatSync, mkdirSync, readlinkSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import {
@@ -10,7 +10,7 @@ import {
   isControlledAgyOAuthAlias,
   isControlledAgySharedFileAlias,
 } from './native-file-security.ts';
-import { isNativeLink, nativeLinkTarget, sameNativePath } from './path-links.ts';
+import { isNativeLink, sameNativePath } from './path-links.ts';
 
 const SHARED_DIRECTORIES = ['brain', 'conversations', 'implicit'];
 const AGY_OAUTH_FILE = 'antigravity-oauth-token';
@@ -87,10 +87,8 @@ function link(
   const win32Mode = process.platform === 'win32' || options.forceWin32HardlinkFallback;
   const stat = lstatSync(path, { throwIfNoEntry: false });
   if (stat) {
-    if (isNativeLink(path, stat)) {
-      if (sameNativePath(nativeLinkTarget(path, stat), target)) return;
-      throw new Error('agy_account_view_link_changed');
-    }
+    if (sameAccountViewLink(path, stat, target, isDirectory)) return;
+    if (isNativeLink(path, stat)) throw new Error('agy_account_view_link_changed');
     if (win32Mode && !isDirectory && stat.isFile()) {
       const targetStat = lstatSync(target, { throwIfNoEntry: false });
       if (targetStat) {
@@ -146,6 +144,38 @@ function link(
     }
     throw error;
   }
+}
+
+function canonicalResolvedOrMissing(path: string): string | undefined {
+  try {
+    return canonicalWin32Path(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+function sameAccountViewLink(
+  path: string,
+  stat: ReturnType<typeof lstatSync>,
+  target: string,
+  isDirectory: boolean,
+): boolean {
+  if (!stat.isSymbolicLink() && !isNativeLink(path, stat)) return false;
+  const actual = canonicalResolvedOrMissing(path);
+  if (actual !== undefined) {
+    const expected = canonicalResolvedOrMissing(target);
+    return expected !== undefined && sameNativePath(actual, expected);
+  }
+  // Only the host-created absolute file alias whose canonical target is
+  // explicitly absent (ENOENT) may intentionally remain dangling until the
+  // CLI creates that future file. Never apply this allowance to directories,
+  // existing/unknown targets, or normalized/relative link content.
+  if (isDirectory || !stat.isSymbolicLink() || !isAbsolute(target)) return false;
+  const targetStat = lstatSync(target, { throwIfNoEntry: false });
+  if (targetStat !== undefined) return false;
+  const recorded = readlinkSync(path);
+  return isAbsolute(recorded) && recorded === target;
 }
 
 /**

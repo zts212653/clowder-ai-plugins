@@ -39,7 +39,13 @@ function cleanup(path) {
     return;
   }
   if (entry.isSymbolicLink()) {
-    unlinkSync(path);
+    try {
+      unlinkSync(path);
+    } catch (error) {
+      if (error?.code === 'ENOENT') return;
+      if (process.platform !== 'win32') throw error;
+      rmdirSync(path);
+    }
     return;
   }
   if (entry.isDirectory()) {
@@ -59,7 +65,7 @@ function cleanup(path) {
 }
 
 function tempRoot(t) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'native-links-')));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'native-links-')));
   t.after(() => cleanup(root));
   return root;
 }
@@ -87,22 +93,19 @@ test('refuses to remove a broken link whose target cannot be confirmed', (t) => 
   symlinkSync(target, link, linkType);
   const entry = lstatSync(link);
   rmdirSync(target);
-  if (process.platform === 'win32') {
-    assert.equal(entry.isDirectory(), true);
-    assert.equal(entry.isSymbolicLink(), false);
-    assert.equal(classifyNativeEntry(link, entry).kind, 'unsafe');
-    assert.equal(isNativeLink(link, entry), true, 'unconfirmed links stay rejected by security checks');
-    assert.throws(() => nativeLinkTarget(link, entry), /not a confirmed link/);
-    assert.doesNotThrow(() => removeNativeLink(link));
-    assert.ok(readdirSync(root).includes('dangling'), 'the dangling junction remains on disk');
-  } else {
-    assert.equal(entry.isSymbolicLink(), true);
-    assert.equal(classifyNativeEntry(link, entry).kind, 'unsafe');
-    assert.equal(isNativeLink(link), true, 'unconfirmed links stay rejected by security checks');
-    assert.throws(() => nativeLinkTarget(link), /not a confirmed link/);
+  assert.equal(classifyNativeEntry(link, entry).kind, 'unsafe');
+  assert.equal(isNativeLink(link, entry), true, 'unconfirmed links stay rejected by security checks');
+  assert.throws(() => nativeLinkTarget(link, entry), /not a confirmed link/);
+  const current = lstatSync(link, { throwIfNoEntry: false });
+  if (current) {
+    assert.equal(isNativeLink(link, current), true, 'broken links stay rejected by security checks');
     assert.throws(() => removeNativeLink(link), /unconfirmed target/);
-    assert.ok(readdirSync(root).includes('dangling'), 'the dangling symlink remains on disk');
+  } else {
+    // Some Windows Node builds let lstat report ENOENT for a dangling junction; removal
+    // must still be a no-op and must not delete the reparse point or any target.
+    assert.doesNotThrow(() => removeNativeLink(link));
   }
+  assert.ok(readdirSync(root).includes('dangling'), 'broken link remains on disk and is not silently removed');
 });
 
 test('refuses to remove a link whose confirmed target differs from the expected target', (t) => {
@@ -114,7 +117,10 @@ test('refuses to remove a link whose confirmed target differs from the expected 
   const link = join(root, 'alias');
   symlinkSync(target, link, linkType);
   assert.throws(() => removeNativeLink(link, unrelated), /unexpected target/);
-  assert.ok(lstatSync(link, { throwIfNoEntry: false })?.isDirectory());
+  const current = lstatSync(link, { throwIfNoEntry: false });
+  assert.ok(current);
+  assert.equal(isNativeLink(link, current), true);
+  assert.equal(canonicalNativePath(link), canonicalNativePath(target));
   assert.equal(readFileSync(join(target, 'marker.txt'), 'utf8'), 'keep');
   assert.equal(readFileSync(join(unrelated, 'other.txt'), 'utf8'), 'other');
 });
@@ -126,13 +132,8 @@ test('removes a verified Windows junction or POSIX directory link without deleti
   const link = join(root, 'alias');
   symlinkSync(target, link, linkType);
   const entry = lstatSync(link);
-  if (process.platform === 'win32') {
-    assert.equal(entry.isDirectory(), true, 'a Windows junction is reported as a directory by lstat');
-    assert.equal(entry.isSymbolicLink(), false);
-  } else {
-    assert.equal(entry.isSymbolicLink(), true);
-  }
-  assert.equal(isNativeLink(link), true);
+  assert.equal(classifyNativeEntry(link, entry).kind, 'link');
+  assert.equal(isNativeLink(link, entry), true);
   assert.equal(canonicalNativePath(link), canonicalNativePath(target));
   removeNativeLink(link, target);
   assert.equal(lstatSync(link, { throwIfNoEntry: false }), undefined);

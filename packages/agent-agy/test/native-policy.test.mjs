@@ -9,7 +9,7 @@ const { buildAgyNativePolicy, preflightAgyNativeWorkspace } = await import(
 );
 
 function fixture() {
-  const base = mkdtempSync(join(tmpdir(), 'f325-agy-policy-'));
+  const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'f325-agy-policy-')));
   const workspace = join(base, 'workspace');
   mkdirSync(join(workspace, 'src'), { recursive: true });
   mkdirSync(join(workspace, '.cat-cafe'));
@@ -23,7 +23,7 @@ describe('F325 AGY CLI native policy', () => {
     try {
       for (const autoApprove of [false, true]) {
         const policy = buildAgyNativePolicy({ workspaceRoot: f.workspace, autoApprove });
-        assert.equal(policy.workspaceRoot, realpathSync(f.workspace));
+        assert.equal(policy.workspaceRoot, realpathSync.native(f.workspace));
         assert.equal(policy.settings.enableTerminalSandbox, !autoApprove);
         assert.equal(policy.permissionMode, autoApprove ? 'always-proceed' : 'request-review');
         assert.ok(policy.agentTools.includes('run_command'));
@@ -54,7 +54,7 @@ describe('F325 AGY CLI native policy', () => {
       assert.deepEqual(preflightAgyNativeWorkspace(f.workspace), {
         ok: false,
         reason: 'workspace_executable_customization',
-        path: join(realpathSync(f.workspace), '.agents', 'hooks.json'),
+        path: join(realpathSync.native(f.workspace), '.agents', 'hooks.json'),
       });
     } finally {
       f.cleanup();

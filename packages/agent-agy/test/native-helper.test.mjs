@@ -8,33 +8,62 @@ import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createWin32PrivateDirectory } from '../src/native-cli/native-file-security.ts';
-import { isNativeLink, removeNativeLink } from '../src/native-cli/path-links.ts';
+import { isNativeLink } from '../src/native-cli/path-links.ts';
 import { inspectAgyNativeProcess, runAgyNativeProcess } from '../src/native-process.mjs';
 
 const tokenRelativePath = join('.gemini', 'antigravity-cli', 'antigravity-oauth-token');
 
-function removeFixtureTree(root) {
-  const remaining = [];
-  for (const name of readdirSync(root)) {
-    const path = join(root, name);
-    let entry;
+function removeLinkEntry(path) {
+  try {
+    unlinkSync(path);
+    return;
+  } catch (error) {
+    if (error?.code === 'ENOENT') return;
+    if (!['EPERM', 'EACCES', 'EISDIR', 'ENOTDIR'].includes(error?.code)) throw error;
+  }
+  try {
+    rmdirSync(path);
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+  }
+}
+
+function removeFixtureEntry(path) {
+  let entry;
+  try {
+    entry = lstatSync(path);
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
     try {
-      entry = lstatSync(path);
-    } catch (error) {
-      if (error?.code === 'ENOENT') {
-        try { rmdirSync(path); } catch { /* dangling entry already gone */ }
-        continue;
+      unlinkSync(path);
+    } catch (unlinkError) {
+      if (unlinkError?.code === 'ENOENT') return;
+      try {
+        rmdirSync(path);
+      } catch (rmdirError) {
+        if (rmdirError?.code !== 'ENOENT') throw rmdirError;
       }
-      throw error;
     }
-    if (isNativeLink(path, entry)) removeNativeLink(path);
-    else remaining.push({ path, entry });
+    return;
   }
-  for (const { path, entry } of remaining) {
-    if (entry.isDirectory()) removeFixtureTree(path);
-    else unlinkSync(path);
+  if (entry.isSymbolicLink()) {
+    removeLinkEntry(path);
+    return;
   }
-  rmdirSync(root);
+  if (entry.isDirectory()) {
+    if (isNativeLink(path, entry)) {
+      removeLinkEntry(path);
+      return;
+    }
+    for (const name of readdirSync(path)) removeFixtureEntry(join(path, name));
+    rmdirSync(path);
+    return;
+  }
+  unlinkSync(path);
+}
+
+function removeFixtureTree(root) {
+  removeFixtureEntry(root);
 }
 
 async function nativeFixture(t, { managed = false, readOnly = true } = {}) {

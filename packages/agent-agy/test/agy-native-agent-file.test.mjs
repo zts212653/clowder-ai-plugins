@@ -9,7 +9,7 @@ import { partitionAgyNativeL0Markdown } from '../src/native-cli/agy-native-l0-ru
 const brand = { name: 'fixture-brand', displayName: 'Fixture Brand' };
 
 function fixture() {
-  const base = mkdtempSync(join(tmpdir(), 'f325-agy-agent-file-'));
+  const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'f325-agy-agent-file-')));
   return { base, cleanup: () => rmSync(base, { recursive: true, force: true }) };
 }
 
@@ -36,7 +36,7 @@ describe('F325 native L0 agent and live always_on rules artifact', () => {
       assert.equal(first.agentName, 'cat-cafe-host-gemini-carbon');
       assert.equal(
         first.filePath,
-        join(realpathSync(f.base), '.gemini', 'config', 'agents', 'cat-cafe-host-gemini-carbon', 'agent.md'),
+        join(realpathSync.native(f.base), '.gemini', 'config', 'agents', 'cat-cafe-host-gemini-carbon', 'agent.md'),
       );
       assert.ok(first.rulePaths.length >= 1);
       const firstAgentContent = readFileSync(first.filePath, 'utf8');
