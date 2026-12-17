@@ -82,6 +82,9 @@ function createMockUpstreamApi() {
     if (method !== 'GET' && req.headers['x-csrf-token'] !== 'upstream-csrf-1') {
       return json(403, { error: 'Missing upstream CSRF token' });
     }
+    if (method !== 'GET' && !/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(String(req.headers.origin ?? ''))) {
+      return json(403, { error: 'Capability writes require direct localhost Hub access' });
+    }
 
     if (method === 'GET' && url === '/avatars/ragdoll.svg') {
       res.writeHead(200, { 'content-type': 'image/svg+xml' });

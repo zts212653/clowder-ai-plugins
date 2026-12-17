@@ -183,9 +183,13 @@ export class UpstreamClient {
   async request(method, path, body, retry = true) {
     const session = await this.session();
     const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body), 'utf8');
+    // Host capability writes require a trusted loopback Origin as well as the
+    // local session/CSRF pair. This client is not a browser, so set it here.
+    const origin = new URL(await this.resolveBaseUrl()).origin;
     const res = await this.raw(method, path, {
       headers: {
         cookie: session.cookie,
+        ...(method !== 'GET' ? { origin } : {}),
         ...(payload ? { 'content-type': 'application/json' } : {}),
         ...(session.csrfToken && method !== 'GET' ? { 'x-csrf-token': session.csrfToken } : {}),
       },
