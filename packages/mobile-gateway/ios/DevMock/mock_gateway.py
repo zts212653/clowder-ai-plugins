@@ -62,6 +62,8 @@ Dev-only endpoints (no device key; for the UI test and for poking by hand):
   meanwhile) and answers 202 with it, adding no message.
 - POST /dev/dismiss-fail {"ms"}: the next 忽略 answers 503 upstream_unavailable after ms.
 - POST /dev/verdict-fail: the next 不用我做 or 要我做 answers 503 upstream_unavailable.
+- POST /dev/send-delay {"ms"}: the next send waits that long before it is answered (to pick more pictures while
+  one is on its way).
 - POST /dev/pictures {"conversationId"}: a cat posts two made-up pictures with a title, then one alone
   (`images` blocks; GET /v1/media?u= serves them, like the gateway). A send may carry `images` too
   (1 to 4, base64): its message shows them, read back from /v1/media.
@@ -294,6 +296,7 @@ class State:
         self.home_delay_ms = 0
         # Host uploads by path (made-up pictures and the ones sent from the phone): (mime, bytes).
         self.media = {}
+        self.send_delay_ms = 0
         # The gateway counts its starts in its data folder; the mock keeps none, so it starts from the
         # clock in seconds (each mock start orders after the last), then counts up on /dev/restart.
         self.run = int(time.time())
@@ -863,6 +866,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {"id": msg["id"]})
         if parts == ["dev", "draft"]:
             return self.desktop_draft(body)
+        if parts == ["dev", "send-delay"]:
+            STATE.send_delay_ms = int(body.get("ms", 0))
+            return self.send_json(200, {})
         if parts == ["dev", "pictures"]:
             return self.plant_pictures(body.get("conversationId") or "thread_demo_main")
         if parts == ["dev", "many-waiting"]:
@@ -1142,6 +1148,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_message(self, cid, body):
         client_id, text = body.get("clientId"), (body.get("text") or "").strip()
+        delay, STATE.send_delay_ms = STATE.send_delay_ms, 0
+        if delay:
+            time.sleep(delay / 1000)
         images = body.get("images")
         if images is not None:
             # Like the gateway: 1 to 4 JPEG or PNG pictures, base64.

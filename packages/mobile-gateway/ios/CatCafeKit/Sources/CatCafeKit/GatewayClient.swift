@@ -129,9 +129,10 @@ public final class GatewayClient: @unchecked Sendable {
         let pictures = images?.isEmpty == false ? images : nil
         let body = try encoder.encode(SendMessageRequest(clientId: clientId, text: text, draftRevision: draftRevision, expectTo: expectTo,
                                                          retry: retry ? true : nil, images: pictures))
-        // Pictures are megabytes over home Wi-Fi; the host also has to store them before it answers.
+        // Pictures are megabytes over home Wi-Fi; the host also has to store them before it answers. Not 60: that is
+        // URLRequest's default, which URLSession takes as unset and replaces with the session's 10 seconds.
         let (data, _) = try await perform("POST", path: ["v1", "conversations", id, "messages"], body: body,
-                                          timeout: pictures == nil ? 10 : 60)
+                                          timeout: pictures == nil ? 10 : 90)
         return try decode(SendMessageResponse.self, data)
     }
 
@@ -246,11 +247,26 @@ public final class GatewayClient: @unchecked Sendable {
 
     /// Fetches a gateway-relative resource such as `avatarUrl` (`/v1/avatars/opus55`).
     public func resource(_ relativePath: String) async throws -> Data {
+        let (segments, query) = Self.split(relativePath)
+        let (data, _) = try await perform("GET", path: segments, query: query)
+        return data
+    }
+
+    /// A message picture (an `images` item's `src`, `/v1/media?u=…`, used as given), and whether it may be kept:
+    /// only when the gateway's `Cache-Control` gives it a `max-age` (a picture that never changes).
+    public func media(_ src: String) async throws -> MediaCache.Media {
+        let (segments, query) = Self.split(src)
+        let (data, response) = try await perform("GET", path: segments, query: query)
+        let cache = (response.value(forHTTPHeaderField: "Cache-Control") ?? "").lowercased()
+        let lasting = cache.contains("max-age=") && !cache.contains("no-cache") && !cache.contains("no-store")
+        return MediaCache.Media(data: data, lasting: lasting)
+    }
+
+    private static func split(_ relativePath: String) -> (path: [String], query: [URLQueryItem]) {
         let parts = relativePath.split(separator: "?", maxSplits: 1)
         let segments = parts[0].split(separator: "/").map { $0.removingPercentEncoding ?? String($0) }
         let query = parts.count > 1 ? URLComponents(string: "?\(parts[1])")?.queryItems ?? [] : []
-        let (data, _) = try await perform("GET", path: segments, query: query)
-        return data
+        return (segments, query)
     }
 
     // MARK: Events

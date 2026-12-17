@@ -20,6 +20,9 @@ struct ComposerBar: View {
     var onSend: () -> Void
 
     @State private var picked: [PhotosPickerItem] = []
+    @State private var pickerOpen = false
+    /// How many the picker lets him pick, fixed when it opened.
+    @State private var pickerRoom = 1
     /// Picked pictures still being made ready to send.
     @State private var preparing = 0
 
@@ -27,14 +30,24 @@ struct ComposerBar: View {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pictures.isEmpty
     }
 
+    /// Pictures past what one message takes (some came back while others were picked).
+    private var surplus: Int { max(0, pictures.count - ComposerPicture.maxCount) }
+
     private var canSend: Bool {
-        !offline && hasContent && routing != .checking && preparing == 0
+        !offline && hasContent && routing != .checking && preparing == 0 && surplus == 0
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let routing, !offline, hasContent { routingLine(routing) }
             if !pictures.isEmpty || preparing > 0 { pictureStrip }
+            if surplus > 0 {
+                Text("一条最多 \(ComposerPicture.maxCount) 张，先去掉 \(surplus) 张再发")
+                    .font(Fonts.meta)
+                    .foregroundStyle(Palette.warningText)
+                    .padding(.leading, 8)
+                    .accessibilityIdentifier("composerTooManyPictures")
+            }
             HStack(alignment: .bottom, spacing: 8) {
                 if onPick != nil { photoButton }
                 TextField(placeholder, text: $text, axis: .vertical)
@@ -82,10 +95,14 @@ struct ComposerBar: View {
         onSend()
     }
 
-    /// Opens Photos (screenshots are there too); up to four pictures a message.
+    /// Opens Photos (screenshots are there too); up to four pictures a message. How many it lets him pick is fixed
+    /// when it opens: a send given back meanwhile does not change it under his fingers, and what he picked is all kept.
     private var photoButton: some View {
-        let room = ComposerPicture.maxCount - pictures.count - preparing
-        return PhotosPicker(selection: $picked, maxSelectionCount: max(1, room), selectionBehavior: .ordered, matching: .images) {
+        let room = max(0, ComposerPicture.maxCount - pictures.count - preparing)
+        return Button {
+            pickerRoom = room
+            pickerOpen = true
+        } label: {
             Image(systemName: "photo")
                 .font(.system(size: 17, weight: .regular))
                 .foregroundStyle(room > 0 ? Palette.body : Palette.faint)
@@ -96,13 +113,14 @@ struct ComposerBar: View {
         .disabled(room <= 0)
         .accessibilityLabel("从相册选图")
         .accessibilityIdentifier("composerPhotos")
+        .photosPicker(isPresented: $pickerOpen, selection: $picked, maxSelectionCount: max(1, pickerRoom),
+                      selectionBehavior: .ordered, matching: .images)
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
             picked = []
-            let taken = Array(items.prefix(max(0, room)))
-            preparing += taken.count
+            preparing += items.count
             Task {
-                for item in taken {
+                for item in items {
                     if let data = try? await item.loadTransferable(type: Data.self),
                        let picture = await ComposerPicture.prepare(data) {
                         onPick?(picture)
@@ -123,6 +141,7 @@ struct ComposerBar: View {
                         .frame(width: 60, height: 60)
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.hairline))
+                        .accessibilityIdentifier("composerPicture")
                         .overlay(alignment: .topTrailing) {
                             Button {
                                 onRemovePicture?(picture.id)
@@ -137,7 +156,6 @@ struct ComposerBar: View {
                             .accessibilityLabel("不发这张")
                             .accessibilityIdentifier("composerRemovePicture")
                         }
-                        .accessibilityIdentifier("composerPicture")
                 }
                 ForEach(0..<preparing, id: \.self) { _ in
                     RoundedRectangle(cornerRadius: 10, style: .continuous)

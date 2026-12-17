@@ -57,20 +57,7 @@ final class PictureFlowTests: XCTestCase {
         let before = mock.lastSeq()
         let pictures = app.buttons.matching(identifier: "picture")
         let shown = pictures.count
-        app.buttons["composerPhotos"].tap()
-        // The system's picker: tap a photo, then confirm.
-        let picker = app.images.firstMatch
-        must(picker, 15)
-        sleep(2)
-        shot("p04-photos")
-        // Its cells change while it loads, so tap where the grid is: a photo whether or not its privacy note shows.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.17, dy: 0.45)).tap()
-        let confirm = app.buttons.matching(NSPredicate(format: "label IN %@", ["Add", "添加", "完成", "Done"])).firstMatch
-        if confirm.waitForExistence(timeout: 3) {
-            confirm.tap()
-        } else {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.905, dy: 0.165)).tap()
-        }
+        pickPhotos(1, shotName: "p04-photos")
         must(element("composerPicture"), 15)
         sleep(1)
         shot("p05-composer-picture")
@@ -85,6 +72,72 @@ final class PictureFlowTests: XCTestCase {
         let images = try XCTUnwrap(body["images"] as? [[String: Any]], "the send carries the picture")
         XCTAssertEqual(images.count, 1)
         XCTAssertEqual(images.first?["type"] as? String, "image/jpeg")
+
+        // 4. A send that does not go gives its pictures back, and none picked meanwhile is lost: the first three
+        // are on their way (the mock answers late, then "the cats changed"), three more are picked, six come back.
+        let composerPictures = app.descendants(matching: .any).matching(identifier: "composerPicture")
+        _ = mock.call("POST", "/dev/send-delay", body: ["ms": 15000])
+        _ = mock.call("POST", "/dev/reroute")
+        pickPhotos(3)
+        waitCount(composerPictures, 3, timeout: 15)
+        tapSend()
+        waitCount(composerPictures, 0)
+        pickPhotos(3)
+        // Whichever lands first (the new three or the three given back), none is lost: six in the end.
+        waitCount(composerPictures, 6, timeout: 30)
+        must(element("composerTooManyPictures"), 5)
+        XCTAssertFalse(app.buttons["composerSend"].isEnabled, "six do not go as one message")
+        sleep(1)
+        shot("p07-six-back")
+        app.buttons.matching(identifier: "composerRemovePicture").firstMatch.tap()
+        app.buttons.matching(identifier: "composerRemovePicture").firstMatch.tap()
+        waitCount(composerPictures, 4)
+        XCTAssertFalse(element("composerTooManyPictures").exists)
+
+        // 5. The app is closed and opened again: the four are still there, and go as one message.
+        app.terminate()
+        app.launch()
+        must(element("star-\(main)"), 20)
+        element("star-\(main)").tap()
+        waitCount(composerPictures, 4, timeout: 15)
+        sleep(1)
+        shot("p08-after-relaunch")
+        let beforeLast = mock.lastSeq()
+        tapSend()
+        waitCount(composerPictures, 0)
+        var lastSends: [MockGateway.Request] = []
+        for _ in 0..<20 where lastSends.isEmpty {
+            lastSends = mock.requests(since: beforeLast).filter { $0.method == "POST" && $0.path == "/v1/conversations/\(main)/messages" }
+            if lastSends.isEmpty { sleep(1) }
+        }
+        let lastImages = try XCTUnwrap(lastSends.first?.body?["images"] as? [[String: Any]])
+        XCTAssertEqual(lastImages.count, 4, "the four kept across the relaunch")
+    }
+
+    /// Opens Photos from the composer, taps `count` photos and confirms. The picker's cells change while it loads,
+    /// so it taps where the grid is: photos whether or not its privacy note shows.
+    private func pickPhotos(_ count: Int, shotName: String? = nil) {
+        app.buttons["composerPhotos"].tap()
+        must(app.images.firstMatch, 15)
+        sleep(2)
+        if let shotName { shot(shotName) }
+        for x in [0.17, 0.5, 0.83].prefix(count) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.45)).tap()
+        }
+        let confirm = app.buttons.matching(NSPredicate(format: "label IN %@", ["Add", "添加", "完成", "Done"])).firstMatch
+        if confirm.waitForExistence(timeout: 3) {
+            confirm.tap()
+        } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.905, dy: 0.165)).tap()
+        }
+    }
+
+    private func waitCount(_ query: XCUIElementQuery, _ count: Int, timeout: TimeInterval = 10,
+                           file: StaticString = #filePath, line: UInt = #line) {
+        let reached = expectation(for: NSPredicate(format: "count == %d", count), evaluatedWith: query)
+        let result = XCTWaiter.wait(for: [reached], timeout: timeout)
+        if result != .completed { shot("fail-expected-\(count)-saw-\(query.count)") }
+        XCTAssertEqual(result, .completed, "expected \(count) of \(query)", file: file, line: line)
     }
 
     // MARK: Helpers

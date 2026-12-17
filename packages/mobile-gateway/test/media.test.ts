@@ -25,7 +25,7 @@ test('pictures need a paired device key: the phone\'s and the watch\'s both work
   assert.ok(Buffer.from(fromWatch.body).equals(PNG));
 });
 
-test('a picture comes as the host gave it: its type and length, kept privately for a day', async (t) => {
+test('a picture comes as the host gave it: its type and length; one that never changes is kept for a day, a workspace file is checked again', async (t) => {
   const g = await bootAsk();
   t.after(g.close);
   const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
@@ -35,10 +35,11 @@ test('a picture comes as the host gave it: its type and length, kept privately f
     [raw, { type: 'image/jpeg', body: JPEG, noLength: true }],
     [WORK, { type: 'image/webp', body: PNG }],
   ]);
-  for (const [path, type, body] of [['/uploads/demo-1.png', 'image/png', PNG], [raw, 'image/jpeg', JPEG], [WORK, 'image/webp', PNG]] as const) {
+  const day = 'private, max-age=86400';
+  for (const [path, type, body, cache] of [['/uploads/demo-1.png', 'image/png', PNG, day], [raw, 'image/jpeg', JPEG, 'private, no-cache'], [WORK, 'image/webp', PNG, day]] as const) {
     const res = await call(g.port, 'GET', media(path), { key: g.key });
     assert.equal(res.status, 200, path);
-    assert.deepEqual([res.headers['content-type'], res.headers['content-length'], res.headers['cache-control']], [type, String(body.length), 'private, max-age=86400'], path);
+    assert.deepEqual([res.headers['content-type'], res.headers['content-length'], res.headers['cache-control']], [type, String(body.length), cache], path);
     assert.ok(Buffer.from(res.body).equals(body), path);
   }
   assert.deepEqual(g.upstream.mediaReads, ['/uploads/demo-1.png', raw, WORK], 'asked of the host exactly as named, with the owner session');

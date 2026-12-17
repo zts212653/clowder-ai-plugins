@@ -1,12 +1,12 @@
 import CatCafeKit
-import CryptoKit
 import Foundation
 import ImageIO
 import Observation
 import UIKit
 
-/// Pictures in messages come from the gateway (`/v1/media?u=…`, read with the device key), so they are
-/// fetched through the pinned client: kept small in memory for the timeline, whole on disk for the viewer.
+/// Pictures in messages come from the gateway (`/v1/media?u=…`, read with the device key). Their bytes go through
+/// `MediaCache` (kept on disk only when the gateway says they never change); here they are decoded small for the
+/// timeline, larger for the viewer.
 @MainActor
 @Observable
 final class PictureCache {
@@ -18,11 +18,19 @@ final class PictureCache {
         case notPicture
     }
 
-    @ObservationIgnored var client: GatewayClient?
+    /// The gateway pictures are read from. Setting it (paired elsewhere, unpaired) drops what was on its way.
+    @ObservationIgnored var client: GatewayClient? {
+        didSet {
+            let client = client
+            bytes.connect(client.map { client in { src in try await client.media(src) } })
+        }
+    }
     private(set) var states: [String: State] = [:]
     /// Timeline pictures in memory, oldest first; the oldest are let go past `memoryLimit`.
     @ObservationIgnored private var order: [String] = []
-    @ObservationIgnored private let disk = DiskStore(folder: "CatCafePictures")
+    /// Pictures that can change being read again now (one read at a time each).
+    @ObservationIgnored private var rechecking: Set<String> = []
+    @ObservationIgnored private let bytes: MediaCache
 
     private static let memoryLimit = 60
     private static let diskLimit = 400
@@ -32,35 +40,47 @@ final class PictureCache {
     static let viewerPixels: CGFloat = 3000
 
     init() {
+        let disk = DiskStore(folder: "CatCafePictures")
+        bytes = MediaCache(disk: disk)
         let directory = disk.directory
         Task.detached(priority: .background) { Self.prune(directory, keeping: Self.diskLimit) }
     }
 
     func state(for src: String) -> State? { states[src] }
 
-    /// `again`: try a picture that failed before (the owner tapped it).
+    /// Shows a picture: read once, or again when it can change and was read a while ago (the old one stays
+    /// meanwhile). `again`: try a picture that failed before (the owner tapped it).
     func load(_ src: String, again: Bool = false) async {
         switch states[src] {
-        case .loading?, .loaded?, .notPicture?: return
-        case .failed?: guard again else { return }
-        case nil: break
+        case .loading?, .notPicture?:
+            return
+        case .loaded?:
+            guard bytes.isStale(src), !rechecking.contains(src) else { return }
+            rechecking.insert(src)
+        case .failed?:
+            guard again else { return }
+            states[src] = .loading
+        case nil:
+            states[src] = .loading
         }
-        states[src] = .loading
-        let image: UIImage
+        defer { rechecking.remove(src) }
+        let asked = bytes.generation
+        let outcome: State
         do {
-            guard let decoded = await Self.decode(try await data(src), maxPixels: Self.timelinePixels) else {
-                states[src] = .failed
-                return
-            }
-            image = decoded
+            // Nil: cleared or another gateway meanwhile, and the bytes were dropped.
+            guard let data = try await bytes.data(src) else { return }
+            outcome = await Self.decode(data, maxPixels: Self.timelinePixels).map(State.loaded) ?? .failed
         } catch GatewayError.http(415, _, _) {
-            states[src] = .notPicture
-            return
+            outcome = .notPicture
         } catch {
-            states[src] = .failed
-            return
+            outcome = .failed
         }
-        states[src] = .loaded(image)
+        // Unpaired or paired elsewhere since it was asked for: what it brought is not shown.
+        guard asked == bytes.generation else { return }
+        // A recheck that failed leaves the picture shown.
+        if case .failed = outcome, case .loaded? = states[src] { return }
+        states[src] = outcome
+        guard case .loaded = outcome else { return }
         order.removeAll { $0 == src }
         order.append(src)
         while order.count > Self.memoryLimit { states[order.removeFirst()] = nil }
@@ -68,29 +88,16 @@ final class PictureCache {
 
     /// The picture for the viewer, larger than the timeline's.
     func viewerImage(_ src: String) async -> UIImage? {
-        guard let data = try? await data(src) else { return nil }
+        guard let data = try? await bytes.data(src) else { return nil }
         return await Self.decode(data, maxPixels: Self.viewerPixels)
     }
 
+    /// Forgets every picture, in memory and on disk; answers on their way are dropped.
     func clear() {
         states = [:]
         order = []
-        disk.removeAll()
-    }
-
-    /// From disk when it was fetched before (uploads never change), else from the gateway.
-    private func data(_ src: String) async throws -> Data {
-        let key = Self.key(src)
-        if let data = disk.read(key: key) { return data }
-        guard let client else { throw GatewayError.notPaired }
-        let data = try await client.resource(src)
-        guard !data.isEmpty else { throw GatewayError.decoding("an empty picture") }
-        disk.write(data, key: key)
-        return data
-    }
-
-    private static func key(_ src: String) -> String {
-        SHA256.hash(data: Data(src.utf8)).map { String(format: "%02x", $0) }.joined()
+        rechecking = []
+        bytes.clear()
     }
 
     /// Keeps the newest files on disk.
