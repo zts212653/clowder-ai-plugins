@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/connector-feishu",
-  "version": "0.1.0-alpha.9",
+  "version": "0.1.0-alpha.10",
   "description": "Feishu and Lark enterprise messaging connector for Clowder AI hosts",
   "license": "MIT",
   "type": "module",

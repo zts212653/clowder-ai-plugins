@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/enterprise-workflow",
-  "version": "0.1.0-alpha.5",
+  "version": "0.1.0-alpha.6",
   "description": "WeCom and Lark enterprise workflow tools for Clowder AI hosts",
   "license": "MIT",
   "type": "module",

@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/connector-wecom-bot",
-  "version": "0.1.0-alpha.8",
+  "version": "0.1.0-alpha.9",
   "description": "WeCom intelligent-bot messaging connector for Clowder AI hosts",
   "license": "MIT",
   "type": "module",

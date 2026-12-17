@@ -1,5 +1,5 @@
 pluginId: official.connector.feishu
-version: 0.1.0-alpha.9
+version: 0.1.0-alpha.10
 contractVersion: 0.2.0
 name: Feishu / Lark Connector
 description:

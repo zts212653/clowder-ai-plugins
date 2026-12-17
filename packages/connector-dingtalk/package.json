@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/connector-dingtalk",
-  "version": "0.1.0-alpha.8",
+  "version": "0.1.0-alpha.9",
   "description": "DingTalk enterprise messaging connector for Clowder AI hosts",
   "license": "MIT",
   "type": "module",
