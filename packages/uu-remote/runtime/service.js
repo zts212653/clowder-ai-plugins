@@ -1,7 +1,7 @@
 import { decideHubApproval, listPendingDecisions, resolveUserMention, respondRuntimeInteraction } from './decisions.js';
 import { createDisplayProbe } from './display-probe.js';
 import { focusClowderWindow, maximizeClowderWindow } from './window-focus.js';
-import { readPushConfig } from './notifier.js';
+import { readPushConfig, readPushConfigFromValues } from './notifier.js';
 import {
   confirmWeixinReminderTest,
   deliverWechatPersonalNotice,
@@ -490,7 +490,7 @@ export class RemoteWorkspaceService {
 
   /** Public connector state and the exact binding stored in our own config. */
   async wechatPersonalOverview(options = {}) {
-    const config = await readPushConfig(this.host);
+    const { config, editFence } = await this.#readOwnConfig();
     let timingKnown = options.timingKnown;
     if (typeof timingKnown !== 'boolean') {
       if (config.timing === 'always') {
@@ -504,15 +504,17 @@ export class RemoteWorkspaceService {
         }
       }
     }
-    return readWechatPersonalOverview(this.upstream, {
-      config,
-      timingKnown,
-    });
+    const overview = await readWechatPersonalOverview(this.upstream, { config, timingKnown });
+    return { ...overview, editFence };
   }
 
   /** Deliver one already-redacted reminder through the connector's exact target. */
   async deliverWechatNotice(payload, options = {}) {
     const config = await readPushConfig(this.host);
+    if (!options.targetRef || !options.generation || config.channel !== 'wechat-personal' ||
+        config.targetRef !== options.targetRef || config.generation !== options.generation) {
+      return { sent: false, state: 'binding_changed' };
+    }
     return deliverWechatPersonalNotice({
       upstream: this.upstream,
       config,
@@ -582,26 +584,27 @@ export class RemoteWorkspaceService {
     const plugin = detail?.plugin;
     const revision = plugin && Number.isInteger(plugin.lifecycleRevision) ? plugin.lifecycleRevision : null;
     if (!Number.isInteger(revision)) throw new Error('无法读取设置版本，请稍后重试');
-    return { revision, values: readPluginConfigValues(detail) };
+    if (!Array.isArray(plugin.configFields)) throw new Error('无法读取设置，请稍后重试');
+    const values = readPluginConfigValues(detail);
+    const config = readPushConfigFromValues(values);
+    const { channel, targetRef, generation } = config;
+    return { revision, values, config, editFence: { revision, channel, targetRef, generation } };
   }
 
-  async #readBackOwnConfig(updates) {
-    for (let attempt = 0; attempt < 6; attempt += 1) {
+  async #readBackOwnConfig(updates, revision, attempts = 6) {
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
       if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 250));
-      let values = {};
       try {
-        values = (await this.#readOwnConfig()).values;
+        const detail = await this.#readOwnConfig();
+        if (detail.revision !== revision) continue;
+        const matches = (values) => updates.every(({ key, value }) => String(values[key]) === String(value));
+        if (!matches(detail.values)) continue;
+        // Never combine different fields from the persisted and live snapshots.
+        const live = await Promise.all(updates.map(async ({ key }) => [key, await this.host.config.get(key)]));
+        if (matches(Object.fromEntries(live)) && (await this.#readOwnConfig()).revision === revision) return true;
       } catch {
-        /* fall through to this process's live config below */
+        // One unreadable snapshot cannot establish success.
       }
-      for (const update of updates) {
-        if (String(values[update.key] ?? '') !== String(update.value ?? '')) {
-          const live = await this.host.config.get(update.key).catch(() => undefined);
-          if (String(live ?? '') !== String(update.value ?? '')) continue;
-        }
-        values[update.key] = update.value;
-      }
-      if (updates.every((update) => String(values[update.key] ?? '') === String(update.value ?? ''))) return true;
     }
     return false;
   }
@@ -611,18 +614,22 @@ export class RemoteWorkspaceService {
    * back. A submitted write whose result cannot be verified is "pending", not
    * success and not a rollback.
    */
-  async #commitWechatConfig(updates, { verifyActive = false, targetRef = '' } = {}) {
+  async #commitWechatConfig(updates, editFence, { enable = false } = {}) {
     let detail;
     try {
       detail = await this.#readOwnConfig();
     } catch {
       return { state: 'failed', message: '保存前无法读取设置版本，请稍后重试。' };
     }
+    if (!editFence || Object.entries(detail.editFence).some(([k, v]) => editFence[k] !== v) ||
+        (!enable && detail.config.channel !== 'wechat-personal')) {
+      return { state: 'conflict', message: '设置已在别处修改。请刷新当前设置后再操作。' };
+    }
     try {
       await this.upstream.json(
         'POST',
         `/api/plugin-manager/plugins/${UU_REMOTE_PLUGIN_ID}/contributions/configuration`,
-        { expectedRevision: detail.revision, updates },
+        { expectedRevision: editFence.revision, updates },
       );
     } catch (error) {
       const status = Number(error?.status ?? 0);
@@ -634,15 +641,25 @@ export class RemoteWorkspaceService {
       }
       return { state: 'pending', message: '保存请求已发出，但还没有确认结果。正在重新读取设置…' };
     }
-    const matched = await this.#readBackOwnConfig(updates);
+    const revision = editFence.revision + 1;
+    const expected = readPushConfigFromValues({ ...detail.values, ...Object.fromEntries(updates.map(u => [u.key, u.value])) });
+    const matched = await this.#readBackOwnConfig([
+      ...updates,
+      ...(!enable && expected.channel === 'wechat-personal' ? [
+        { key: 'pushChannel', value: expected.channel },
+        { key: 'wechatTargetRef', value: expected.targetRef },
+        { key: 'wechatTargetGeneration', value: expected.generation },
+      ] : []),
+    ], revision);
     if (!matched) {
       return { state: 'pending', message: '保存请求已提交，但还没有读到新的设置。可以重新检查保存结果。' };
     }
-    if (verifyActive) {
+    if (expected.channel === 'wechat-personal') {
       for (let attempt = 0; attempt < 5; attempt += 1) {
         if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 300));
         const overview = await this.wechatPersonalOverview().catch(() => null);
-        if (overview?.ready && (!targetRef || overview.binding.targetRef === targetRef)) {
+        if (overview?.ready && overview.editFence.revision === revision &&
+            overview.binding.targetRef === expected.targetRef && overview.binding.generation === expected.generation) {
           return { state: 'saved', binding: overview.binding, overview };
         }
       }
@@ -662,10 +679,7 @@ export class RemoteWorkspaceService {
       mentions: config.notifyMentions,
       done: config.notifyDone,
     });
-    const result = await this.#commitWechatConfig(this.#wechatPreferenceUpdates(preferences));
-    if (result.state !== 'saved') return result;
-    const overview = await this.wechatPersonalOverview().catch(() => null);
-    return { ...result, binding: overview?.binding ?? null };
+    return this.#commitWechatConfig(this.#wechatPreferenceUpdates(preferences), input.editFence);
   }
 
   async confirmWechatReminder(input = {}) {
@@ -700,14 +714,14 @@ export class RemoteWorkspaceService {
         { key: 'wechatTargetLabel', value: confirmed.label || '微信私聊' },
         ...this.#wechatPreferenceUpdates(preferences),
       ];
-      return await this.#commitWechatConfig(updates, { verifyActive: true, targetRef });
+      return await this.#commitWechatConfig(updates, input.editFence, { enable: true });
     } catch (error) {
       return { state: 'failed', message: error instanceof Error ? error.message : '保存设置失败，请重试。' };
     }
   }
 
-  async disableWechatReminder() {
-    return this.#commitWechatConfig([{ key: 'pushChannel', value: 'off' }]);
+  async disableWechatReminder(input = {}) {
+    return this.#commitWechatConfig([{ key: 'pushChannel', value: 'off' }], input.editFence);
   }
 
   async recheckWechatSave(input = {}) {
@@ -720,19 +734,25 @@ export class RemoteWorkspaceService {
       return { state: 'pending', message: '暂时无法读取保存结果，请稍后重试。' };
     }
     const expected = input.expectedPreferences;
-    const preferencesMatch =
-      !expected ||
-      typeof expected !== 'object' ||
+    const preferencesMatch = expected && typeof expected === 'object' &&
       (overview.preferences.timing === (expected.timing === 'always' ? 'always' : 'leaving') &&
         overview.preferences.confirmations === (expected.confirmations !== false) &&
         overview.preferences.mentions === (expected.mentions !== false) &&
         overview.preferences.done === (expected.done !== false));
-    const stored =
-      expect === 'off'
-        ? !overview.inUse
-        : overview.inUse &&
-          (!targetRef || overview.binding.targetRef === targetRef) &&
-          preferencesMatch;
+    const fence = overview.editFence;
+    const versionMatches = Number.isInteger(input.editFence?.revision) && fence?.revision === input.editFence.revision + 1;
+    const matches = versionMatches && (expect === 'off'
+      ? fence.channel === 'off' && fence.targetRef === input.editFence.targetRef && fence.generation === input.editFence.generation
+      : overview.ready && overview.binding.state === 'active' && Boolean(targetRef && input.generation) &&
+        overview.binding.targetRef === targetRef && overview.binding.generation === input.generation && preferencesMatch);
+    const stored = matches && await this.#readBackOwnConfig(expect === 'off'
+      ? [{ key: 'pushChannel', value: 'off' }]
+      : [
+          { key: 'pushChannel', value: 'wechat-personal' },
+          { key: 'wechatTargetRef', value: targetRef },
+          { key: 'wechatTargetGeneration', value: input.generation },
+          ...this.#wechatPreferenceUpdates(overview.preferences),
+        ], fence.revision, 1);
     return {
       state: stored ? 'saved' : 'pending',
       binding: overview.binding,

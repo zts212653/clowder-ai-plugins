@@ -1329,6 +1329,7 @@ test('official.uu-remote onboarding RPC detects UU, launches the client, and tes
     assert.equal(config.get('wechatThread'), undefined);
 
     const confirmed = await rpc('onboarding-wechat-confirm', {
+      editFence: inspect.body.result.editFence,
       testId: testPush.body.result.testId,
       targetRef: target.targetRef,
       generation: target.generation,
@@ -1358,7 +1359,9 @@ test('official.uu-remote onboarding RPC detects UU, launches the client, and tes
     assert.equal(wechatMessages.length, 0);
 
     upstreamMock.behavior.configWriteMode = 'ignore';
+    const editFence = savedStatus.body.result.wechatPersonal.editFence;
     const pendingSave = await rpc('onboarding-wechat-save-preferences', {
+      editFence,
       timing: 'always',
       confirmations: true,
       mentions: false,
@@ -1368,6 +1371,8 @@ test('official.uu-remote onboarding RPC detects UU, launches the client, and tes
     assert.equal(pendingSave.body.result.state, 'pending', 'a write without readback is not success');
     assert.equal(config.get('pushTiming'), 'leaving', 'pending save performed no optimistic write locally');
     const pendingCheck = await rpc('onboarding-wechat-recheck-save', {
+      editFence,
+      generation: target.generation,
       targetRef: target.targetRef,
       expect: 'on',
       expectedPreferences: { timing: 'always', confirmations: true, mentions: false, done: true },
@@ -1380,6 +1385,7 @@ test('official.uu-remote onboarding RPC detects UU, launches the client, and tes
 
     upstreamMock.behavior.configWriteMode = 'conflict';
     const conflictSave = await rpc('onboarding-wechat-save-preferences', {
+      editFence,
       timing: 'always',
       confirmations: true,
       mentions: false,
@@ -1390,12 +1396,25 @@ test('official.uu-remote onboarding RPC detects UU, launches the client, and tes
 
     upstreamMock.behavior.configWriteMode = 'apply';
     const retriedSave = await rpc('onboarding-wechat-save-preferences', {
+      editFence,
       timing: 'always',
       confirmations: true,
       mentions: false,
       done: true,
     });
     assert.equal(retriedSave.body.result.state, 'saved');
+    const checked = await rpc('onboarding-wechat-recheck-save', {
+      editFence, targetRef: target.targetRef, generation: target.generation, expect: 'on',
+      expectedPreferences: { timing: 'always', confirmations: true, mentions: false, done: true },
+    });
+    assert.equal(checked.body.result.state, 'saved');
+    const staleClose = await rpc('onboarding-wechat-disable', { editFence });
+    assert.equal(staleClose.body.result.state, 'conflict');
+    assert.equal(config.get('pushChannel'), 'wechat-personal');
+    const latest = checked.body.result.overview.editFence;
+    const closed = await rpc('onboarding-wechat-disable', { editFence: latest });
+    assert.equal(closed.body.result.state, 'saved');
+    assert.equal(config.get('pushChannel'), 'off');
     assert.equal(config.get('pushTiming'), 'always');
     assert.equal(config.get('pushOnMentions'), 'false');
   } finally {

@@ -89,8 +89,11 @@ export function readPushConfigFromValues(values, secret) {
   const channel = CHANNELS.has(rawChannel) ? rawChannel : 'off';
   const pushEvents = text(values?.pushEvents) || 'decisions_and_done';
   const legacyAllowsDone = pushEvents !== 'decisions_only';
-  const readBoolean = (key, fallback) =>
-    typeof values?.[key] === 'boolean' ? values[key] : fallback;
+  const readBoolean = (key, fallback) => {
+    const value = values?.[key];
+    if (value === 'true' || value === 'false') return value === 'true';
+    return typeof value === 'boolean' ? value : fallback;
+  };
   return {
     channel,
     target: text(values?.pushTarget),
@@ -442,14 +445,16 @@ export class PushMonitor {
     return this.service.snapshotForPush();
   }
 
-  async #notify(payload, requestId) {
-    if (!this.config || this.config.channel === 'off') return false;
+  async #notify(payload, requestId, origin) {
+    if (!origin || origin !== this.config || origin.channel === 'off') return false;
     try {
       if (this.config.channel === 'wechat-personal') {
         if (typeof this.service?.deliverWechatNotice !== 'function') {
           throw new Error('微信个人连接器发送器不可用');
         }
-        const delivery = await this.service.deliverWechatNotice(payload, { requestId });
+        const delivery = await this.service.deliverWechatNotice(payload, {
+          requestId, targetRef: origin.targetRef, generation: origin.generation,
+        });
         return delivery?.sent === true;
       }
       await deliverPush(this.config, payload, this.fetchImpl);
@@ -498,7 +503,9 @@ export class PushMonitor {
     if (this.running) return;
     this.running = true;
     try {
+      const origin = this.config;
       const snapshot = await this.#snapshot();
+      if (origin !== this.config) return;
       const decisions = Array.isArray(snapshot?.decisions) ? snapshot.decisions : [];
       const active = Array.isArray(snapshot?.activeExecutions) ? snapshot.activeExecutions : [];
       const now = this.now();
@@ -527,12 +534,15 @@ export class PushMonitor {
           await this.#notify(
             buildDecisionPayload(wanted),
             this.#requestId('decision', wanted.map((decision) => String(decision.id)).sort()),
+            origin,
           );
         }
       }
 
+      if (origin !== this.config) return;
       if (this.config?.notifyDone !== false && this.config?.pushEvents === 'decisions_and_single_done') {
-        await this.#flushFinishedRuns(active, now);
+        await this.#flushFinishedRuns(active, now, origin);
+        if (origin !== this.config) return;
       }
       this.#trackRuns(active, now);
 
@@ -574,6 +584,7 @@ export class PushMonitor {
               threadTitle: this.busyMeta.threadTitle,
             }),
             this.#requestId('done', [String(this.busyRunStartedAt), ...threadKeys].sort()),
+            origin,
           );
           if (delivered) {
             for (const key of threadKeys) this.lastDonePushAt.set(key, now);
@@ -624,10 +635,11 @@ export class PushMonitor {
     }
   }
 
-  async #flushFinishedRuns(active, now) {
+  async #flushFinishedRuns(active, now, origin) {
     if (this.config?.notifyDone === false) return;
     const current = new Set(active.map((execution) => this.#runKey(execution)).filter(Boolean));
     for (const [key, tracked] of [...this.runs]) {
+      if (origin !== this.config) return;
       if (current.has(key)) continue;
       this.runs.delete(key);
       if (now - tracked.startedAt < MIN_DONE_BUSY_MS) continue;
@@ -643,6 +655,7 @@ export class PushMonitor {
           threadTitle: tracked.threadTitle,
         }),
         this.#requestId('done', [key, String(tracked.startedAt)]),
+        origin,
       );
       if (delivered) this.lastDonePushAt.set(threadKey, now);
     }

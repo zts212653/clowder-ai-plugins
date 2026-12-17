@@ -222,7 +222,7 @@ let sessionSettler = null;
             if (op === 'onboarding-wechat-test-status') return service.checkWechatTest(payload);
             if (op === 'onboarding-wechat-confirm') return service.confirmWechatReminder(payload);
             if (op === 'onboarding-wechat-save-preferences') return service.saveWechatPreferences(payload);
-            if (op === 'onboarding-wechat-disable') return service.disableWechatReminder();
+            if (op === 'onboarding-wechat-disable') return service.disableWechatReminder(payload);
             if (op === 'onboarding-wechat-recheck-save') return service.recheckWechatSave(payload);
             if (op === 'onboarding-test-current') {
               return { message: await sendTestPush(host, options.fetchImpl) };
