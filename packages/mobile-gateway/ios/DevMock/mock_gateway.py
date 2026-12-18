@@ -76,6 +76,8 @@ Dev-only endpoints (no device key; for the UI test and for poking by hand):
   "push", its first home goes out as an event at once.
 - POST /dev/phone-storage {"writable": bool}: the app's folder for this Mac on the simulator (--sim) made
   read-only, as if the phone had no room, or writable again (also when the mock stops).
+- GET /dev/outbox?conversationId=<id> & POST /dev/outbox {"conversationId", "messages"}: reads or seeds the
+  app's outbox file for that conversation on the simulator (--sim).
 - POST /dev/forget-phone: the Mac no longer knows the phone: its key answers 401 device_unknown until it
   pairs again.
 """
@@ -822,6 +824,21 @@ class Handler(BaseHTTPRequestHandler):
         STATE.locked_folder = None if writable else folder
         return self.send_json(200, {"writable": writable})
 
+    def phone_outbox(self, cid, messages=None):
+        folder = phone_folder()
+        if folder is None or not os.path.isdir(folder):
+            return self.error(409, "no_phone_folder", "start the mock with --sim <simulator udid>, after the app paired")
+        safe = "".join(c if (c.isalnum() or c in "-_.") else "_" for c in f"outbox-{cid}")
+        path = os.path.join(folder, safe)
+        if messages is not None:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(messages, f, ensure_ascii=False)
+            return self.send_json(200, {"written": len(messages)})
+        if not os.path.exists(path):
+            return self.send_json(200, {"messages": []})
+        with open(path, "r", encoding="utf-8") as f:
+            return self.send_json(200, {"messages": json.load(f)})
+
     def authorized(self):
         if self.headers.get("Authorization") != f"Bearer {STATE.device_key}":
             self.error(401, "device_unknown", "这台手机没有配对")
@@ -840,6 +857,8 @@ class Handler(BaseHTTPRequestHandler):
             since = int(query.get("since") or 0)
             with STATE.lock:
                 return self.send_json(200, {"requests": [r for r in STATE.requests if r["seq"] > since]})
+        if parts == ["dev", "outbox"]:
+            return self.phone_outbox(query.get("conversationId") or "thread_demo_main")
         STATE.log_request("GET", url.path, None)
         if not self.authorized():
             return
@@ -892,6 +911,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.desktop_draft(body)
         if parts == ["dev", "phone-storage"]:
             return self.phone_storage(bool(body.get("writable", True)))
+        if parts == ["dev", "outbox"]:
+            return self.phone_outbox(body.get("conversationId") or "thread_demo_main", body.get("messages") or [])
         if parts == ["dev", "forget-phone"]:
             STATE.device_key = "forgotten-" + secrets.token_hex(8)
             return self.send_json(200, {})

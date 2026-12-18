@@ -149,7 +149,7 @@ struct OwnerBubble: View {
         case none
         case time(EpochMs, delivered: Bool)
         case sending
-        case failed(String)
+        case failed(String, notSent: Bool = false)
     }
 
     let text: String
@@ -237,13 +237,13 @@ struct OwnerBubble: View {
             .font(Fonts.meta)
             .foregroundStyle(Palette.muted)
             .padding(.trailing, 2)
-        case .failed(let reason):
+        case .failed(let reason, let notSent):
             Button {
                 onRetry?()
             } label: {
                 HStack(spacing: 5) {
                     Circle().fill(Palette.critical).frame(width: 7, height: 7)
-                    Text("没确认送到 · 重试")
+                    Text(notSent ? "没发出去 · 重试" : "没确认送到 · 重试")
                 }
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Palette.criticalText)

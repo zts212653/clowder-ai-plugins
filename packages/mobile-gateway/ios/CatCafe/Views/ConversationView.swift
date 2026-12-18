@@ -510,7 +510,7 @@ private struct ConversationScreen: View {
         // The host has it (it may wait in the cat's queue); words are confirmed at once by their echo, pictures
         // once the host's copy of the message, pictures and all, is read back.
         case .accepted: .time(pending.createdAt, delivered: false)
-        case .failed(let reason): .failed(reason)
+        case .failed(let reason): .failed(reason, notSent: pending.transmitted == false)
         }
     }
 }

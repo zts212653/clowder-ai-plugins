@@ -452,6 +452,80 @@ final class PictureFlowTests: XCTestCase {
         shot("w03-picture-kept-after-the-mac-forgot")
     }
 
+    /// An outbox entry persisted before its first transmission (`transmitted: false`) must not be put on the wire
+    /// when the phone cannot record `transmitted: true` to disk; visible feedback says it was not sent (not the
+    /// screen-only warning for content already in the outbox), while genuinely unsaved edits still warn. Once
+    /// storage is writable again, retrying persists `transmitted: true` before the single POST with the same clientId.
+    func testUntransmittedOutboxDoesNotSendUntilMarkedTransmittedOnDisk() throws {
+        _ = try start()
+        app.terminate()
+
+        let clientId = "11111111-2222-4333-8444-555555555555"
+        let seeded = mock.call("POST", "/dev/outbox", body: [
+            "conversationId": main,
+            "messages": [[
+                "clientId": clientId,
+                "text": "示例：入队后中断未发出的消息",
+                "createdAt": Int64(Date().timeIntervalSince1970 * 1000),
+                "state": ["sending": [String: Any]()],
+                "transmitted": false,
+            ] as [String: Any]],
+        ]) as? [String: Any]
+        XCTAssertEqual(seeded?["written"] as? Int, 1, "start the mock with --sim <simulator udid>")
+
+        phoneCanWrite(false)
+        defer { phoneCanWrite(true) }
+
+        let beforeBlocked = mock.lastSeq()
+        app.launch()
+        openMain()
+        let retry = app.buttons["retryFailed"]
+        must(retry, 10)
+        XCTAssertTrue(retry.label.contains("没发出去"), "untransmitted bubble should say 没发出去: \(retry.label)")
+        retry.tap()
+        must(text(containing: "这条没发出去"), 5)
+        XCTAssertFalse(text(containing: "暂时只在屏幕上").exists,
+                       "words already in the outbox must not show the screen-only warning")
+        sleep(2)
+
+        let messagePath = "/v1/conversations/\(main)/messages"
+        let blockedPosts = mock.requests(since: beforeBlocked).filter { $0.method == "POST" && $0.path == messagePath }
+        XCTAssertEqual(blockedPosts.count, 0, "must not POST to gateway when transmitted=true cannot be written")
+        let diskWhileBlocked = (mock.call("GET", "/dev/outbox?conversationId=\(main)") as? [String: Any])?["messages"] as? [[String: Any]]
+        XCTAssertEqual(diskWhileBlocked?.first?["transmitted"] as? Bool, false, "disk outbox must stay transmitted=false")
+
+        // Genuinely unsaved screen-only content (a new draft edit while storage is read-only) still warns.
+        let composer = element("composerField")
+        must(composer, 5)
+        composer.tap()
+        composer.typeText("示例：未落盘草稿")
+        must(text(containing: "暂时只在屏幕上"), 5)
+
+        // Make storage writable again; hold the POST briefly so we can assert the disk flag while it is on the wire.
+        phoneCanWrite(true)
+        _ = mock.call("POST", "/dev/send-delay", body: ["ms": 2000])
+        let beforeAllowed = mock.lastSeq()
+        retry.tap()
+
+        var allowedPosts: [MockGateway.Request] = []
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline {
+            allowedPosts = mock.requests(since: beforeAllowed).filter { $0.method == "POST" && $0.path == messagePath }
+            if !allowedPosts.isEmpty { break }
+            usleep(100_000)
+        }
+        XCTAssertEqual(allowedPosts.count, 1, "retrying once writable must send once")
+        let diskOnWire = (mock.call("GET", "/dev/outbox?conversationId=\(main)") as? [String: Any])?["messages"] as? [[String: Any]]
+        XCTAssertEqual(diskOnWire?.first?["transmitted"] as? Bool, true,
+                       "outbox on disk must already have transmitted=true when POST reaches the gateway")
+
+        XCTAssertTrue(waitForDisappearance(retry, timeout: 10), "confirmed message clears the pending bubble")
+        let finalPosts = mock.requests(since: beforeAllowed).filter { $0.method == "POST" && $0.path == messagePath }
+        XCTAssertEqual(finalPosts.count, 1, "still only one POST after confirmation")
+        XCTAssertEqual(finalPosts.first?.body?["clientId"] as? String, clientId, "clientId must stay unchanged")
+        XCTAssertNotEqual(finalPosts.first?.body?["retry"] as? Bool, true, "first real transmission sends retry=false")
+    }
+
     private func start(environment: [String: String] = [:]) throws -> String {
         guard let link = ProcessInfo.processInfo.environment["CATCAFE_PAIR_LINK"], !link.isEmpty else {
             throw XCTSkip("Start DevMock/mock_gateway.py and pass TEST_RUNNER_CATCAFE_PAIR_LINK.")
