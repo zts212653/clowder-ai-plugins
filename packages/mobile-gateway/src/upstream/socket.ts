@@ -21,7 +21,8 @@ export interface UpstreamSocketOptions {
   readonly onEvent: (name: UpstreamEventName, payload: unknown) => void;
   /** First connect, and every reconnect after a drop (events may have been missed). */
   readonly onConnected: (reconnect: boolean) => void;
-  readonly onDisconnected: (reason: string) => void;
+  /** `frozenMs` when the process had just been frozen (the Mac slept, the loop stalled): see freeze.ts. */
+  readonly onDisconnected: (reason: string, frozenMs?: number) => void;
   readonly log: (level: 'info' | 'warn', message: string, fields?: Record<string, unknown>) => void;
 }
 
@@ -154,7 +155,8 @@ export class UpstreamSocket {
       socket.removeAllListeners();
       socket.disconnect();
       this.#socket = null;
-      this.options.onDisconnected(reason);
+      const frozenMs = this.#freeze.frozenJustNow();
+      this.options.onDisconnected(reason, frozenMs === null ? undefined : Math.round(frozenMs));
       this.#schedule();
     };
     socket.on('disconnect', (reason) => lost(String(reason)));

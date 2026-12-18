@@ -86,6 +86,7 @@ test('the Mac sleeping keeps the upstream connection: no reconnect, no catch-up,
   assert.equal(g.upstream.connections(), connections, 'no reconnect');
   assert.equal(reads.length, 0, 'no catch-up');
   assert.equal(g.graces().length, 1, 'the timeout on waking waited one more cycle');
+  assert.ok(!g.logs.some((l) => l.message === 'mobile gateway: upstream socket closed'));
   assert.ok(Number(g.graces()[0]!.fields!.frozenMs) >= FREEZE_MS - 100);
   assert.ok((await g.upstream.roomSize(`thread:${P}`)) > 0, 'still in the rooms');
   // Still listening: a finished turn in a watched thread reads it.
@@ -106,6 +107,35 @@ test('a host gone quiet is still let go one cycle after a freeze, and that recon
   assert.equal(g.graces().length, 1, 'one cycle of grace, then let go');
   assert.ok(g.logs.some((l) => l.message === 'mobile gateway: upstream socket closed' && l.fields?.reason === 'ping timeout'));
   assert.deepEqual(new Set(g.upstream.messageReads.slice(before).map((r) => r.threadId)), new Set(g.watched));
+});
+
+// Known boundary, kept as it was before: the host has sent a ping and waits for the pong when the process freezes.
+// Its own pong wait (pingTimeout) runs out across the freeze and it closes the socket before reading the pong.
+// The window is the pong's round trip inside one process, about a loop turn in every 25 s heartbeat; none of the
+// three dark wakes measured on the owner's instance hit it (all were the gateway's own timeout). The close is
+// logged with `frozenMs` so a lid-closed measurement can count it; seen at all, a reconnect after a freeze
+// should read fewer threads (Task 0634, the classified catch-up).
+test('a freeze while the host waits for the pong: the host closes first; reconnect and catch-up as before, logged as after a freeze', async (t) => {
+  const g = await boot(9);
+  t.after(g.close);
+  const connections = g.upstream.connections();
+  const before = g.upstream.messageReads.length;
+  const [engine] = Object.values((g.upstream.io.engine as any).clients) as any[];
+  const armPongWait = engine.resetPingTimeout.bind(engine);
+  let frozen = false;
+  engine.resetPingTimeout = () => {
+    armPongWait();
+    if (frozen) return;
+    frozen = true;
+    freeze(FREEZE_MS); // right after the host sent a ping and armed its wait for the pong
+  };
+  await until(() => g.upstream.connections() > connections, 10_000);
+  await until(() => new Set(g.upstream.messageReads.slice(before).map((r) => r.threadId)).size >= g.watched.length, 15_000);
+  const closed = g.logs.filter((l) => l.message === 'mobile gateway: upstream socket closed');
+  assert.equal(closed.length, 1);
+  assert.equal(closed[0]!.fields!.reason, 'transport close');
+  assert.ok(Number(closed[0]!.fields!.frozenMs) >= FREEZE_MS - 100, 'the close says it came right after a freeze');
+  assert.equal(g.graces().length, 0, 'the gateway did not time out; the host did');
 });
 
 test('without a freeze a host gone quiet times out as before, with no grace', async (t) => {

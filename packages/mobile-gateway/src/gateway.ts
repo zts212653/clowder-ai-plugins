@@ -184,9 +184,9 @@ export class MobileGateway {
       cookie: async (fresh) => (await upstream.session(fresh)).cookie,
       onEvent: (name, payload) => sync.onUpstreamEvent(name, payload),
       onConnected: (reconnect) => sync.onUpstreamConnected(reconnect),
-      onDisconnected: (reason) => {
+      onDisconnected: (reason, frozenMs) => {
         upstream.markStale();
-        this.host.log('info', 'mobile gateway: upstream socket closed', { reason });
+        this.host.log('info', 'mobile gateway: upstream socket closed', { reason, ...(frozenMs !== undefined && { frozenMs }) });
       },
       log: this.host.log,
     });
