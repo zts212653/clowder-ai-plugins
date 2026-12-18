@@ -460,6 +460,37 @@ final class PairAgainKeepsUnsentTests: XCTestCase {
         XCTAssertEqual(buffer(a, "thread_a")?.text, "屏幕上新写的\n\n读不出时的旧稿")
     }
 
+    /// The old store used where it is (its rename failed at launch), new words the phone cannot write, then the Mac
+    /// stops knowing the phone; room again, and the same Mac is paired again. The folder the app still holds words for
+    /// is not moved: they are written where they belong and come back to the screen; it is taken over later.
+    func testWordsKeptForTheOldStoreUsedWhereItIsAreWrittenThereWhenTheSameMacIsPairedAgain() throws {
+        let old = DiskStore(directory: folders.legacy)
+        old.write(PendingDraft(text: "旧稿", revision: 1), key: LocalKeys.pendingDraft("thread_a"))
+        try lock(base, 0o555) // the rename fails at launch
+        let inPlace = folders.atLaunch(saved: macA)
+        XCTAssertEqual(inPlace.directory.standardizedFileURL, folders.legacy.standardizedFileURL)
+        try lock(base, 0o755)
+        var copies = UnsentCopies<Sent>(disk: inPlace, conversationId: "thread_a")
+        try lock(folders.legacy, 0o555)
+        XCTAssertFalse(copies.saveDraft(PendingDraft(text: "新稿", revision: 1)))
+        var held = HeldCopies<Sent>()
+        held.letGo(copies)
+        close(inPlace, macA)
+        try lock(folders.legacy, 0o755)
+
+        let again = try folders.open(for: macA, macName: "home-mac", keeping: held.folders)
+        XCTAssertEqual(again.directory.standardizedFileURL, folders.legacy.standardizedFileURL, "not moved while words are kept for it")
+        let reopened = try XCTUnwrap(held.take(folder: again.directory, conversationId: "thread_a"))
+        XCTAssertEqual(reopened.screenDraft?.text, "新稿", "the screen as he left it")
+        held.letGo(reopened)
+        XCTAssertTrue(held.isEmpty)
+        XCTAssertEqual(buffer(again, "thread_a")?.text, "新稿")
+
+        let later = folders.atLaunch(saved: macA)
+        XCTAssertEqual(later.directory.lastPathComponent, macA, "taken over once nothing is kept for it")
+        XCTAssertEqual(buffer(later, "thread_a")?.text, "新稿")
+    }
+
     func testAFileSetAsideIsKeptOnUnpairingAndNotListed() throws {
         let a = try pair(macA)
         a.write(Data("written by a build this one cannot read".utf8), key: LocalKeys.pendingDraft("thread_a"))

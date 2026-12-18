@@ -189,27 +189,80 @@ final class PictureFlowTests: XCTestCase {
         shot("r02-after-relaunch")
     }
 
-    /// Paired again while a picked photo is still being prepared: it lands nowhere (not in the new pairing's
-    /// composer, not on its disk).
-    func testAPhotoPickedBeforePairingAgainDoesNotLandInTheNewPairing() throws {
+    // MARK: A photo still being prepared as the pairing ends (read and made small at once, then held a minute)
+
+    /// Paired again with the same Mac (moving onto a tunnel, say) while a picked photo is still being prepared: once
+    /// ready it is in that conversation's composer, and still there after a relaunch.
+    func testAPhotoPickedWhilePairingTheSameMacAgainIsKeptInItsComposer() throws {
+        let docs = "thread_demo_docs"
         let link = try start(environment: ["CATCAFE_PREPARE_DELAY_MS": "60000"])
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        open(docs)
         let composerPictures = app.descendants(matching: .any).matching(identifier: "composerPicture")
         pickPhotos(1)
         must(element("composerPreparing"), 10)
-        let pickedAt = Date() // read and made small at once, then held a minute before it lands
+        let pickedAt = Date()
         shot("r00-preparing")
         pairAgain(link)
-        openMain()
+        open(docs)
         XCTAssertLessThan(Date().timeIntervalSince(pickedAt), 57, "paired again before the photo was ready")
-        Thread.sleep(forTimeInterval: max(0, 80 - Date().timeIntervalSince(pickedAt)))
-        waitCount(composerPictures, 0)
+        waitCount(composerPictures, 1, timeout: 80)
+        shot("r01-in-the-composer-once-ready")
         app.terminate()
         app.launch()
-        openMain()
-        must(element("composerField"), 10)
-        sleep(2)
+        open(docs)
+        waitCount(composerPictures, 1, timeout: 15)
+        shot("r02-still-there-after-relaunch")
+    }
+
+    /// The Mac stops knowing the phone while a picked photo is still being prepared: once ready it is written to that
+    /// Mac's folder, and the conversation shows it after pairing the same Mac again.
+    func testAPhotoPickedAsTheMacForgetsThePhoneIsKept() throws {
+        let disk = "thread_demo_disk"
+        let link = try start(environment: ["CATCAFE_PREPARE_DELAY_MS": "60000"])
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        open(disk)
+        let composerPictures = app.descendants(matching: .any).matching(identifier: "composerPicture")
+        pickPhotos(1)
+        must(element("composerPreparing"), 10)
+        let pickedAt = Date()
+        _ = mock.call("POST", "/dev/forget-phone")
+        _ = mock.call("POST", "/dev/offline", body: ["seconds": 1]) // the stream comes back and is answered 401
+        must(element("pairLinkField"), 40)
+        XCTAssertLessThan(Date().timeIntervalSince(pickedAt), 57, "unpaired before the photo was ready")
+        Thread.sleep(forTimeInterval: max(0, 70 - Date().timeIntervalSince(pickedAt))) // ready while unpaired
+        shot("f00-ready-while-unpaired")
+        pairIfAsked(link)
+        open(disk)
+        waitCount(composerPictures, 1, timeout: 15)
+        shot("f01-kept-after-pairing-again")
+    }
+
+    /// Another Mac paired while a picked photo is still being prepared: once ready it is not in that Mac's
+    /// conversation of the same id; back on the first Mac it is in the composer.
+    func testAPhotoPickedBeforePairingAnotherMacStaysWithTheFirstMac() throws {
+        guard let renewed = ProcessInfo.processInfo.environment["CATCAFE_PAIR_LINK_RENEWED"], !renewed.isEmpty else {
+            throw XCTSkip("Start a second DevMock/mock_gateway.py with another --cert-dir and pass TEST_RUNNER_CATCAFE_PAIR_LINK_RENEWED.")
+        }
+        let watch = "thread_demo_watch"
+        let link = try start(environment: ["CATCAFE_PREPARE_DELAY_MS": "60000"])
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        open(watch)
+        let composerPictures = app.descendants(matching: .any).matching(identifier: "composerPicture")
+        pickPhotos(1)
+        must(element("composerPreparing"), 10)
+        let pickedAt = Date()
+        pairAgain(renewed)
+        open(watch)
+        XCTAssertLessThan(Date().timeIntervalSince(pickedAt), 57, "the other Mac paired before the photo was ready")
+        Thread.sleep(forTimeInterval: max(0, 70 - Date().timeIntervalSince(pickedAt)))
         waitCount(composerPictures, 0)
-        shot("r03-no-old-photo")
+        shot("o00-not-on-the-other-mac")
+        // Back to the first Mac (this also leaves the app on it for the tests after this one).
+        pairAgain(link)
+        open(watch)
+        waitCount(composerPictures, 1, timeout: 15)
+        shot("o01-back-on-the-first-mac")
     }
 
     /// Paired again with the same Mac, as when moving from the LAN onto a tunnel: a picture waiting in the composer
@@ -416,6 +469,10 @@ final class PictureFlowTests: XCTestCase {
         let line = element("star-\(conversationId)")
         if !line.waitForExistence(timeout: 20) { shot("p00-no-line") }
         must(line, 1)
+        // A line cut by the bottom edge counts as hittable, so it is not scrolled to, and the tap lands on what
+        // covers the edge: bring it well inside the screen first.
+        let bottom = app.windows.firstMatch.frame.maxY - 120
+        for _ in 0..<4 where line.frame.maxY > bottom { app.swipeUp() }
         line.tap()
         must(element("composerField"), 10)
     }

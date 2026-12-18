@@ -117,8 +117,9 @@ final class AppModel {
         // The folder first, before the Mac is asked: a pairing whose drafts the phone cannot keep does not start
         // (`PairingFolders.CannotWrite`). The same Mac (by its certificate, over the LAN or a tunnel alike) opens
         // its folder as he left it: unconfirmed sends show 「没确认送到」 for him to send again. Other pairings'
-        // folders stay read-only.
-        let folder = try folders.open(for: link.endpoint.fingerprint, macName: link.endpoint.displayName)
+        // folders stay read-only. A folder the app still holds words for is not moved (`held`, written there later).
+        let folder = try folders.open(for: link.endpoint.fingerprint, macName: link.endpoint.displayName,
+                                      keeping: held.folders)
         let pairing = GatewayClient(endpoint: link.endpoint, deviceKey: nil)
         let response = try await pairing.pair(code: link.code, deviceName: UIDevice.current.name)
         let gateway = PairedGateway(endpoint: link.endpoint, deviceId: response.deviceId, ownerName: response.ownerName, pairedAt: Date().epochMs)
@@ -170,9 +171,10 @@ final class AppModel {
         // it (「全部」). Only the copies of what the Mac has go; one left behind stays in this folder alone. What the
         // phone could not write yet (no room) is kept by the app and written once it can (`dropStores`).
         if let paired {
-            let unsaved = stores.filter { !$0.value.saveAll() }.keys
+            for store in stores.values { store.saveAll() }
             let names = (try? FileManager.default.contentsOfDirectory(atPath: disk.directory.path)) ?? []
-            let ids = Set(names.compactMap { LocalKeys.Unsent(fileName: $0)?.conversationId }).union(unsaved)
+            // Open conversations too: what they could not write yet, or a picture still being prepared, lands later.
+            let ids = Set(names.compactMap { LocalKeys.Unsent(fileName: $0)?.conversationId }).union(stores.keys)
             let titles = Dictionary(uniqueKeysWithValues: ids.compactMap { id in conversationTitle(id).map { (id, $0) } })
             folders.close(disk, fingerprint: paired.endpoint.fingerprint, macName: paired.endpoint.displayName, titles: titles)
         }
@@ -481,6 +483,21 @@ final class AppModel {
         stores = [:]
         pinWrites = [:]
         verdictWrites = [:]
+    }
+
+    /// A picture he picked in a conversation let go while it was being prepared (he unpaired or paired again, or the
+    /// Mac stopped knowing the phone). It stays with that conversation in that pairing's folder, never another's: open
+    /// now in the same folder, it joins the composer; otherwise it is written there (kept by the app until the phone
+    /// can), and the conversation shows it when it opens in that folder again.
+    func pictureReadyAfterLetGo(_ picture: ComposerPicture, folder: URL, conversationId: String) {
+        if disk.directory.standardizedFileURL.path == folder.standardizedFileURL.path, let open = stores[conversationId] {
+            open.attach(picture)
+            return
+        }
+        var copies = held.take(folder: folder, conversationId: conversationId)
+            ?? UnsentCopies<PendingMessage>(disk: DiskStore(directory: folder), conversationId: conversationId)
+        _ = copies.savePictures(copies.screenPictures + [picture.image])
+        held.letGo(copies)
     }
 
     func store(for id: String) -> ConversationStore {

@@ -132,6 +132,11 @@ final class ConversationStore {
     }
 
     @ObservationIgnored private weak var app: AppModel?
+    /// The app, still known once this store is let go for one thing only: a picture he picked before, ready only
+    /// now, goes back to this conversation in `folder` (`attach`).
+    @ObservationIgnored private weak var owner: AppModel?
+    /// The pairing folder this conversation's copies are in.
+    @ObservationIgnored private let folder: URL
     /// His read position (PROTOCOL `…/read`): what was shown at the end and is still to be said.
     @ObservationIgnored private var reads = ReadReports()
     @ObservationIgnored private var readSending = false
@@ -162,6 +167,8 @@ final class ConversationStore {
             copies = UnsentCopies<PendingMessage>(disk: app.disk, conversationId: id)
         }
         self.copies = copies
+        owner = app
+        folder = copies.folder
         pending = Self.unconfirmed(copies.screenOutbox)
         pictures = copies.screenPictures.compactMap(ComposerPicture.init(sending:))
         if let data = app.disk.read(key: "conversation-\(id)"),
@@ -222,9 +229,10 @@ final class ConversationStore {
 
     /// Unpaired, or paired to another Mac (`AppModel` lets this store go). What the screen holds is saved first, and
     /// its copies go to the app (`HeldCopies.letGo`), which keeps those not all on disk and writes them once it can.
-    /// From now on the store reaches neither the gateway, the disk nor the app: a send, a picture being prepared or a
-    /// draft save still on its way from before ends here, and cannot change the new pairing's drafts, outbox or
-    /// conversations (the same ids can exist there).
+    /// From now on the store reaches neither the gateway, the disk nor the app: a send or a draft save still on its way
+    /// from before ends here, and cannot change the new pairing's drafts, outbox or conversations (the same ids can
+    /// exist there). A picture still being prepared is his: once ready it goes back to this conversation in this
+    /// folder (`AppModel.pictureReadyAfterLetGo`), never into another pairing's.
     func letGo() -> UnsentCopies<PendingMessage>? {
         saveAll()
         let last = copies
@@ -560,6 +568,11 @@ final class ConversationStore {
     /// A picked picture joins the composer. Never refused: the picker already keeps to what a message takes, and a
     /// send given back while it was open can push the composer past that; sending then waits until he takes some out.
     func attach(_ picture: ComposerPicture) {
+        guard app != nil else {
+            // Picked before this conversation was let go, ready only now.
+            owner?.pictureReadyAfterLetGo(picture, folder: folder, conversationId: id)
+            return
+        }
         pictures.append(picture)
         persistPictures()
         refreshRouting(after: .zero)
