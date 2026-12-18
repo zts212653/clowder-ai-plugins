@@ -106,7 +106,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURES = os.path.normpath(os.path.join(HERE, "..", "..", "protocol", "fixtures"))
 ACTIVE = ("thinking", "working", "replying")
-CONV_KEYS = ("id", "title", "pinned", "cat", "status", "running", "needsYou", "unread", "lastHumanAt", "presentation", "homePinned")
+CONV_KEYS = ("id", "title", "pinned", "cat", "status", "running", "needsYou", "unread", "lastHumanAt", "presentation", "homePinned", "isGeneral")
 HOME_ROWS = 12
 
 
@@ -235,7 +235,26 @@ XIANXIAN = cat("opus55", "宪宪", "Opus 5.5")
 XIAOTAIYANG = cat("codex61-sol", "小太阳", "GPT-6.1 Sol")
 XIAOXINGXING = cat("codex62-astra", "小星星", "GPT-6.2 Astra")
 NAIGAI = cat("gemini-neon", "奶盖", "Gemini 4 Neon")
+TANTAN = cat("gemini-carbon", "碳碳", "Gemini 4 Carbon")
 OWNER = {"kind": "user"}
+
+MENTION_CATS = [
+    {"id": "opus55", "name": "宪宪", "nickname": "宪宪", "displayName": "布偶猫 Opus 5.5", "handle": "@opus55",
+     "handles": ["@opus55"], "model": "Opus 5.5", "breedId": "ragdoll", "breedName": "布偶猫", "role": "总设计、导演",
+     "avatarUrl": "/v1/avatars/opus55", "isLead": True},
+    {"id": "codex62-astra", "name": "小星星", "nickname": "小星星·砚砚", "displayName": "缅因猫 Astra", "handle": "@codex62-astra",
+     "handles": ["@codex62-astra", "@astra"], "model": "GPT-6.2 Astra", "breedId": "maine", "breedName": "缅因猫", "role": "难题与独审",
+     "avatarUrl": "/v1/avatars/codex62-astra", "isLead": False},
+    {"id": "gemini-neon", "name": "奶盖", "nickname": "奶盖·烁烁", "displayName": "暹罗猫 Neon", "handle": "@gemini-neon",
+     "handles": ["@gemini-neon", "@neon"], "model": "Gemini 4 Neon", "breedId": "siamese", "breedName": "暹罗猫", "role": "全栈攻坚、前端审美",
+     "avatarUrl": "/v1/avatars/gemini-neon", "isLead": False},
+    {"id": "codex61-sol", "name": "小太阳", "nickname": "小太阳·砚砚", "displayName": "缅因猫 Sol", "handle": "@codex61-sol",
+     "handles": ["@codex61-sol", "@sol"], "model": "GPT-6.1 Sol", "breedId": "maine", "breedName": "缅因猫", "role": "日常开发上线",
+     "avatarUrl": "/v1/avatars/codex61-sol", "isLead": False},
+    {"id": "gemini-carbon", "name": "碳碳", "nickname": "碳碳·烁烁", "displayName": "暹罗猫 Carbon", "handle": "@gemini-carbon",
+     "handles": ["@gemini-carbon", "@carbon"], "model": "Gemini 4 Carbon", "breedId": "siamese", "breedName": "暹罗猫", "role": "建模、前端、破局",
+     "avatarUrl": "/v1/avatars/gemini-carbon", "isLead": False},
+]
 
 
 def route_text(cid, text):
@@ -331,6 +350,8 @@ class State:
         self.requests = []            # what the app asked, for GET /dev/requests
         self.children = {}            # id -> [Conversation]
         self.groups = {}              # id -> (info, [conversation ids])
+        self.created_by_client_id = {}  # clientId -> Conversation
+        self.full_page_cids = set()     # dev: conversations whose GET returns all messages (e.g. 250-msg scroll test)
         self._seed()
 
     # -- seed -------------------------------------------------------------
@@ -570,6 +591,88 @@ class State:
         version = self.next_version()  # after the write, before any home that shows it
         self.emit("home", self.home_body())
         return version
+
+    def set_general(self, cid):
+        """Tags `cid` with 「总」 (or clears 「总」 when cid is None) and pushes a home event."""
+        with self.lock:
+            target_conv = None
+            for k, convo in self.conversations.items():
+                convo["isGeneral"] = (k == cid)
+                if k == cid:
+                    target_conv = copy.deepcopy(convo)
+            for slot in self.home["talking"]:
+                target = slot["latest"] if slot.get("kind") == "group" else slot
+                target["isGeneral"] = (target["id"] == cid)
+            for star in self.home["stars"]:
+                star["isGeneral"] = (star["id"] == cid)
+                if star["id"] == cid and target_conv is None:
+                    target_conv = {k: star[k] for k in CONV_KEYS if k in star}
+            self.home["generalConversationId"] = cid
+            self.home["generalConversation"] = target_conv
+        version = self.next_version()
+        self.emit("home", self.home_body())
+        return version
+
+    def create_conversation(self, client_id=None, title=None):
+        with self.lock:
+            key = client_id.lower() if isinstance(client_id, str) and client_id else None
+            if key and key in self.created_by_client_id:
+                return copy.deepcopy(self.created_by_client_id[key])
+            cid = f"thread_demo_new_{secrets.token_hex(4)}"
+            now = now_ms()
+            convo = {
+                "id": cid,
+                "title": title or "新对话",
+                "pinned": False,
+                "cat": XIANXIAN,
+                "status": {"kind": "idle", "text": "安静", "at": now, "key": "idle"},
+                "running": 0,
+                "needsYou": 0,
+                "unread": 0,
+                "lastHumanAt": now,
+                "presentation": "plain",
+                "homePinned": False,
+                "isGeneral": False,
+            }
+            self.conversations[cid] = convo
+            self.messages[cid] = []
+            if key:
+                self.created_by_client_id[key] = copy.deepcopy(convo)
+            return copy.deepcopy(convo)
+
+    def seed_long_thread(self, cid="thread_demo_long", count=250):
+        with self.lock:
+            now = now_ms()
+            convo = {
+                "id": cid,
+                "title": "示例：250 条长对话滚动测试",
+                "pinned": False,
+                "cat": XIANXIAN,
+                "status": {"kind": "replied", "text": "刚回", "at": now, "key": "replied"},
+                "running": 0,
+                "needsYou": 0,
+                "unread": 0,
+                "lastHumanAt": now - 60_000,
+                "presentation": "plain",
+                "homePinned": False,
+                "isGeneral": False,
+            }
+            self.conversations[cid] = convo
+            msgs = []
+            for i in range(count):
+                at = now - (count - i) * 30_000
+                if i % 3 == 0:
+                    msgs.append(message(cid, f"msg_demo_long_{i:04d}", OWNER, f"第 {i + 1} 轮问题：请核对 `metric_{i}` 的延迟数据。", at))
+                else:
+                    body = (
+                        f"第 {i + 1} 条回复：**单卡延迟**稳定在 `{17.5 + (i % 7) * 0.1:.1f} ms`，"
+                        f"相关记录见 [主对话](/thread/thread_demo_main)。\n\n"
+                        f"- 采样窗口：最近 30 分钟\n- 结论：滚动流畅度与选字引用正常"
+                    )
+                    msgs.append(message(cid, f"msg_demo_long_{i:04d}", author(XIANXIAN if i % 2 else NAIGAI), body, at))
+            self.messages[cid] = msgs
+            self.full_page_cids.add(cid)
+            return convo
 
     def add_waiting(self, count, cid):
         """Dev: many made-up waiting items in one conversation, for putting off a long list."""
@@ -869,6 +972,8 @@ class Handler(BaseHTTPRequestHandler):
             if delay:
                 time.sleep(delay / 1000)
             return self.send_json(200, body)
+        if parts == ["v1", "cats"]:
+            return self.send_json(200, {"cats": MENTION_CATS})
         if parts == ["v1", "events"]:
             return self.stream(self.headers.get("Last-Event-ID"))
         if parts == ["v1", "conversations"]:
@@ -981,6 +1086,12 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["dev", "process-fail"]:
             STATE.process_fail_once.add(body.get("messageId"))
             return self.send_json(200, {})
+        if parts == ["dev", "general"]:
+            STATE.set_general(body.get("conversationId"))
+            return self.send_json(200, {"generalConversationId": STATE.home.get("generalConversationId")})
+        if parts == ["dev", "long-thread"]:
+            convo = STATE.seed_long_thread(body.get("conversationId") or "thread_demo_long", int(body.get("count") or 250))
+            return self.send_json(200, {"conversation": convo})
         STATE.log_request("POST", path, body)
         if parts == ["v1", "pair"]:
             if not body.get("code"):
@@ -1036,6 +1147,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.error(503, "upstream_unavailable", "Cat Café is not reachable on this Mac right now")
             until, version = STATE.snooze(set(ids))
             return self.send_json(200, {"snoozedUntil": until, "run": STATE.run, "version": version})
+        if parts == ["v1", "conversations"]:
+            convo = STATE.create_conversation(body.get("clientId"), body.get("title"))
+            return self.send_json(201, {"conversation": convo})
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "routing-preview":
             return self.routing_preview(parts[2], body)
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "messages":
@@ -1064,6 +1178,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.error(404, "conversation_not_found", "没有这条对话")
             if parts[3] == "home":
                 return self.set_home(parts[2], body)
+            if parts[3] == "general":
+                version = STATE.set_general(parts[2])
+                return self.send_json(200, {"conversationId": parts[2], "run": STATE.run, "version": version})
             if parts[3] == "process-view":
                 return self.set_process_view(parts[2], body)
             if parts[3] == "draft":
@@ -1075,8 +1192,16 @@ class Handler(BaseHTTPRequestHandler):
     def detail(self, cid):
         with STATE.lock:
             msgs = STATE.messages.get(cid, [])
-            page = msgs[-12:]
+            page = msgs if cid in STATE.full_page_cids else msgs[-12:]
             kids = STATE.children.get(cid, [])
+            in_thread = []
+            for m in reversed(msgs):
+                a = m.get("author") or {}
+                if a.get("kind") == "cat" and a.get("catId") and a["catId"] not in in_thread:
+                    in_thread.append(a["catId"])
+            lead_cat = (STATE.conversations[cid].get("cat") or {}).get("id")
+            if lead_cat and lead_cat not in in_thread:
+                in_thread.append(lead_cat)
             body = {
                 "conversation": STATE.conversations[cid],
                 "children": {"total": len(kids), "running": sum(1 for c in kids if c["status"]["kind"] in ACTIVE)},
@@ -1084,6 +1209,8 @@ class Handler(BaseHTTPRequestHandler):
                 "messages": page,
                 "processView": STATE.process_views.get(cid, "brief"),
                 "draft": dict(STATE.draft(cid)),
+                "phoneFocused": STATE.focus == cid,
+                "inThreadCatIds": in_thread,
             }
         self.send_json(200, body)
 
@@ -1290,7 +1417,23 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError
             except (ValueError, KeyError, TypeError):
                 return self.error(400, "bad_images", "图片不对：1 到 4 张 JPEG 或 PNG")
-        if not client_id or not (text or images):
+        files = body.get("files")
+        if files is not None:
+            try:
+                if not isinstance(files, list) or not 1 <= len(files) <= 5:
+                    raise ValueError
+                files = [(f["name"], f.get("type") or "application/octet-stream", base64.b64decode(f["data"], validate=True)) for f in files]
+                if any(not n or not d for n, _, d in files):
+                    raise ValueError
+            except (ValueError, KeyError, TypeError):
+                return self.error(400, "bad_files", "文件不对")
+        quote_raw = body.get("quote")
+        quote_obj = None
+        if quote_raw is not None:
+            if not isinstance(quote_raw, dict) or not isinstance(quote_raw.get("messageId"), str) or not (quote_raw.get("text") or "").strip():
+                return self.error(400, "bad_quote", "引用不对")
+            quote_obj = {"text": quote_raw["text"].strip(), "sourceMessageId": quote_raw["messageId"]}
+        if not client_id or not (text or images or files or quote_obj):
             return self.error(400, "bad_request", "缺 clientId 或 text")
         # Like the gateway: client ids compare and come back in lowercase.
         client_id = client_id.lower()
@@ -1329,7 +1472,7 @@ class Handler(BaseHTTPRequestHandler):
             existing = next((m for m in STATE.messages.get(cid, []) if (m.get("clientId") or "").lower() == client_id), None)
         if existing:
             return self.send_json(202, {"clientId": client_id, "messageId": existing["id"], "status": "accepted", "draftRevision": None})
-        blocks = None
+        blocks = []
         if images:
             items = []
             with STATE.lock:
@@ -1337,8 +1480,10 @@ class Handler(BaseHTTPRequestHandler):
                     host_path = f"/uploads/demo-sent-{client_id[:8]}-{i}.{'png' if mime == 'image/png' else 'jpg'}"
                     STATE.media[host_path] = (mime, data)
                     items.append({"src": media_src(host_path)})
-            blocks = [{"kind": "images", "items": items}]
-        msg = message(cid, f"msg_demo_owner_{client_id[:8].lower()}", OWNER, text, now_ms(), blocks, client_id=client_id)
+            blocks.append({"kind": "images", "items": items})
+        if files:
+            blocks.append({"kind": "files", "items": [{"name": n, "mimeType": t, "size": len(d)} for n, t, d in files]})
+        msg = message(cid, f"msg_demo_owner_{client_id[:8].lower()}", OWNER, text, now_ms(), blocks, quote=quote_obj, client_id=client_id)
         cleared = None
         with STATE.lock:
             # Sent from the composer showing this draft: the draft is done (a draft typed since stays).

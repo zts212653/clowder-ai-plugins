@@ -139,8 +139,11 @@ public struct UnsentCopies<Message: Codable & Equatable & Sendable>: Sendable {
             savedDraft = draft
             found.draft = draft
             if let screen = screenDraft {
+                let mergedQuote = screen.quote ?? draft.quote
                 if let joined = PendingDraft.joining(screen.text, draft.text) {
-                    screenDraft = PendingDraft(text: joined, revision: screen.revision, savedText: screen.savedText)
+                    screenDraft = PendingDraft(text: joined, revision: screen.revision, savedText: screen.savedText, quote: mergedQuote)
+                } else if screen.quote == nil, let quote = draft.quote {
+                    screenDraft = PendingDraft(text: screen.text, revision: screen.revision, savedText: screen.savedText, quote: quote)
                 }
             } else {
                 screenDraft = draft

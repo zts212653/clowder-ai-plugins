@@ -7,7 +7,7 @@
  */
 
 import { blocksOf } from './blocks.js';
-import { PICTURES_ONLY_TEXT, picturesOf } from './images.js';
+import { FILES_ONLY_TEXT, filesOf, PICTURES_ONLY_TEXT, picturesOf } from './images.js';
 import { splitBubbles } from './bubbles.js';
 import { processOf, type UpstreamToolEvent } from './process.js';
 import { splitReply } from './reply-split.js';
@@ -137,14 +137,18 @@ export function mapMessage(m: UpstreamMessage, conversationId: string, cats: Cat
   const cls = classifyMessage(m);
   if (cls === 'drop') return null;
   const quote = quoteOf(m);
-  // Pictures attached to the message itself come first, as one block.
+  // Pictures and files attached to the message itself come first, before rich blocks.
   const pictures = picturesOf(m.contentBlocks);
-  const blocks = pictures ? [pictures, ...blocksOf(m.extra)] : blocksOf(m.extra);
+  const files = filesOf(m.contentBlocks);
+  const blocks = [...(pictures ? [pictures] : []), ...(files ? [files] : []), ...blocksOf(m.extra)];
   // Markdown stays as written: the app resolves /thread/… and /group/… links itself.
   const split = cls === 'cat' ? splitReply(m, conversationId) : null;
   const written = split ? split.text : (m.content ?? '').trim() ? (m.content ?? '') : (quoteAttachment(m)?.comment ?? '');
-  // The words the gateway sent with pictures alone are not the owner's: the phone shows just the pictures.
-  const text = cls === 'owner' && pictures && written.trim() === PICTURES_ONLY_TEXT ? '' : written;
+  // The words the gateway sent with pictures/files alone are not the owner's: the phone shows just the attachments.
+  const placeholderOnly =
+    cls === 'owner' &&
+    ((pictures && written.trim() === PICTURES_ONLY_TEXT) || (files && written.trim() === FILES_ONLY_TEXT));
+  const text = placeholderOnly ? '' : written;
   if (!text.trim() && !quote && !blocks.length && !split?.earlier.length) return null;
   let author: MessageAuthor;
   if (cls === 'owner') author = { kind: 'user' };

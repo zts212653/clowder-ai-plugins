@@ -149,10 +149,12 @@ public struct Conversation: Codable, Hashable, Sendable, Identifiable {
     public var presentation: Presentation
     /// Carries the 「首页」 label: pinned to home, it never folds under "更多".
     public var homePinned: Bool
+    /// Carries the 「总」 label: shown on the bottom 「总」 tab.
+    public var isGeneral: Bool
 
     public init(id: String, title: String, pinned: Bool = false, cat: CatRef?, status: ConversationStatus,
                 running: Int = 0, needsYou: Int = 0, unread: Int = 0, lastHumanAt: EpochMs? = nil, parentId: String? = nil,
-                presentation: Presentation = .plain, homePinned: Bool = false) {
+                presentation: Presentation = .plain, homePinned: Bool = false, isGeneral: Bool = false) {
         self.id = id
         self.title = title
         self.pinned = pinned
@@ -165,10 +167,11 @@ public struct Conversation: Codable, Hashable, Sendable, Identifiable {
         self.parentId = parentId
         self.presentation = presentation
         self.homePinned = homePinned
+        self.isGeneral = isGeneral
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, title, pinned, cat, status, running, needsYou, unread, lastHumanAt, parentId, presentation, homePinned
+        case id, title, pinned, cat, status, running, needsYou, unread, lastHumanAt, parentId, presentation, homePinned, isGeneral
     }
 
     public init(from decoder: Decoder) throws {
@@ -185,6 +188,7 @@ public struct Conversation: Codable, Hashable, Sendable, Identifiable {
         parentId = try c.decodeIfPresent(String.self, forKey: .parentId)
         presentation = try c.decodeIfPresent(Presentation.self, forKey: .presentation) ?? .plain
         homePinned = try c.decodeIfPresent(Bool.self, forKey: .homePinned) ?? false
+        isGeneral = try c.decodeIfPresent(Bool.self, forKey: .isGeneral) ?? false
     }
 }
 
@@ -554,11 +558,17 @@ public struct HomeResponse: Codable, Hashable, Sendable {
     public var allCount: Int
     /// Where the home composer sends: the star the owner spoke in last, or nil.
     public var composeTarget: ComposeTarget?
+    /// Conversation tagged with 「总」 (most recently active if multiple carry it), or nil if none tagged yet.
+    public var generalConversationId: String?
+    public var generalConversation: Conversation?
     // For the corner list.
     public var talking: [TalkingSlot]
     public var working: [WorkingItem]
 
-    enum CodingKeys: String, CodingKey { case v, serverTime, run, version, stars, starsAsOf, waiting, stale, quiet, allCount, composeTarget, talking, working }
+    enum CodingKeys: String, CodingKey {
+        case v, serverTime, run, version, stars, starsAsOf, waiting, stale, quiet, allCount, composeTarget
+        case generalConversationId, generalConversation, talking, working
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -573,6 +583,8 @@ public struct HomeResponse: Codable, Hashable, Sendable {
         quiet = try c.decodeIfPresent([WaitingItem].self, forKey: .quiet) ?? []
         allCount = try c.decodeIfPresent(Int.self, forKey: .allCount) ?? 0
         composeTarget = try c.decodeIfPresent(ComposeTarget.self, forKey: .composeTarget)
+        generalConversationId = try c.decodeIfPresent(String.self, forKey: .generalConversationId)
+        generalConversation = try c.decodeIfPresent(Conversation.self, forKey: .generalConversation)
         talking = try c.decodeIfPresent([TalkingSlot].self, forKey: .talking) ?? []
         working = try c.decodeIfPresent([WorkingItem].self, forKey: .working) ?? []
     }
@@ -581,6 +593,22 @@ public struct HomeResponse: Codable, Hashable, Sendable {
     public var rows: [HomeStar] { stars.filter { !$0.folded } }
     /// Stars folded under "更多".
     public var more: [HomeStar] { stars.filter(\.folded) }
+
+    /// v6 Home list top section: pinned conversations first, newest activity first (tie-break rank).
+    public var v6PinnedRows: [HomeStar] {
+        stars.filter(\.homePinned).sorted {
+            if $0.lastActiveAt != $1.lastActiveAt { return $0.lastActiveAt > $1.lastActiveAt }
+            return $0.rank < $1.rank
+        }
+    }
+
+    /// v6 Home list main section: unpinned visible home conversations, newest activity first (tie-break rank).
+    public var v6UnpinnedRows: [HomeStar] {
+        stars.filter { !$0.homePinned && !$0.folded }.sorted {
+            if $0.lastActiveAt != $1.lastActiveAt { return $0.lastActiveAt > $1.lastActiveAt }
+            return $0.rank < $1.rank
+        }
+    }
 
     /// How many different cats are waiting (a waiting item without a cat counts once).
     public var waitingCats: Int {
@@ -660,6 +688,41 @@ public struct HomeResponse: Codable, Hashable, Sendable {
             stars[index].homePinned = pinned
             stars[index].folded = !pinned && stars[index].rank > Self.homeRows
         }
+    }
+
+    /// Marks `conversationId` as the sole 「总」 conversation immediately until the next home arrives.
+    public mutating func setGeneral(_ conversationId: String, conversation fallback: Conversation? = nil) {
+        generalConversationId = conversationId
+        var resolved: Conversation?
+        for index in stars.indices {
+            let match = stars[index].id == conversationId
+            stars[index].conversation.isGeneral = match
+            if match { resolved = stars[index].conversation }
+        }
+        for index in talking.indices {
+            switch talking[index] {
+            case .conversation(var c):
+                c.isGeneral = c.id == conversationId
+                if c.isGeneral, resolved == nil { resolved = c }
+                talking[index] = .conversation(c)
+            case .group(var g):
+                g.latest.isGeneral = g.latest.id == conversationId
+                if g.latest.isGeneral, resolved == nil { resolved = g.latest }
+                talking[index] = .group(g)
+            case .unknown:
+                break
+            }
+        }
+        if resolved == nil {
+            if var existing = generalConversation, existing.id == conversationId {
+                existing.isGeneral = true
+                resolved = existing
+            } else if var fb = fallback, fb.id == conversationId {
+                fb.isGeneral = true
+                resolved = fb
+            }
+        }
+        generalConversation = resolved
     }
 
     public static let homeRows = 12
@@ -743,6 +806,11 @@ public struct Author: Codable, Hashable, Sendable {
 public struct Quote: Codable, Hashable, Sendable {
     public var text: String
     public var sourceMessageId: String?
+
+    public init(text: String, sourceMessageId: String? = nil) {
+        self.text = text
+        self.sourceMessageId = sourceMessageId
+    }
 }
 
 /// A card a cat attached to a message. Version 1 passes `card` through; any other kind
@@ -752,7 +820,29 @@ public enum MessageBlock: Codable, Hashable, Sendable {
     /// Pictures: a cat's gallery, or the pictures a message carries. Each `src` is a gateway path
     /// (`/v1/media?u=…`) read with the device key.
     case images(Images)
+    /// Generic files attached to a message.
+    case files(Files)
     case unsupported(title: String?)
+
+    public struct Files: Codable, Hashable, Sendable {
+        public var items: [Item]
+
+        public struct Item: Codable, Hashable, Sendable {
+            public var name: String
+            public var mimeType: String?
+            public var size: Int?
+
+            public init(name: String, mimeType: String? = nil, size: Int? = nil) {
+                self.name = name
+                self.mimeType = mimeType
+                self.size = size
+            }
+        }
+
+        public init(items: [Item]) {
+            self.items = items
+        }
+    }
 
     public struct Images: Codable, Hashable, Sendable {
         public var title: String?
@@ -817,6 +907,8 @@ public enum MessageBlock: Codable, Hashable, Sendable {
             self = .card(card)
         } else if kind == "images", let images = try? Images(from: decoder), !images.items.isEmpty {
             self = .images(images)
+        } else if kind == "files", let files = try? Files(from: decoder), !files.items.isEmpty {
+            self = .files(files)
         } else {
             self = .unsupported(title: try? c.decodeIfPresent(String.self, forKey: .title))
         }
@@ -831,6 +923,9 @@ public enum MessageBlock: Codable, Hashable, Sendable {
         case .images(let images):
             try c.encode("images", forKey: .kind)
             try images.encode(to: encoder)
+        case .files(let files):
+            try c.encode("files", forKey: .kind)
+            try files.encode(to: encoder)
         case .unsupported(let title):
             try c.encode("unsupported", forKey: .kind)
             try c.encodeIfPresent(title, forKey: .title)
@@ -917,9 +1012,12 @@ public struct ConversationDetail: Codable, Hashable, Sendable {
     public var draft: Draft
     /// Whether a paired iPhone currently has this conversation open in the foreground; `false` when missing.
     public var phoneFocused: Bool
+    /// Cats that have spoken in or participate in this conversation (most recent speaker first).
+    public var inThreadCatIds: [String]
 
     public init(conversation: Conversation, children: ChildrenSummary, hasMore: Bool, messages: [Message],
-                processView: ProcessView = .brief, draft: Draft = .empty, phoneFocused: Bool = false) {
+                processView: ProcessView = .brief, draft: Draft = .empty, phoneFocused: Bool = false,
+                inThreadCatIds: [String] = []) {
         self.conversation = conversation
         self.children = children
         self.hasMore = hasMore
@@ -927,9 +1025,10 @@ public struct ConversationDetail: Codable, Hashable, Sendable {
         self.processView = processView
         self.draft = draft
         self.phoneFocused = phoneFocused
+        self.inThreadCatIds = inThreadCatIds
     }
 
-    enum CodingKeys: String, CodingKey { case conversation, children, hasMore, messages, processView, draft, phoneFocused }
+    enum CodingKeys: String, CodingKey { case conversation, children, hasMore, messages, processView, draft, phoneFocused, inThreadCatIds }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -940,6 +1039,7 @@ public struct ConversationDetail: Codable, Hashable, Sendable {
         processView = try c.decodeIfPresent(ProcessView.self, forKey: .processView) ?? .brief
         draft = try c.decodeIfPresent(Draft.self, forKey: .draft) ?? .empty
         phoneFocused = try c.decodeIfPresent(Bool.self, forKey: .phoneFocused) ?? false
+        inThreadCatIds = try c.decodeIfPresent([String].self, forKey: .inThreadCatIds) ?? []
     }
 }
 
@@ -992,6 +1092,10 @@ public struct SendMessageRequest: Codable, Hashable, Sendable {
     public var retry: Bool?
     /// Pictures sent with the text (1 to 4); the text may then be empty. Left out when there are none.
     public var images: [OutgoingImage]? = nil
+    /// Generic files sent alongside text/images (combined images + files at most 5). Left out when none.
+    public var files: [OutgoingFile]? = nil
+    /// Message excerpt quoted by the owner (host v1 `contextAttachments` quote). Left out when none.
+    public var quote: OutgoingQuote? = nil
 }
 
 /// A picture the owner sends: JPEG or PNG bytes (base64 on the wire, as `Data` encodes).
@@ -1002,6 +1106,115 @@ public struct OutgoingImage: Codable, Hashable, Sendable {
     public init(type: String, data: Data) {
         self.type = type
         self.data = data
+    }
+}
+
+/// A generic file the owner attaches from the phone's file picker.
+public struct OutgoingFile: Codable, Hashable, Sendable {
+    public var name: String
+    public var type: String?
+    public var data: Data
+
+    public init(name: String, type: String? = nil, data: Data) {
+        self.name = name
+        self.type = type
+        self.data = data
+    }
+}
+
+/// A message excerpt quoted by the owner; the gateway translates it into a host `contextAttachments` quote.
+public struct OutgoingQuote: Codable, Hashable, Sendable {
+    public var messageId: String
+    public var text: String
+    public var senderCatId: String?
+
+    public init(messageId: String, text: String, senderCatId: String? = nil) {
+        self.messageId = messageId
+        self.text = text
+        self.senderCatId = senderCatId
+    }
+}
+
+/// A routable cat for the `@` mention picker (`GET /v1/cats`), in the desktop's catalog order.
+public struct MentionCat: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var name: String
+    public var nickname: String?
+    public var displayName: String?
+    public var handle: String
+    public var handles: [String]
+    public var model: String?
+    public var breedId: String?
+    public var breedName: String?
+    public var role: String?
+    public var avatarUrl: String
+    public var isLead: Bool
+
+    public init(id: String, name: String, nickname: String? = nil, displayName: String? = nil, handle: String,
+                handles: [String] = [], model: String? = nil, breedId: String? = nil, breedName: String? = nil,
+                role: String? = nil, avatarUrl: String, isLead: Bool = false) {
+        self.id = id
+        self.name = name
+        self.nickname = nickname
+        self.displayName = displayName
+        self.handle = handle
+        self.handles = handles.isEmpty ? [handle] : handles
+        self.model = model
+        self.breedId = breedId
+        self.breedName = breedName
+        self.role = role
+        self.avatarUrl = avatarUrl
+        self.isLead = isLead
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, nickname, displayName, handle, handles, model, breedId, breedName, role, avatarUrl, isLead
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        nickname = try c.decodeIfPresent(String.self, forKey: .nickname)
+        displayName = try c.decodeIfPresent(String.self, forKey: .displayName)
+        handle = try c.decode(String.self, forKey: .handle)
+        handles = try c.decodeIfPresent([String].self, forKey: .handles) ?? [handle]
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        breedId = try c.decodeIfPresent(String.self, forKey: .breedId)
+        breedName = try c.decodeIfPresent(String.self, forKey: .breedName)
+        role = try c.decodeIfPresent(String.self, forKey: .role)
+        avatarUrl = try c.decodeIfPresent(String.self, forKey: .avatarUrl) ?? "/v1/avatars/\(id)"
+        isLead = try c.decodeIfPresent(Bool.self, forKey: .isLead) ?? false
+    }
+}
+
+public struct MentionCatsResponse: Codable, Hashable, Sendable {
+    public var cats: [MentionCat]
+}
+
+public struct CreateConversationRequest: Codable, Hashable, Sendable {
+    public var clientId: String?
+    public var title: String?
+
+    public init(clientId: String? = nil, title: String? = nil) {
+        self.clientId = clientId
+        self.title = title
+    }
+}
+
+public struct CreateConversationResponse: Codable, Hashable, Sendable {
+    public var conversation: Conversation
+}
+
+public struct SetGeneralResponse: Codable, Hashable, Sendable {
+    public var conversationId: String
+    public var run: Int64
+    public var version: Int64
+
+    public init(conversationId: String, run: Int64, version: Int64) {
+        self.conversationId = conversationId
+        self.run = run
+        self.version = version
     }
 }
 

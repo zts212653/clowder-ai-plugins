@@ -1,4 +1,12 @@
-import { HOME_LABEL_COLOR, HOME_LABEL_NAME, LEAD_LABEL_NAME, labelIdsNamed, type OwnerLabel } from '../model/labels.js';
+import {
+  GENERAL_LABEL_COLOR,
+  GENERAL_LABEL_NAME,
+  HOME_LABEL_COLOR,
+  HOME_LABEL_NAME,
+  LEAD_LABEL_NAME,
+  labelIdsNamed,
+  type OwnerLabel,
+} from '../model/labels.js';
 import { UpstreamError, type UpstreamClient } from '../upstream/http.js';
 import { readLabels } from '../upstream/reads.js';
 import { SingleFlight, type Logger } from './schedule.js';
@@ -36,6 +44,8 @@ export class LabelKeeper {
   readonly #flight = new SingleFlight(() => this.#read());
   /** Per conversation, the last write's PATCH (settled, never rejecting): writes go to the host one by one. */
   readonly #writes = new Map<string, Promise<unknown>>();
+  /** Serialized queue for switching which single conversation carries 「总」. */
+  #generalWrite: Promise<unknown> = Promise.resolve();
   #retryTimer: ReturnType<typeof setTimeout> | null = null;
   #retryDelay = RETRY_FIRST_MS;
   #stopped = false;
@@ -70,7 +80,9 @@ export class LabelKeeper {
     const { store } = this.#o;
     store.setLabelIds('homeLabelIds', labelIdsNamed(labels, HOME_LABEL_NAME));
     store.setLabelIds('leadLabelIds', labelIdsNamed(labels, LEAD_LABEL_NAME));
+    store.setLabelIds('generalLabelIds', labelIdsNamed(labels, GENERAL_LABEL_NAME));
     store.pinOverrides.labelsRead(number);
+    store.generalOverrides.labelsRead(number);
     this.#retryDelay = RETRY_FIRST_MS;
   }
 
@@ -87,12 +99,12 @@ export class LabelKeeper {
 
   /** While a write's state waits and a read it needs failed: retry what is still missing, with backoff. */
   #scheduleRetry(): void {
-    if (this.#stopped || this.#retryTimer || !this.#o.store.pinOverrides.size) return;
+    if (this.#stopped || this.#retryTimer || (!this.#o.store.pinOverrides.size && !this.#o.store.generalOverrides.size)) return;
     const delay = this.#retryDelay;
     this.#retryDelay = Math.min(delay * 2, RETRY_MAX_MS);
     this.#retryTimer = setTimeout(() => {
       this.#retryTimer = null;
-      const waiting = [...this.#o.store.pinOverrides.entries()];
+      const waiting = [...this.#o.store.pinOverrides.entries(), ...this.#o.store.generalOverrides.entries()];
       if (waiting.some(([, state]) => !state.labelsAfter)) this.refresh().catch(() => {}); // a failure schedules the next try
       for (const [threadId, state] of waiting) if (state.threadFrom !== null) this.#readThread(threadId);
     }, delay);
@@ -138,6 +150,56 @@ export class LabelKeeper {
     store.pinOverrides.set(threadId, { onHome, read: this.#reads, threadFrom: taken ? null : arrived });
     if (!taken) this.#readThread(threadId);
     this.refresh().catch((error) => this.#o.log('warn', 'mobile gateway: labels unavailable after a pin; reading them again shortly', { error: String(error) }));
+    return isListedThread(fresh);
+  }
+
+  /**
+   * Make `threadId` the single 「总」 conversation: add 「总」 (creating it if missing) on `threadId` and
+   * remove 「总」 from every other conversation currently carrying it. False when `threadId` does not exist.
+   */
+  setGeneral(threadId: string): Promise<boolean> {
+    const write = this.#generalWrite.then(() => this.#writeGeneral(threadId));
+    this.#generalWrite = write.catch(() => undefined);
+    return write;
+  }
+
+  async #writeGeneral(threadId: string): Promise<boolean> {
+    const { store, upstream } = this.#o;
+    const addLabel = { name: GENERAL_LABEL_NAME, present: true, createIfMissing: { color: GENERAL_LABEL_COLOR } };
+    let fresh: UpstreamThread;
+    const sent = store.threadsMark();
+    try {
+      fresh = await upstream.json<UpstreamThread>('PATCH', `/api/threads/${encodeURIComponent(threadId)}`, { labelByName: addLabel });
+    } catch (error) {
+      if (error instanceof UpstreamError && error.status === 404) return false;
+      throw error;
+    }
+    const arrived = store.threadsMarkAfterNow();
+    const taken = store.upsertThread(fresh, sent);
+    store.generalOverrides.set(threadId, { onHome: true, read: this.#reads, threadFrom: taken ? null : arrived });
+    if (!taken) this.#readThread(threadId);
+
+    const others = [...store.threads.values()].filter((t) => t.id !== threadId && store.isGeneral(t.id)).map((t) => t.id);
+    for (const otherId of others) {
+      const clearSent = store.threadsMark();
+      try {
+        const cleared = await upstream.json<UpstreamThread>('PATCH', `/api/threads/${encodeURIComponent(otherId)}`, {
+          labelByName: { name: GENERAL_LABEL_NAME, present: false },
+        });
+        const clearArrived = store.threadsMarkAfterNow();
+        const clearTaken = store.upsertThread(cleared, clearSent);
+        store.generalOverrides.set(otherId, { onHome: false, read: this.#reads, threadFrom: clearTaken ? null : clearArrived });
+        if (!clearTaken) this.#readThread(otherId);
+      } catch (error) {
+        if (error instanceof UpstreamError && error.status === 404) {
+          store.generalOverrides.drop(otherId);
+        } else {
+          this.#o.log('warn', 'mobile gateway: could not clear previous general label', { otherId, error: String(error) });
+        }
+      }
+    }
+
+    this.refresh().catch((error) => this.#o.log('warn', 'mobile gateway: labels unavailable after setting general; reading them again shortly', { error: String(error) }));
     return isListedThread(fresh);
   }
 }

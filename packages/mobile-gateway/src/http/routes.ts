@@ -17,12 +17,24 @@ import type { GatewayStore, UpstreamThread } from '../state/store.js';
 import type { Sync } from '../state/sync.js';
 import { readDraft, writeDraftText, type HostDraft } from '../upstream/draft.js';
 import { UpstreamError, type UpstreamClient } from '../upstream/http.js';
-import { findMessage, previewRouting, readMessages, type MessagePage } from '../upstream/reads.js';
+import { createThread, findMessage, previewRouting, readMessages, type MessagePage } from '../upstream/reads.js';
 import { readThreadInto, takeThreadAnswer } from '../state/thread-reads.js';
 import { createAvatarRoute, type AvatarResizer } from './avatars.js';
 import { createHomeRoutes } from './home-routes.js';
 import { serveMedia } from './media.js';
-import { messageForm, PICTURES_ONLY_TEXT, sendImagesOf, type SendImage } from './send-images.js';
+import {
+  buildQuoteContextAttachment,
+  FILES_ONLY_TEXT,
+  messageForm,
+  PICTURES_ONLY_TEXT,
+  SEND_TOTAL_ATTACHMENTS_MAX,
+  sendFilesOf,
+  sendImagesOf,
+  sendQuoteOf,
+  type SendFile,
+  type SendImage,
+  type SendQuote,
+} from './send-images.js';
 import { createRoutingPreviewRoute } from './routing-preview.js';
 import { bearer, HttpError, readJson, sendError, sendJson, str, upstreamFailure } from './io.js';
 
@@ -55,6 +67,10 @@ interface OwnerSend {
   draftRevision: number | null;
   /** Pictures sent with the words (a multipart send); null when none. */
   images: SendImage[] | null;
+  /** Files sent with the words (a multipart send); null when none. */
+  files: SendFile[] | null;
+  /** Quoted message or excerpt attached as a host `quote` contextAttachment; null when none. */
+  quote: SendQuote | null;
 }
 
 /** What the host did with a send, as its receipt says (`accepted` for a send it received just now). */
@@ -220,9 +236,14 @@ export function createRoutes(s: RouteServices) {
     const draftRevision = body.draftRevision ?? null;
     if (!rawClientId || !UUID.test(rawClientId)) throw new HttpError(400, 'bad_request', 'clientId must be a UUID');
     const images = sendImagesOf(body.images);
-    if (!typed.trim() && !images) throw new HttpError(400, 'bad_request', 'text is empty');
-    // Pictures alone still go with words: the host takes no message without them (checked, sent and echoed alike).
-    const text = typed.trim() ? typed : PICTURES_ONLY_TEXT;
+    const files = sendFilesOf(body.files);
+    const quote = sendQuoteOf(body.quote);
+    if ((images?.length ?? 0) + (files?.length ?? 0) > SEND_TOTAL_ATTACHMENTS_MAX) {
+      throw new HttpError(400, 'bad_files', `images and files together must be at most ${SEND_TOTAL_ATTACHMENTS_MAX}`);
+    }
+    if (!typed.trim() && !images && !files && !quote) throw new HttpError(400, 'bad_request', 'text is empty');
+    // Pictures or files alone still go with words: the host takes no message without them unless contextAttachments is present.
+    const text = typed.trim() ? typed : images ? PICTURES_ONLY_TEXT : files ? FILES_ONLY_TEXT : '';
     if (draftRevision !== null && !isRevision(draftRevision)) throw new HttpError(400, 'bad_request', 'draftRevision must be a non-negative integer');
     const expectTo = body.expectTo === undefined ? null : catIdList(body.expectTo);
     if (expectTo === undefined) throw new HttpError(400, 'bad_request', `expectTo must be 1 to ${MAX_TARGETS} distinct cat ids`);
@@ -239,7 +260,7 @@ export function createRoutes(s: RouteServices) {
     // of an answered one gets that answer again.
     if (!entry || (retry && entry.answered)) {
       await requireConversation(threadId);
-      const send = { threadId, clientId, text, expectTo, draftRevision, images };
+      const send: OwnerSend = { threadId, clientId, text, expectTo, draftRevision, images, files, quote };
       const result = retry ? finishRetry(send) : firstSend(send);
       const fresh: SentEntry = { threadId, result, answered: false };
       entry = fresh;
@@ -266,7 +287,8 @@ export function createRoutes(s: RouteServices) {
    */
   async function firstSend(send: OwnerSend): Promise<SendOutcome> {
     if (send.expectTo) {
-      const check = await checkRecipients(send.threadId, send.text, send.expectTo);
+      const previewText = send.text || (send.images ? PICTURES_ONLY_TEXT : send.files ? FILES_ONLY_TEXT : '[引用]');
+      const check = await checkRecipients(send.threadId, previewText, send.expectTo);
       if (!check.ok) throw check.error;
     }
     // New to the host, so its 202 is this send received now (not a replay of an earlier one).
@@ -301,16 +323,29 @@ export function createRoutes(s: RouteServices) {
    * Hands the message to the host, with `expectTo` pinned to those cats (without, the host reads the text's @s
    * or the conversation's rule); returns the id it answered with. What that 202 means is the caller's to say.
    */
-  async function post({ threadId, clientId, text, expectTo, images }: OwnerSend): Promise<string> {
+  async function post({ threadId, clientId, text, expectTo, images, files, quote }: OwnerSend): Promise<string> {
+    const contextAttachments = quote
+      ? [buildQuoteContextAttachment(threadId, quote, s.store.rawMessageContent(threadId, quote.messageId))]
+      : null;
+    const multipart = images !== null || files !== null;
     let response: { status: number; body: unknown };
     try {
-      response = images
-        ? await s.upstream.sendEncoded('POST', '/api/messages', await messageForm({ content: text, threadId, idempotencyKey: clientId, confirmedTargetCats: expectTo }, images))
+      response = multipart
+        ? await s.upstream.sendEncoded(
+            'POST',
+            '/api/messages',
+            await messageForm(
+              { content: text, threadId, idempotencyKey: clientId, confirmedTargetCats: expectTo, contextAttachments },
+              images ?? [],
+              files ?? [],
+            ),
+          )
         : await s.upstream.send('POST', '/api/messages', {
             content: text,
             threadId,
             idempotencyKey: clientId,
             ...(expectTo ? { confirmedTargetCats: [...expectTo] } : {}),
+            ...(contextAttachments ? { contextAttachments } : {}),
           });
     } catch (error) {
       throw upstreamFailure(error);
@@ -333,8 +368,12 @@ export function createRoutes(s: RouteServices) {
    * time the host received it. One canceled before any cat got it, or removed (deleted or withdrawn), is not
    * published: the host's history does not show it either.
    */
-  async function settled({ threadId, clientId, text, draftRevision, images }: OwnerSend, receipt: Receipt): Promise<SendOutcome> {
-    if (receipt.status === 'accepted' || receipt.status === 'delivered') s.sync.ownerSent(threadId, receipt.id, clientId, text, receipt.at, images !== null);
+  async function settled({ threadId, clientId, text, draftRevision, images, files, quote }: OwnerSend, receipt: Receipt): Promise<SendOutcome> {
+    const hasAttachments = images !== null || files !== null;
+    const echoedQuote = quote ? { text: quote.text, sourceMessageId: quote.messageId } : null;
+    if (receipt.status === 'accepted' || receipt.status === 'delivered') {
+      s.sync.ownerSent(threadId, receipt.id, clientId, text, receipt.at, hasAttachments, echoedQuote);
+    }
     const draftAfter = draftRevision === null ? null : await takeSentText(threadId, draftRevision);
     return { messageId: receipt.id, status: receipt.status, draftRevision: draftAfter };
   }
@@ -447,6 +486,21 @@ export function createRoutes(s: RouteServices) {
     const presenter = s.sync.presenter();
     const children = presenter.children(threadId);
     const phoneFocused = [...(s.phoneFocus?.values() ?? [])].includes(threadId);
+    const inThread: string[] = [];
+    const seenCats = new Set<string>();
+    for (let i = page.messages.length - 1; i >= 0; i--) {
+      const a = page.messages[i]?.author;
+      if (a?.kind === 'cat' && a.catId && !seenCats.has(a.catId)) {
+        seenCats.add(a.catId);
+        inThread.push(a.catId);
+      }
+    }
+    for (const id of s.store.inThreadCatIds(threadId)) {
+      if (!seenCats.has(id)) {
+        seenCats.add(id);
+        inThread.push(id);
+      }
+    }
     sendJson(res, 200, {
       conversation: presenter.conversation(threadId),
       children: { total: children.total, running: children.running },
@@ -455,7 +509,37 @@ export function createRoutes(s: RouteServices) {
       processView: processViewOf(s.store.threads.get(threadId)?.bubbleCli),
       draft,
       phoneFocused,
+      inThreadCatIds: inThread,
     });
+  }
+
+  /** `POST /v1/conversations`: create a new empty conversation on the host (idempotent when `clientId` is given). */
+  async function createConversation(device: DeviceRecord, req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await readJson(req);
+    const rawClientId = body.clientId === undefined || body.clientId === null ? undefined : str(body.clientId, 64);
+    if (body.clientId !== undefined && body.clientId !== null && (!rawClientId || !UUID.test(rawClientId))) {
+      throw new HttpError(400, 'bad_request', 'clientId must be a UUID');
+    }
+    const title = body.title === undefined || body.title === null ? undefined : str(body.title, 200)?.trim();
+    if (body.title !== undefined && body.title !== null && !title) {
+      throw new HttpError(400, 'bad_request', 'title must be a non-empty string of at most 200 characters');
+    }
+    requireNotRevoked(device);
+    let created: UpstreamThread;
+    try {
+      created = await createThread(s.upstream, {
+        ...(rawClientId ? { idempotencyKey: rawClientId.toLowerCase() } : {}),
+        ...(title ? { title } : {}),
+      });
+    } catch (error) {
+      throw upstreamFailure(error);
+    }
+    if (!created || typeof created.id !== 'string' || !created.id) {
+      throw new HttpError(502, 'upstream_error', 'Cat Café created a conversation without an id');
+    }
+    s.store.upsertThread(created);
+    s.sync.changed();
+    sendJson(res, 201, { conversation: s.sync.presenter().conversation(created.id) });
   }
 
   /** `GET .../messages/:messageId/process`: the reply's tool calls, never their arguments. */
@@ -558,6 +642,7 @@ export function createRoutes(s: RouteServices) {
 
     await ready();
     if (method === 'GET' && path === '/v1/home') return sendJson(res, 200, s.sync.presenter().home());
+    if (method === 'GET' && path === '/v1/cats') return sendJson(res, 200, { cats: s.sync.presenter().mentionCats() });
     if (method === 'POST' && path === '/v1/waiting/snooze') return home.snooze(device, req, res);
     if (method === 'POST' && path === '/v1/stale/dismiss') return home.dismiss(device, req, res);
     if (method === 'POST' && path === '/v1/ask/verdict') return home.verdict(device, req, res);
@@ -565,6 +650,7 @@ export function createRoutes(s: RouteServices) {
       if ((url.searchParams.get('scope') ?? 'all') !== 'all') throw new HttpError(400, 'bad_request', 'Only scope=all is supported');
       return sendJson(res, 200, s.sync.presenter().all(url.searchParams.get('cursor') ?? undefined));
     }
+    if (method === 'POST' && path === '/v1/conversations') return createConversation(device, req, res);
     const groupMatch = path.match(/^\/v1\/groups\/([^/]+)$/);
     if (method === 'GET' && groupMatch) {
       const id = decodeURIComponent(groupMatch[1]!).replace(/^group:/, '');
@@ -577,7 +663,7 @@ export function createRoutes(s: RouteServices) {
       if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
       return processDetail(decodeURIComponent(processMatch[1]!), decodeURIComponent(processMatch[2]!), res);
     }
-    const conv = path.match(/^\/v1\/conversations\/([^/]+)(\/(messages|stop|children|home|process-view|draft|routing-preview|read))?$/);
+    const conv = path.match(/^\/v1\/conversations\/([^/]+)(\/(messages|stop|children|home|general|process-view|draft|routing-preview|read))?$/);
     if (!conv) throw new HttpError(404, 'not_found', 'No such endpoint');
     const threadId = decodeURIComponent(conv[1]!);
     const sub = conv[3];
@@ -603,6 +689,7 @@ export function createRoutes(s: RouteServices) {
     }
     if (method === 'POST' && sub === 'stop') return stop(threadId, req, res);
     if (method === 'PUT' && sub === 'home') return home.setHome(threadId, device, req, res);
+    if (method === 'PUT' && sub === 'general') return home.setGeneral(threadId, device, req, res);
     if (method === 'PUT' && sub === 'process-view') return setProcessView(threadId, device, req, res);
     if (method === 'PUT' && sub === 'draft') return putDraft(threadId, device, req, res);
     if (method === 'POST' && sub === 'routing-preview') return routingPreview(threadId, req, res);

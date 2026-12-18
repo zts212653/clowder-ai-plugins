@@ -219,3 +219,62 @@ struct ToastModifier: ViewModifier {
 extension View {
     func toast(_ text: Binding<String?>) -> some View { modifier(ToastModifier(text: text)) }
 }
+
+/// 38×38 rounded circle button used in v6 top bars (hamburger, new conversation, `⋯`, settings).
+struct HeaderCircleButton: View {
+    let systemName: String
+    var accessibilityLabel: String
+    var identifier: String? = nil
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(Palette.ink)
+                .frame(width: 38, height: 38)
+                .background(Palette.canvas, in: Circle())
+                .overlay(Circle().strokeBorder(Palette.hairlineStrong))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityIdentifier(identifier ?? "")
+    }
+}
+
+/// Cat-head silhouette matching the v6 「总」 bottom tab icon (`phone-ia.html`).
+struct CatTabIcon: View {
+    var active: Bool
+
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width
+            let h = size.height
+            let s = min(w, h) / 20.0
+            let ox = (w - 20 * s) / 2
+            let oy = (h - 20 * s) / 2
+            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: ox + x * s, y: oy + y * s) }
+
+            var head = Path()
+            head.move(to: pt(4.2, 8.6))
+            head.addLine(to: pt(4.6, 2.6))
+            head.addLine(to: pt(8.4, 5.3))
+            head.addQuadCurve(to: pt(11.6, 5.3), control: pt(10.0, 4.8))
+            head.addLine(to: pt(15.4, 2.6))
+            head.addLine(to: pt(15.8, 8.6))
+            head.addQuadCurve(to: pt(10.0, 16.6), control: pt(16.6, 15.6))
+            head.addQuadCurve(to: pt(4.2, 8.6), control: pt(3.4, 15.6))
+            head.closeSubpath()
+
+            let color = active ? Palette.ink : Palette.faint
+            ctx.stroke(head, with: .color(color), style: StrokeStyle(lineWidth: 1.6 * s, lineCap: .round, lineJoin: .round))
+            let eyeR = 0.9 * s
+            for ex in [7.6, 12.4] as [CGFloat] {
+                let c = pt(ex, 10.6)
+                ctx.fill(Path(ellipseIn: CGRect(x: c.x - eyeR, y: c.y - eyeR, width: eyeR * 2, height: eyeR * 2)), with: .color(color))
+            }
+        }
+        .frame(width: 22, height: 22)
+    }
+}

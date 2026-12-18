@@ -107,6 +107,27 @@ public final class GatewayClient: @unchecked Sendable {
         return (try decode(HomeResponse.self, data), data)
     }
 
+    /// Routable cats for the `@` mention picker, in the desktop's catalog order.
+    public func cats() async throws -> [MentionCat] {
+        let (data, _) = try await perform("GET", path: ["v1", "cats"])
+        return try decode(MentionCatsResponse.self, data).cats
+    }
+
+    /// Creates a new empty conversation on the host (idempotent by `clientId`).
+    public func createConversation(clientId: String = UUID().uuidString.lowercased(), title: String? = nil) async throws -> Conversation {
+        let body = try encoder.encode(CreateConversationRequest(clientId: clientId, title: title))
+        let (data, _) = try await perform("POST", path: ["v1", "conversations"], body: body)
+        return try decode(CreateConversationResponse.self, data).conversation
+    }
+
+    /// Tags this conversation with 「总」 and removes 「总」 from any other conversation. A `home` event follows.
+    @discardableResult
+    public func setGeneral(_ conversationId: String) async throws -> SetGeneralResponse {
+        let body = try encoder.encode(EmptyBody())
+        let (data, _) = try await perform("PUT", path: ["v1", "conversations", conversationId, "general"], body: body)
+        return try decode(SetGeneralResponse.self, data)
+    }
+
     public func conversation(_ id: String) async throws -> (ConversationDetail, Data) {
         let (data, _) = try await perform("GET", path: ["v1", "conversations", id])
         return (try decode(ConversationDetail.self, data), data)
@@ -125,21 +146,26 @@ public final class GatewayClient: @unchecked Sendable {
     /// `retry`: this clientId was sent before and its outcome is unknown; the gateway finishes that send, and
     /// answers 409 `send_unsettled` (not "not sent") while the host cannot say.
     /// `images`: 1 to 4 pictures sent with the text (the text may then be empty); a retry sends them again.
-    public func send(_ id: String, clientId: String, text: String, images: [OutgoingImage]? = nil, draftRevision: Int? = nil,
-                     expectTo: [String]? = nil, retry: Bool = false) async throws -> SendMessageResponse {
+    /// `files`: generic files sent alongside text/images (combined images + files at most 5).
+    /// `quote`: optional quoted message excerpt sent as a host `contextAttachments` quote.
+    public func send(_ id: String, clientId: String, text: String, images: [OutgoingImage]? = nil,
+                     files: [OutgoingFile]? = nil, quote: OutgoingQuote? = nil,
+                     draftRevision: Int? = nil, expectTo: [String]? = nil, retry: Bool = false) async throws -> SendMessageResponse {
         let pictures = images?.isEmpty == false ? images : nil
+        let attachments = files?.isEmpty == false ? files : nil
         let body = try encoder.encode(SendMessageRequest(clientId: clientId, text: text, draftRevision: draftRevision, expectTo: expectTo,
-                                                         retry: retry ? true : nil, images: pictures))
+                                                         retry: retry ? true : nil, images: pictures, files: attachments, quote: quote))
         // If an earlier address timed out or dropped after the request may have reached the gateway,
         // subsequent candidate addresses must treat it as a retry so the host receipt settles it.
         let retryBody: (() throws -> Data)? = retry ? nil : { [encoder] in
             try encoder.encode(SendMessageRequest(clientId: clientId, text: text, draftRevision: draftRevision, expectTo: expectTo,
-                                                  retry: true, images: pictures))
+                                                  retry: true, images: pictures, files: attachments, quote: quote))
         }
-        // Pictures are megabytes over home Wi-Fi; the host also has to store them before it answers. Not 60: that is
+        // Pictures and files are megabytes over home Wi-Fi; the host also has to store them before it answers. Not 60: that is
         // URLRequest's default, which URLSession takes as unset and replaces with the session's 10 seconds.
+        let hasMedia = pictures != nil || attachments != nil
         let (data, _) = try await perform("POST", path: ["v1", "conversations", id, "messages"], body: body,
-                                          retryBody: retryBody, timeout: pictures == nil ? 10 : 90)
+                                          retryBody: retryBody, timeout: hasMedia ? 90 : 10)
         return try decode(SendMessageResponse.self, data)
     }
 

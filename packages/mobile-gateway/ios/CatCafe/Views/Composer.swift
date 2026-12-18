@@ -1,63 +1,227 @@
 import CatCafeKit
 import PhotosUI
 import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
 
-/// The floating input at the bottom: the brightest thing on screen (paper on the work surface).
-/// Voice input in this version is the keyboard's own dictation.
+/// The floating input at the bottom: paper on the work surface, with `+` attachment sheet
+/// (相册 / 拍照 / 文件), floating `@` cat mention picker, grey quote bar, and send button.
 struct ComposerBar: View {
     @Binding var text: String
     let placeholder: String
     var offline: Bool
     var focused: FocusState<Bool>.Binding
-    /// Whom the text goes to, from the host's routing preview; said above the field. While it is being
-    /// checked for the current text, the send waits (what the owner sees is what is sent).
+    /// Whom the text goes to, from the host's routing preview; said above the field.
     var routing: ConversationStore.RoutingLine? = nil
+    /// Quoted message excerpt waiting to be sent with this message.
+    var quote: DraftQuote? = nil
     /// Pictures picked for this message; shown above the field, each with a way to take it out.
     var pictures: [ComposerPicture] = []
-    /// Set where a message may carry pictures: the photo button then shows, and a picked one comes here.
+    /// Generic files picked for this message; shown above the field as removable chips.
+    var files: [ComposerFile] = []
+    /// Routable cats in desktop catalog order (`GET /v1/cats`), for `@` completion.
+    var mentionCats: [MentionCat] = []
+    /// Cats that have spoken in this conversation (most recent first).
+    var inThreadCatIds: [String] = []
+    /// Whether `@thread` should appear in the `@` picker (false on New Conversation).
+    var includeThreadGroup: Bool = true
+    /// Callbacks for attachments and quote.
     var onPick: ((ComposerPicture) -> Void)? = nil
     var onRemovePicture: ((ComposerPicture.ID) -> Void)? = nil
+    var onPickFile: ((OutgoingFile) -> Void)? = nil
+    var onRemoveFile: ((ComposerFile.ID) -> Void)? = nil
+    var onClearQuote: (() -> Void)? = nil
+    var onNotice: ((String) -> Void)? = nil
     var onSend: () -> Void
 
     @State private var picked: [PhotosPickerItem] = []
-    @State private var pickerOpen = false
-    /// How many the picker lets him pick, fixed when it opened.
+    @State private var attachMenuOpen = false
+    @State private var photoPickerOpen = false
+    @State private var cameraOpen = false
+    @State private var fileImporterOpen = false
+    /// How many photos the picker lets him pick, fixed when it opened.
     @State private var pickerRoom = 1
-    /// Picked pictures still being made ready to send.
+    /// Picked pictures still being prepared to send.
     @State private var preparing = 0
+    @State private var selection: TextSelection?
+    @State private var selectionText = ""
+
+    private var hasAttachmentsSupport: Bool { onPick != nil || onPickFile != nil }
 
     private var hasContent: Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pictures.isEmpty
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !pictures.isEmpty
+            || !files.isEmpty
+            || quote != nil
     }
 
-    /// Pictures past what one message takes (some came back while others were picked).
-    private var surplus: Int { max(0, pictures.count - ComposerPicture.maxCount) }
+    private var pictureSurplus: Int { max(0, pictures.count - ComposerPicture.maxCount) }
+    private var totalSurplus: Int { max(0, pictures.count + files.count - ComposerFile.maxTotalAttachments) }
 
     private var canSend: Bool {
-        !offline && hasContent && routing != .checking && preparing == 0 && surplus == 0
+        !offline && hasContent && routing != .checking && preparing == 0 && pictureSurplus == 0 && totalSurplus == 0
+    }
+
+    private var cursorUTF16: Int {
+        if let selection, selectionText == text {
+            switch selection.indices {
+            case .selection(let range):
+                if let offset = Self.safeUTF16Offset(of: range.upperBound, in: text) {
+                    return offset
+                }
+            case .multiSelection(let rangeSet):
+                if let upper = rangeSet.ranges.last?.upperBound,
+                   let offset = Self.safeUTF16Offset(of: upper, in: text) {
+                    return offset
+                }
+            @unknown default:
+                break
+            }
+        }
+        return text.utf16.count
+    }
+
+    /// Resolves a `String.Index` to a UTF-16 offset without ever subscripting with a potentially stale index.
+    private static func safeUTF16Offset(of index: String.Index, in string: String) -> Int? {
+        if index == string.endIndex { return string.utf16.count }
+        var cur = string.startIndex
+        var utf16 = 0
+        while cur < string.endIndex {
+            if cur == index { return utf16 }
+            utf16 += string[cur].utf16.count
+            cur = string.index(after: cur)
+        }
+        return nil
+    }
+
+    private var activeMention: (trigger: MentionTrigger, options: [MentionOption])? {
+        guard !mentionCats.isEmpty,
+              let trigger = MentionPicker.detectTrigger(in: text, cursorUTF16: cursorUTF16)
+        else { return nil }
+        let options = MentionPicker.options(
+            cats: mentionCats,
+            inThreadCatIds: inThreadCatIds,
+            query: trigger.query,
+            includeThreadGroup: includeThreadGroup
+        )
+        return options.isEmpty ? nil : (trigger, options)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if let mention = activeMention {
+                MentionPopup(options: mention.options) { option in
+                    let applied = MentionPicker.apply(option, to: text, trigger: mention.trigger)
+                    text = applied.text
+                    selectionText = applied.text
+                    if let idx = applied.text.utf16.index(applied.text.utf16.startIndex, offsetBy: applied.cursorUTF16, limitedBy: applied.text.utf16.endIndex) {
+                        selection = TextSelection(insertionPoint: idx)
+                    }
+                    focused.wrappedValue = true
+                }
+                .padding(.horizontal, 12)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            composerBox
+                .padding(.horizontal, 12)
+        }
+        .padding(.top, 6)
+        .padding(.bottom, 6)
+        .onChange(of: selection) { _, _ in
+            selectionText = text
+        }
+        .onChange(of: text) { _, newValue in
+            if selectionText != newValue { selection = nil }
+        }
+        .animation(.easeOut(duration: 0.16), value: activeMention?.options.map(\.id))
+        .animation(.easeOut(duration: 0.16), value: quote)
+        .confirmationDialog("添加内容", isPresented: $attachMenuOpen, titleVisibility: .hidden) {
+            if onPick != nil {
+                Button("相册") { openPhotos() }
+                Button("拍照") { openCamera() }
+            }
+            if onPickFile != nil {
+                Button("文件") { openFiles() }
+            }
+            Button("取消", role: .cancel) {}
+        }
+        .photosPicker(isPresented: $photoPickerOpen, selection: $picked, maxSelectionCount: max(1, pickerRoom),
+                      selectionBehavior: .ordered, matching: .images)
+        .onChange(of: picked) { _, items in
+            guard !items.isEmpty else { return }
+            picked = []
+            preparing += items.count
+            Task {
+                for item in items {
+                    if let data = try? await item.loadTransferable(type: Data.self),
+                       let picture = await ComposerPicture.prepare(data) {
+                        #if DEBUG
+                        if let ms = ProcessInfo.processInfo.environment["CATCAFE_PREPARE_DELAY_MS"].flatMap(Int.init) {
+                            try? await Task.sleep(for: .milliseconds(ms))
+                        }
+                        #endif
+                        onPick?(picture)
+                    }
+                    preparing -= 1
+                }
+            }
+        }
+        .fullScreenCover(isPresented: $cameraOpen) {
+            CameraPicker { image in
+                cameraOpen = false
+                guard let data = image.jpegData(compressionQuality: 0.9) else { return }
+                preparing += 1
+                Task {
+                    if let picture = await ComposerPicture.prepare(data) {
+                        onPick?(picture)
+                    }
+                    preparing -= 1
+                }
+            } onCancel: {
+                cameraOpen = false
+            }
+            .ignoresSafeArea()
+        }
+        .fileImporter(isPresented: $fileImporterOpen, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            handleImportedFiles(result)
+        }
+    }
+
+    private var composerBox: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let quote {
+                QuoteComposerBar(quote: quote) {
+                    onClearQuote?()
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             if let routing, !offline, hasContent { routingLine(routing) }
             if !pictures.isEmpty || preparing > 0 { pictureStrip }
-            if surplus > 0 {
-                Text("一条最多 \(ComposerPicture.maxCount) 张，先去掉 \(surplus) 张再发")
+            if !files.isEmpty { fileStrip }
+            if pictureSurplus > 0 {
+                Text("一条最多 \(ComposerPicture.maxCount) 张图，先去掉 \(pictureSurplus) 张再发")
                     .font(Fonts.meta)
                     .foregroundStyle(Palette.warningText)
                     .padding(.leading, 8)
                     .accessibilityIdentifier("composerTooManyPictures")
+            } else if totalSurplus > 0 {
+                Text("一条最多附 \(ComposerFile.maxTotalAttachments) 个图片或文件，先去掉 \(totalSurplus) 个再发")
+                    .font(Fonts.meta)
+                    .foregroundStyle(Palette.warningText)
+                    .padding(.leading, 8)
+                    .accessibilityIdentifier("composerTooManyAttachments")
             }
             HStack(alignment: .bottom, spacing: 8) {
-                if onPick != nil { photoButton }
-                TextField(placeholder, text: $text, axis: .vertical)
+                if hasAttachmentsSupport { plusButton }
+                TextField(placeholder, text: $text, selection: $selection, axis: .vertical)
                     .font(.system(size: 16))
                     .foregroundStyle(Palette.ink)
                     .tint(Palette.primary)
                     .lineLimit(1...6)
                     .focused(focused)
                     .padding(.vertical, 9)
-                    .padding(.leading, 8)
+                    .padding(.leading, hasAttachmentsSupport ? 2 : 8)
                     .accessibilityLabel(placeholder)
                     .accessibilityIdentifier("composerField")
                 Button(action: send) {
@@ -85,9 +249,6 @@ struct ComposerBar: View {
         .background(Palette.canvas, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Palette.hairlineStrong))
         .shadow(color: Palette.ink.opacity(0.08), radius: 14, y: 6)
-        .padding(.horizontal, 12)
-        .padding(.top, 6)
-        .padding(.bottom, 6)
     }
 
     private func send() {
@@ -95,45 +256,68 @@ struct ComposerBar: View {
         onSend()
     }
 
-    /// Opens Photos (screenshots are there too); up to four pictures a message. How many it lets him pick is fixed
-    /// when it opens: a send given back meanwhile does not change it under his fingers, and what he picked is all kept.
-    private var photoButton: some View {
-        let room = max(0, ComposerPicture.maxCount - pictures.count - preparing)
-        return Button {
-            pickerRoom = room
-            pickerOpen = true
+    private var plusButton: some View {
+        Button {
+            focused.wrappedValue = false
+            attachMenuOpen = true
         } label: {
-            Image(systemName: "photo")
-                .font(.system(size: 17, weight: .regular))
-                .foregroundStyle(room > 0 ? Palette.body : Palette.faint)
+            Image(systemName: "plus")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(Palette.ink)
                 .frame(width: 36, height: 36)
+                .background(Palette.surface2, in: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .disabled(room <= 0)
-        .accessibilityLabel("从相册选图")
-        .accessibilityIdentifier("composerPhotos")
-        .photosPicker(isPresented: $pickerOpen, selection: $picked, maxSelectionCount: max(1, pickerRoom),
-                      selectionBehavior: .ordered, matching: .images)
-        .onChange(of: picked) { _, items in
-            guard !items.isEmpty else { return }
-            picked = []
-            preparing += items.count
-            Task {
-                for item in items {
-                    if let data = try? await item.loadTransferable(type: Data.self),
-                       let picture = await ComposerPicture.prepare(data) {
-                        #if DEBUG
-                        // UI tests only (PictureFlowTests): a slow Photos read, so the Mac can be switched meanwhile.
-                        if let ms = ProcessInfo.processInfo.environment["CATCAFE_PREPARE_DELAY_MS"].flatMap(Int.init) {
-                            try? await Task.sleep(for: .milliseconds(ms))
-                        }
-                        #endif
-                        onPick?(picture)
-                    }
-                    preparing -= 1
-                }
+        .accessibilityLabel("添加图片或文件")
+        .accessibilityIdentifier("composerPlus")
+    }
+
+    private func openPhotos() {
+        let totalRoom = max(0, ComposerFile.maxTotalAttachments - pictures.count - files.count - preparing)
+        let photoRoom = min(totalRoom, max(0, ComposerPicture.maxCount - pictures.count - preparing))
+        guard photoRoom > 0 else {
+            onNotice?("一条最多附 \(ComposerPicture.maxCount) 张图（图片和文件合计最多 \(ComposerFile.maxTotalAttachments) 个）")
+            return
+        }
+        pickerRoom = photoRoom
+        photoPickerOpen = true
+    }
+
+    private func openCamera() {
+        let totalRoom = max(0, ComposerFile.maxTotalAttachments - pictures.count - files.count - preparing)
+        let photoRoom = min(totalRoom, max(0, ComposerPicture.maxCount - pictures.count - preparing))
+        guard photoRoom > 0 else {
+            onNotice?("一条最多附 \(ComposerPicture.maxCount) 张图（图片和文件合计最多 \(ComposerFile.maxTotalAttachments) 个）")
+            return
+        }
+        guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
+            onNotice?("这台设备现在用不了相机")
+            return
+        }
+        cameraOpen = true
+    }
+
+    private func openFiles() {
+        let totalRoom = max(0, ComposerFile.maxTotalAttachments - pictures.count - files.count - preparing)
+        guard totalRoom > 0 else {
+            onNotice?("一条最多附 \(ComposerFile.maxTotalAttachments) 个图片或文件")
+            return
+        }
+        fileImporterOpen = true
+    }
+
+    private func handleImportedFiles(_ result: Result<[URL], Error>) {
+        guard case .success(let urls) = result else { return }
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: url), !data.isEmpty else {
+                onNotice?("没能读取「\(url.lastPathComponent)」")
+                continue
             }
+            let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+            onPickFile?(OutgoingFile(name: url.lastPathComponent, type: mime, data: data))
         }
     }
 
@@ -178,6 +362,49 @@ struct ComposerBar: View {
         }
     }
 
+    private var fileStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(files) { item in
+                    HStack(spacing: 6) {
+                        Image(systemName: "doc")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Palette.primary)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(item.name)
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(Palette.ink)
+                                .lineLimit(1)
+                                .frame(maxWidth: 150, alignment: .leading)
+                            Text(item.sizeText)
+                                .font(.system(size: 11))
+                                .foregroundStyle(Palette.faint)
+                        }
+                        Button {
+                            onRemoveFile?(item.id)
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(Palette.muted)
+                                .frame(width: 20, height: 20)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("移除文件 \(item.name)")
+                    }
+                    .padding(.leading, 9)
+                    .padding(.trailing, 5)
+                    .padding(.vertical, 6)
+                    .background(Palette.surface2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.hairline))
+                    .accessibilityIdentifier("composerFile")
+                }
+            }
+            .padding(.top, 4)
+            .padding(.horizontal, 8)
+        }
+    }
+
     @ViewBuilder private func routingLine(_ line: ConversationStore.RoutingLine) -> some View {
         switch line {
         case .ready(let preview): previewLine(preview)
@@ -200,8 +427,6 @@ struct ComposerBar: View {
         .accessibilityIdentifier("composerRecipient")
     }
 
-    /// 「发给 奶盖、小太阳」, with why when no @ in the text decides it; @-ed cats the host cannot run in
-    /// warning colour.
     private func previewLine(_ routing: RoutingPreview) -> some View {
         let names = routing.targets.map(\.name).joined(separator: "、")
         let blocked = routing.unavailable.map(\.name).joined(separator: "、")
@@ -226,8 +451,6 @@ struct ComposerBar: View {
         .accessibilityIdentifier("composerRecipient")
     }
 
-    /// Why the host picked them when no @ in the text did (the desktop's words); nil when the text's own
-    /// @s decide it or the reason is one the app does not know.
     static func why(_ reason: String) -> String? {
         switch reason {
         case "previous_user_mentions": String(localized: "你上一次 @ 的")
@@ -236,6 +459,174 @@ struct ComposerBar: View {
         case "default_cat": String(localized: "默认猫")
         case "available_participant": String(localized: "这条线里能接的猫")
         default: nil
+        }
+    }
+}
+
+/// Grey warm quote strip sitting directly above the composer while quoting a message excerpt.
+struct QuoteComposerBar: View {
+    let quote: DraftQuote
+    var onClear: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                if let author = quote.authorName, !author.isEmpty {
+                    Text("引用 \(author)")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Palette.primaryActive)
+                }
+                Text(quote.text)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.body)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
+            .padding(.leading, 9)
+            .overlay(alignment: .leading) {
+                Capsule()
+                    .fill(Palette.primary)
+                    .frame(width: 2.5)
+                    .padding(.vertical, 1)
+            }
+            Spacer(minLength: 4)
+            Button(action: onClear) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Palette.muted)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("取消引用")
+            .accessibilityIdentifier("clearQuoteButton")
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Palette.surface2, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Palette.hairline))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("composerQuoteBar")
+    }
+}
+
+/// Floating `@` cat mention picker matching v6 `.mpop` style above the composer.
+struct MentionPopup: View {
+    let options: [MentionOption]
+    var onSelect: (MentionOption) -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 2) {
+                ForEach(Array(options.prefix(12).enumerated()), id: \.element.id) { index, option in
+                    Button {
+                        onSelect(option)
+                    } label: {
+                        row(option, highlight: index == 0)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("mentionOption-\(option.handle)")
+                }
+            }
+            .padding(6)
+        }
+        .frame(maxHeight: 220)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(Palette.canvas, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Palette.hairlineStrong))
+        .shadow(color: Color(red: 60 / 255, green: 40 / 255, blue: 20 / 255, opacity: 0.14), radius: 14, y: 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("mentionPopup")
+    }
+
+    @ViewBuilder private func row(_ option: MentionOption, highlight: Bool) -> some View {
+        HStack(spacing: 10) {
+            switch option {
+            case .cat(let cat, let inThread):
+                AvatarView(cat: CatRef(id: cat.id, name: cat.name, model: cat.model, avatarUrl: cat.avatarUrl), size: 26, ring: false)
+                Text(cat.name)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                if inThread {
+                    Text("本帖")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Palette.primaryActive)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Palette.primarySoft, in: Capsule())
+                }
+                Spacer(minLength: 6)
+                Text(cat.handle)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.faint)
+                    .lineLimit(1)
+            case .group(let group):
+                Image(systemName: "person.2")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Palette.primary)
+                    .frame(width: 26, height: 26)
+                    .background(Palette.primarySoft, in: Circle())
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(group.label)
+                        .font(.system(size: 14.5, weight: .medium))
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(1)
+                    Text(group.subtitle)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Palette.faint)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                Text(group.handle)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.faint)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(highlight ? Palette.surface2 : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .contentShape(Rectangle())
+    }
+}
+
+/// System camera wrapper for the composer `+` menu.
+private struct CameraPicker: UIViewControllerRepresentable {
+    var onCapture: (UIImage) -> Void
+    var onCancel: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onCapture: onCapture, onCancel: onCancel) }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
+
+    final class Coordinator: NSObject, UINavigationControllerDelegate, UIImagePickerControllerDelegate {
+        let onCapture: (UIImage) -> Void
+        let onCancel: () -> Void
+
+        init(onCapture: @escaping (UIImage) -> Void, onCancel: @escaping () -> Void) {
+            self.onCapture = onCapture
+            self.onCancel = onCancel
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            onCancel()
+        }
+
+        func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            if let image = info[.originalImage] as? UIImage {
+                onCapture(image)
+            } else {
+                onCancel()
+            }
         }
     }
 }
@@ -276,7 +667,6 @@ struct DraftConflictBar: View {
         .padding(.leading, 12)
         .padding(.trailing, 8)
         .padding(.vertical, 7)
-        // The warning tint over paper, so the history does not show through.
         .background(Palette.warningSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .background(Palette.canvas, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.warningBorder))

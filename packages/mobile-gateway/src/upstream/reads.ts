@@ -18,6 +18,27 @@ export async function readCats(upstream: UpstreamClient): Promise<UpstreamCat[]>
   return (await upstream.json<{ cats?: UpstreamCat[] }>('GET', '/api/cats')).cats ?? [];
 }
 
+/** The owner's custom cat display order (`GET /api/config/cat-order`); empty when unset or unsupported. */
+export async function readCatOrder(upstream: UpstreamClient): Promise<string[]> {
+  try {
+    const res = await upstream.json<{ catOrder?: unknown }>('GET', '/api/config/cat-order');
+    return Array.isArray(res?.catOrder) ? res.catOrder.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Create a new conversation on the host (`POST /api/threads`), idempotent when `idempotencyKey` is given. */
+export async function createThread(
+  upstream: UpstreamClient,
+  input: { idempotencyKey?: string; title?: string },
+): Promise<UpstreamThread> {
+  const body: Record<string, unknown> = {};
+  if (input.idempotencyKey) body.idempotencyKey = input.idempotencyKey;
+  if (input.title) body.title = input.title;
+  return upstream.json<UpstreamThread>('POST', '/api/threads', body);
+}
+
 /** Full thread objects (with parentThreadId and pinned); the sidebar view lacks the parent link. */
 export async function readThreads(upstream: UpstreamClient): Promise<UpstreamThread[]> {
   return (await upstream.json<{ threads?: UpstreamThread[] }>('GET', '/api/threads')).threads ?? [];

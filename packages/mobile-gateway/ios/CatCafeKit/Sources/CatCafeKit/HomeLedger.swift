@@ -49,6 +49,13 @@ public struct HomeLedger: Sendable {
         var written: Stamp?
     }
     private var verdicts: [String: [VerdictAction]] = [:]
+    private struct GeneralAction: Sendable {
+        let action: Int
+        let conversationId: String
+        let conversation: Conversation?
+        var written: Stamp?
+    }
+    private var generals: [GeneralAction] = []
     private var lastAction = 0
 
     public init(server: HomeResponse? = nil) {
@@ -72,23 +79,25 @@ public struct HomeLedger: Sendable {
     /// What the app shows: the newest home with every unsettled action applied.
     public var shown: HomeResponse? {
         compose(hiding: onTheirWay.union(putOff.keys), pins: pins.compactMapValues { $0.last?.pinned },
-                verdicts: verdicts.compactMapValues { $0.last?.needsOwner })
+                verdicts: verdicts.compactMapValues { $0.last?.needsOwner }, general: generals.last)
     }
 
     /// What the cache keeps: the newest home with the actions that went through applied, not the
     /// ones still on their way (if the app is closed meanwhile, their result is unknown).
     public var settled: HomeResponse? {
         compose(hiding: Set(putOff.keys), pins: pins.compactMapValues { $0.last { $0.written != nil }?.pinned },
-                verdicts: verdicts.compactMapValues { $0.last { $0.written != nil }?.needsOwner })
+                verdicts: verdicts.compactMapValues { $0.last { $0.written != nil }?.needsOwner },
+                general: generals.last { $0.written != nil })
     }
 
-    private func compose(hiding: Set<String>, pins: [String: Bool], verdicts: [String: Bool]) -> HomeResponse? {
+    private func compose(hiding: Set<String>, pins: [String: Bool], verdicts: [String: Bool], general: GeneralAction?) -> HomeResponse? {
         guard var home = server else { return nil }
         for (id, needsOwner) in verdicts.sorted(by: { $0.key < $1.key }) {
             home.applyVerdict(id, needsOwner: needsOwner, nowMs: home.serverTime)
         }
         home.removeWaiting(hiding)
         for (id, pinned) in pins { home.setHomePinned(pinned, for: id) }
+        if let general { home.setGeneral(general.conversationId, conversation: general.conversation) }
         return home
     }
 
@@ -107,6 +116,7 @@ public struct HomeLedger: Sendable {
             let kept = actions.filter { action in !(action.written.map { shows(home, $0) } ?? false) }
             return kept.isEmpty ? nil : kept
         }
+        generals = generals.filter { action in !(action.written.map { shows(home, $0) } ?? false) }
     }
 
     // MARK: Not now
@@ -169,5 +179,25 @@ public struct HomeLedger: Sendable {
     public mutating func verdictFailed(_ id: String, action: Int) {
         verdicts[id]?.removeAll { $0.action == action }
         if verdicts[id]?.isEmpty == true { verdicts[id] = nil }
+    }
+
+    // MARK: 「总」 conversation
+
+    /// Starts switching 「总」 to `conversationId`; its action number settles it later.
+    public mutating func beginGeneral(_ conversationId: String, conversation: Conversation? = nil) -> Int {
+        lastAction += 1
+        generals.append(GeneralAction(action: lastAction, conversationId: conversationId, conversation: conversation, written: nil))
+        return lastAction
+    }
+
+    /// Went through as the write of `version` in `run`.
+    public mutating func generalSucceeded(action: Int, run: Int64, version: Int64) {
+        guard let index = generals.firstIndex(where: { $0.action == action }) else { return }
+        generals[index].written = Stamp(run: run, version: version)
+        if let server { confirm(by: server) }
+    }
+
+    public mutating func generalFailed(action: Int) {
+        generals.removeAll { $0.action == action }
     }
 }

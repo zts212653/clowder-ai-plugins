@@ -1,5 +1,6 @@
 import CatCafeKit
 import SwiftUI
+import UIKit
 
 /// Markdown in messages: blocks from CatCafeKit's parser, inline syntax (bold, italic,
 /// inline code, links) through AttributedString. Links go through the environment's
@@ -57,11 +58,15 @@ enum MessageText {
 /// Renders a message's Markdown as blocks. `caret` is set while a reply is streaming:
 /// a terracotta bar is drawn after the last word.
 struct MarkdownView: View {
+    @Environment(\.openURL) private var openURL
     let text: String
     var fontSize: CGFloat = 16
     var caret: Bool? = nil
     /// Takes the full width (messages, cards); false hugs the text (bubbles).
     var fill = true
+    /// When set on settled (non-streaming) text, uses a read-only `UITextView` so selecting characters
+    /// surfaces 「引用」 directly beside 「拷贝」 in the native iOS edit menu.
+    var onQuote: ((String) -> Void)? = nil
 
     var body: some View {
         let streaming = caret != nil
@@ -73,23 +78,17 @@ struct MarkdownView: View {
             if blocks.isEmpty, let caret { caretText(caret) }
         }
         .frame(maxWidth: fill ? .infinity : nil, alignment: .leading)
-        .textSelection(.enabled)
+        .modifier(TextSelectionFallback(enabled: onQuote == nil || streaming))
     }
 
     @ViewBuilder private func blockView(_ block: MarkdownBlock, last: Bool) -> some View {
         switch block {
         case .paragraph(let text):
-            inlineText(text, last: last)
-                .font(.system(size: fontSize))
-                .lineSpacing(fontSize * 0.38)
-                .foregroundStyle(Palette.ink)
-                .fixedSize(horizontal: false, vertical: true)
+            selectableOrInline(text, fontSize: fontSize, lineSpacing: fontSize * 0.38, weight: .regular, color: Palette.ink, last: last, fillWidth: fill)
         case .heading(let level, let text):
-            inlineText(text, last: last)
-                .font(.system(size: level <= 1 ? fontSize + 4 : level == 2 ? fontSize + 2 : fontSize + 0.5, weight: .semibold))
-                .foregroundStyle(Palette.ink)
+            let size: CGFloat = level <= 1 ? fontSize + 4 : level == 2 ? fontSize + 2 : fontSize + 0.5
+            selectableOrInline(text, fontSize: size, lineSpacing: size * 0.25, weight: .semibold, color: Palette.ink, last: last, fillWidth: fill)
                 .padding(.top, 2)
-                .fixedSize(horizontal: false, vertical: true)
         case .listItem(let number, let depth, let text):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 if let number {
@@ -103,11 +102,7 @@ struct MarkdownView: View {
                         .foregroundStyle(Palette.primary)
                         .baselineOffset(fontSize * 0.18)
                 }
-                inlineText(text, last: last)
-                    .font(.system(size: fontSize))
-                    .lineSpacing(fontSize * 0.32)
-                    .foregroundStyle(Palette.ink)
-                    .fixedSize(horizontal: false, vertical: true)
+                selectableOrInline(text, fontSize: fontSize, lineSpacing: fontSize * 0.32, weight: .regular, color: Palette.ink, last: last, fillWidth: fill)
             }
             .padding(.leading, CGFloat(depth) * 16 + 2)
         case .code(_, let code):
@@ -121,15 +116,45 @@ struct MarkdownView: View {
             .background(Palette.surface2, in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.hairline))
         case .quote(let text):
-            inlineText(text, last: last)
-                .font(.system(size: fontSize - 1))
-                .lineSpacing(4)
-                .foregroundStyle(Palette.body)
-                .fixedSize(horizontal: false, vertical: true)
+            selectableOrInline(text, fontSize: fontSize - 1, lineSpacing: 4, weight: .regular, color: Palette.body, last: last, fillWidth: fill)
                 .padding(.leading, 12)
                 .overlay(alignment: .leading) { Rectangle().fill(Palette.hairlineStrong).frame(width: 3) }
         case .rule:
             Rectangle().fill(Palette.hairline).frame(height: 1).padding(.vertical, 4)
+        }
+    }
+
+    @ViewBuilder
+    private func selectableOrInline(
+        _ text: String,
+        fontSize: CGFloat,
+        lineSpacing: CGFloat,
+        weight: UIFont.Weight,
+        color: Color,
+        last: Bool,
+        fillWidth: Bool
+    ) -> some View {
+        if caret == nil, let onQuote {
+            let (attr, key) = SelectableAttributed.inlineMarkdown(
+                text,
+                fontSize: fontSize,
+                lineSpacing: lineSpacing,
+                weight: weight,
+                color: UIColor(color)
+            )
+            SelectableTextView(
+                attributedText: attr,
+                cacheKey: key,
+                fill: fillWidth,
+                onQuote: onQuote,
+                onOpenURL: { url in openURL(url) }
+            )
+        } else {
+            inlineText(text, last: last)
+                .font(.system(size: fontSize, weight: weight == .semibold ? .semibold : .regular))
+                .lineSpacing(lineSpacing)
+                .foregroundStyle(color)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -141,6 +166,19 @@ struct MarkdownView: View {
 
     private func caretText(_ on: Bool) -> Text {
         Text(" ▍").foregroundColor(Palette.primary.opacity(on ? 1 : 0.2))
+    }
+}
+
+private struct TextSelectionFallback: ViewModifier {
+    let enabled: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.textSelection(.enabled)
+        } else {
+            content
+        }
     }
 }
 
@@ -162,6 +200,7 @@ struct OwnerBubble: View {
     var blocks: [MessageBlock] = []
     /// The pictures of a message still on its way: this phone's own bytes.
     var localPictures: [Data] = []
+    var onQuote: ((String) -> Void)? = nil
     var onRetry: (() -> Void)?
 
     var body: some View {
@@ -175,7 +214,20 @@ struct OwnerBubble: View {
                     LocalPicture(data: localPictures[index], single: single)
                 }
             }
-            if quote != nil || !text.isEmpty { bubble }
+            ForEach(Array(fileBlocks.enumerated()), id: \.offset) { _, files in
+                FileBlockView(files: files, trailing: true)
+            }
+            if quote != nil || !text.isEmpty {
+                bubble
+                    .contextMenu {
+                        if let onQuote, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Button("引用", systemImage: "quote.opening") { onQuote(text) }
+                        }
+                        if !text.isEmpty {
+                            Button("拷贝", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
+                        }
+                    }
+            }
             metaLine
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -186,18 +238,27 @@ struct OwnerBubble: View {
         blocks.compactMap { if case .images(let images) = $0 { images } else { nil } }
     }
 
+    private var fileBlocks: [MessageBlock.Files] {
+        blocks.compactMap { if case .files(let files) = $0 { files } else { nil } }
+    }
+
     private var bubble: some View {
         VStack(alignment: .leading, spacing: 7) {
             if let quote {
                 QuoteBlock(text: quote.text)
             }
             if !text.isEmpty {
-                Text(text)
-                    .font(.system(size: 16))
-                    .lineSpacing(5)
-                    .foregroundStyle(Palette.ink)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                if let onQuote {
+                    let (attr, key) = SelectableAttributed.plain(text)
+                    SelectableTextView(attributedText: attr, cacheKey: key, fill: false, onQuote: onQuote)
+                } else {
+                    Text(text)
+                        .font(.system(size: 16))
+                        .lineSpacing(5)
+                        .foregroundStyle(Palette.ink)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .padding(.horizontal, 14)
@@ -301,12 +362,13 @@ struct CatMessageView: View {
     var author: CatRef?
     var highlighted = false
     var onLink: (InAppLink) -> Void
+    var onQuote: ((String) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let author { AuthorLine(cat: author, at: message.at) }
             if let quote = message.quote { QuoteBlock(text: quote.text) }
-            MessageContent(message: message, onLink: onLink)
+            MessageContent(message: message, onLink: onLink, onQuote: onQuote)
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 10)
@@ -321,6 +383,14 @@ struct CatMessageView: View {
         }
         .padding(.horizontal, -10)
         .padding(.vertical, -6)
+        .contextMenu {
+            if let onQuote, !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button("引用", systemImage: "quote.opening") { onQuote(message.text) }
+            }
+            if !message.text.isEmpty {
+                Button("拷贝", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
+            }
+        }
     }
 }
 
@@ -330,14 +400,15 @@ struct MessageContent: View {
     let message: Message
     var fontSize: CGFloat = 16
     var onLink: (InAppLink) -> Void
+    var onQuote: ((String) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(message.earlier.enumerated()), id: \.offset) { _, part in
-                MarkdownView(text: part.text, fontSize: fontSize)
+                MarkdownView(text: part.text, fontSize: fontSize, onQuote: onQuote)
                     .padding(.bottom, 6)
             }
-            if !message.text.isEmpty { MarkdownView(text: message.text, fontSize: fontSize) }
+            if !message.text.isEmpty { MarkdownView(text: message.text, fontSize: fontSize, onQuote: onQuote) }
             ForEach(Array(message.blocks.enumerated()), id: \.offset) { _, block in
                 BlockView(block: block, onLink: onLink)
             }
@@ -397,6 +468,7 @@ struct OtherCatFold: View {
     let cat: CatRef
     var highlighted = false
     var onLink: (InAppLink) -> Void
+    var onQuote: ((String) -> Void)? = nil
     @State private var expanded = false
 
     var body: some View {
@@ -425,7 +497,7 @@ struct OtherCatFold: View {
             }
             .buttonStyle(.plain)
             if expanded {
-                MessageContent(message: message, fontSize: 15, onLink: onLink)
+                MessageContent(message: message, fontSize: 15, onLink: onLink, onQuote: onQuote)
             }
         }
         .padding(.horizontal, 10)
@@ -433,12 +505,21 @@ struct OtherCatFold: View {
         .background(Palette.surface2, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(highlighted ? Palette.warning : Palette.hairline, lineWidth: highlighted ? 1.5 : 1))
         .onAppear { if highlighted { expanded = true } }
+        .contextMenu {
+            if let onQuote, !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button("引用", systemImage: "quote.opening") { onQuote(message.text) }
+            }
+            if !message.text.isEmpty {
+                Button("拷贝", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
+            }
+        }
     }
 
     private static func blockTitle(_ block: MessageBlock) -> String {
         switch block {
         case .card(let card): card.title
         case .images(let images): images.title ?? String(localized: "图片")
+        case .files(let files): files.items.first?.name ?? String(localized: "文件")
         case .unsupported(let title): title ?? ""
         }
     }
@@ -458,8 +539,43 @@ struct BlockView: View {
             CardView(card: card, onLink: onLink, choices: choices)
         case .images(let images):
             ImagesBlockView(images: images)
+        case .files(let files):
+            FileBlockView(files: files)
         case .unsupported(let title):
             UnsupportedLine(title: title)
+        }
+    }
+}
+
+/// Renders attached generic files (`MessageBlock.files`) as clean file cards.
+struct FileBlockView: View {
+    let files: MessageBlock.Files
+    var trailing: Bool = false
+
+    var body: some View {
+        VStack(alignment: trailing ? .trailing : .leading, spacing: 6) {
+            ForEach(Array(files.items.enumerated()), id: \.offset) { _, item in
+                HStack(spacing: 8) {
+                    Image(systemName: "doc.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(Palette.primary)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(item.name)
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(Palette.ink)
+                            .lineLimit(1)
+                        if let size = item.size {
+                            Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Palette.faint)
+                        }
+                    }
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 8)
+                .background(Palette.canvas, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Palette.hairline))
+            }
         }
     }
 }

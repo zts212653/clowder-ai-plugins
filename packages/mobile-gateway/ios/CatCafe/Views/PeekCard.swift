@@ -100,6 +100,7 @@ struct PeekOverlay: View {
     var onIgnore: (Peek, String?) -> Void
     var onOpen: (Peek) -> Void
     var onPin: (Peek, Bool) -> Void
+    var onSetGeneral: ((Peek) -> Void)? = nil
     /// 不用我做 on a cat's @: it moves to 「猫说不用你做的」.
     var onNotNeeded: (WaitingItem) -> Void = { _ in }
     /// A reason written for 忽略 that did not go through: the card opens with it again.
@@ -209,9 +210,15 @@ struct PeekOverlay: View {
             }
             if let pinned = peek.homePinned {
                 Menu {
-                    Button(pinned ? LocalizedStringKey("取消固定") : LocalizedStringKey("固定到首页"), systemImage: pinned ? "pin.slash" : "pin") {
+                    Button(pinned ? LocalizedStringKey("取消置顶") : LocalizedStringKey("置顶"), systemImage: pinned ? "pin.slash" : "pin") {
                         onPin(peek, !pinned)
                         dismiss(nil)
+                    }
+                    if let onSetGeneral {
+                        Button("设为「总」", systemImage: "star") {
+                            onSetGeneral(peek)
+                            dismiss(nil)
+                        }
                     }
                 } label: {
                     Image(systemName: "ellipsis")

@@ -10,13 +10,15 @@
  *   uploads: `/uploads/<file>`).
  */
 
-import type { ImageItem, MessageBlock } from './protocol.js';
+import type { FileItem, ImageItem, MessageBlock } from './protocol.js';
 
 /**
  * The words of a message of pictures alone: the host takes no message without words, so the gateway sends
  * these with them. The desktop and the cats see them; the phone, which shows the pictures, does not.
  */
 export const PICTURES_ONLY_TEXT = '[图片]';
+/** The words of a message of files alone: the host takes no message without words, so the gateway sends these. */
+export const FILES_ONLY_TEXT = '[文件]';
 
 /** A file directly in the host's uploads folder. */
 const UPLOAD = /^\/uploads\/([A-Za-z0-9._-]+)$/;
@@ -93,4 +95,20 @@ export function picturesOf(contentBlocks: readonly unknown[] | undefined): Messa
     return mapped ? [mapped] : [];
   });
   return images(items);
+}
+
+/** Non-image files attached to a message (`contentBlocks` `{type: "file"}`), as one block; null when none. */
+export function filesOf(contentBlocks: readonly unknown[] | undefined): MessageBlock | null {
+  const items: FileItem[] = [];
+  for (const raw of contentBlocks ?? []) {
+    if (!raw || typeof raw !== 'object') continue;
+    const b = raw as { type?: unknown; name?: unknown; fileName?: unknown; mimeType?: unknown; size?: unknown };
+    if (b.type !== 'file') continue;
+    const name = text(b.name) ?? text(b.fileName);
+    if (!name) continue;
+    const mimeType = text(b.mimeType);
+    const size = typeof b.size === 'number' && Number.isFinite(b.size) && b.size >= 0 ? b.size : undefined;
+    items.push({ name, ...(mimeType ? { mimeType } : {}), ...(size !== undefined ? { size } : {}) });
+  }
+  return items.length ? { kind: 'files', items } : null;
 }

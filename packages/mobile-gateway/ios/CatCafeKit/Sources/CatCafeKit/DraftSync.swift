@@ -1,5 +1,24 @@
 import Foundation
 
+/// A quoted excerpt waiting in the composer above the text field (saved alongside `PendingDraft`).
+public struct DraftQuote: Codable, Hashable, Sendable {
+    public var messageId: String
+    public var text: String
+    public var authorName: String?
+    public var senderCatId: String?
+
+    public init(messageId: String, text: String, authorName: String? = nil, senderCatId: String? = nil) {
+        self.messageId = messageId
+        self.text = text
+        self.authorName = authorName
+        self.senderCatId = senderCatId
+    }
+
+    public var outgoing: OutgoingQuote {
+        OutgoingQuote(messageId: messageId, text: text, senderCatId: senderCatId)
+    }
+}
+
 /// An edit the host does not have yet, kept on disk until it does (so it survives a restart).
 public struct PendingDraft: Codable, Hashable, Sendable {
     public var text: String
@@ -8,11 +27,14 @@ public struct PendingDraft: Codable, Hashable, Sendable {
     /// The host's text at `revision` as this device knew it; nil when it did not know it (an old
     /// build's local draft, or right after a send): the host draft is read before anything is saved.
     public var savedText: String?
+    /// An excerpt the owner quoted into the composer; nil when none (older drafts decode as nil).
+    public var quote: DraftQuote?
 
-    public init(text: String, revision: Int, savedText: String? = nil) {
+    public init(text: String, revision: Int, savedText: String? = nil, quote: DraftQuote? = nil) {
         self.text = text
         self.revision = revision
         self.savedText = savedText
+        self.quote = quote
     }
 }
 
@@ -23,6 +45,8 @@ public struct PendingDraft: Codable, Hashable, Sendable {
 public struct DraftSync: Equatable, Sendable {
     /// What the composer shows.
     public private(set) var text = ""
+    /// Optional quoted excerpt kept above the composer (persisted locally in `pendingBuffer`).
+    public private(set) var quote: DraftQuote?
     /// The host revision the phone last knew; saves send it as `expectedRevision`.
     public private(set) var revision = 0
     /// The host's text at `revision` as this device knows it: what it last saved or read there.
@@ -56,9 +80,11 @@ public struct DraftSync: Equatable, Sendable {
     /// The composer holds an edit the host does not have.
     public var isPending: Bool { text != savedText }
 
-    /// What to keep on disk: the pending edit, or nil once the host has it.
+    /// What to keep on disk: the pending edit or active quote, or nil once the host has the text and no quote is attached.
     public var pendingBuffer: PendingDraft? {
-        isPending ? PendingDraft(text: text, revision: revision, savedText: needsHostRead ? nil : savedText) : nil
+        (isPending || quote != nil)
+            ? PendingDraft(text: text, revision: revision, savedText: needsHostRead ? nil : savedText, quote: quote)
+            : nil
     }
 
     /// The host draft as a live conversation read reported it. Taken as it is unless the composer
@@ -102,6 +128,7 @@ public struct DraftSync: Equatable, Sendable {
         revision = buffer.revision
         savedText = buffer.savedText ?? ""
         needsHostRead = buffer.savedText == nil
+        quote = buffer.quote
         retried = false
     }
 
@@ -109,6 +136,11 @@ public struct DraftSync: Equatable, Sendable {
     public mutating func edit(_ newText: String) {
         text = newText
         retried = false
+    }
+
+    /// Attaches or clears a quoted excerpt above the composer.
+    public mutating func setQuote(_ newQuote: DraftQuote?) {
+        quote = newQuote
     }
 
     /// The save to send now; nil when the host has the text, a save is already on its way, a
@@ -180,6 +212,7 @@ public struct DraftSync: Equatable, Sendable {
     public mutating func sent() -> Int {
         text = ""
         savedText = ""
+        quote = nil
         conflict = nil
         retried = false
         return revision

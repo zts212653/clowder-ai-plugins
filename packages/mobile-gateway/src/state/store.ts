@@ -7,12 +7,14 @@ import type { CatActivity } from '../model/status.js';
 import { PinStates } from './pin-states.js';
 import {
   isListedThread,
+  toCatInfo,
   toExecutionRecord,
   toThreadRecord,
   type CatInfo,
   type ExecutionRecord,
   type GroupRecord,
   type ThreadRecord,
+  type UpstreamCat,
   type UpstreamExecution,
   type UpstreamGroup,
   type UpstreamThread,
@@ -28,6 +30,7 @@ interface ThreadStats {
 }
 
 const SEEN_PER_THREAD = 4000;
+const RAW_CONTENT_PER_THREAD = 200;
 /** Owner sends with pictures whose host form is still to come (a canceled one never comes): the oldest are forgotten. */
 const AWAITING_PICTURES_MAX = 200;
 
@@ -43,11 +46,16 @@ export class GatewayStore {
   homeLabelIds: readonly string[] = [];
   /** Ids of every owner label named 「指挥」 (set by LabelKeeper); empty when there is none: nothing leads. */
   leadLabelIds: readonly string[] = [];
+  /** Ids of every owner label named 「总」 (set by LabelKeeper); empty when there is none. */
+  generalLabelIds: readonly string[] = [];
   readonly #listeners: Array<() => void> = [];
   /** Pins and unpins the host accepted, standing until the store knows the conversation after them (pin-states.ts). */
   readonly pinOverrides = new PinStates(() => this.#notify());
+  /** 「总」 label writes the host accepted, standing until labels and thread reads catch up. */
+  readonly generalOverrides = new PinStates(() => this.#notify());
   readonly #stats = new Map<string, ThreadStats>();
   readonly #seen = new Map<string, Map<string, { at: number; seq: number }>>();
+  readonly #rawContent = new Map<string, Map<string, string>>();
   readonly #lastCat = new Map<string, { at: number; seq: number }>();
   #seenSeq = 0;
   /** Owner sends with pictures, not echoed (`threadId\nmessageId`), oldest first: their host form is still to come. */
@@ -107,6 +115,69 @@ export class GatewayStore {
     return this.#carriesAny(threadId, this.leadLabelIds);
   }
 
+  /** Whether a conversation carries the 「总」 label (or a freshly accepted write setting it). */
+  isGeneral(threadId: string): boolean {
+    return this.generalOverrides.get(threadId)?.onHome ?? this.#carriesAny(threadId, this.generalLabelIds);
+  }
+
+  /** The conversation carrying 「总」 (most recently active if more than one), or null when none is tagged. */
+  generalThreadId(): string | null {
+    let best: ThreadRecord | null = null;
+    for (const thread of this.threads.values()) {
+      if (!this.isGeneral(thread.id)) continue;
+      if (!best || thread.lastActiveAt > best.lastActiveAt || (thread.lastActiveAt === best.lastActiveAt && thread.id < best.id)) {
+        best = thread;
+      }
+    }
+    return best?.id ?? null;
+  }
+
+  /** Replace the cat catalog sorted by the owner's `catOrder` (matching desktop `sortCatsByOrder`). */
+  setCats(cats: readonly UpstreamCat[], catOrder: readonly string[] = []): void {
+    const valid = cats.filter((c) => typeof c?.id === 'string');
+    const byId = new Map(valid.map((c) => [c.id, c]));
+    const ordered: UpstreamCat[] = [];
+    const placed = new Set<string>();
+    for (const id of catOrder) {
+      if (placed.has(id)) continue;
+      const found = byId.get(id);
+      if (found) {
+        ordered.push(found);
+        placed.add(id);
+      }
+    }
+    for (const cat of valid) {
+      if (!placed.has(cat.id)) ordered.push(cat);
+    }
+    this.cats.clear();
+    for (const cat of ordered) this.cats.set(cat.id, toCatInfo(cat));
+  }
+
+  /** Raw upstream markdown content of a message when still in memory (for unique quote offset matching). */
+  rawMessageContent(threadId: string, messageId: string): string | null {
+    return this.#rawContent.get(threadId)?.get(messageId) ?? null;
+  }
+
+  /** Cats that have spoken in `threadId`, most recent speaker first, followed by thread participant hints. */
+  inThreadCatIds(threadId: string): string[] {
+    const stats = this.#stats.get(threadId);
+    const ranked: Array<{ id: string; lastAt: number }> = [];
+    for (const [catId, times] of stats?.cats ?? []) {
+      const lastAt = times.length ? Math.max(...times) : 0;
+      ranked.push({ id: catId, lastAt });
+    }
+    ranked.sort((a, b) => b.lastAt - a.lastAt || a.id.localeCompare(b.id));
+    const ordered = ranked.map((r) => r.id);
+    const seen = new Set(ordered);
+    for (const hint of this.threads.get(threadId)?.catHints ?? []) {
+      if (!seen.has(hint)) {
+        seen.add(hint);
+        ordered.push(hint);
+      }
+    }
+    return ordered;
+  }
+
   /** The home list itself: listed stars that are not folded, in host order (their final messages reach the phone). */
   homeRows(): string[] {
     return listedStars(this.homeData, this.threads)
@@ -123,8 +194,8 @@ export class GatewayStore {
     for (const listener of this.#listeners) listener();
   }
 
-  /** Settle the ids of one of the two labels from a labels read; tells the listeners when they changed. */
-  setLabelIds(field: 'homeLabelIds' | 'leadLabelIds', ids: readonly string[]): void {
+  /** Settle the ids of one of the labels from a labels read; tells the listeners when they changed. */
+  setLabelIds(field: 'homeLabelIds' | 'leadLabelIds' | 'generalLabelIds', ids: readonly string[]): void {
     const now = this[field];
     if (now.length === ids.length && now.every((id, i) => id === ids[i])) return;
     this[field] = ids;
@@ -167,6 +238,7 @@ export class GatewayStore {
       this.threads.set(t.id, toThreadRecord(t, this.threads.get(t.id)));
       this.#written(t.id);
       this.pinOverrides.threadTaken(t.id, readMark);
+      this.generalOverrides.threadTaken(t.id, readMark);
     }
     for (const id of [...this.threads.keys()]) {
       if (listed.has(id)) continue;
@@ -188,6 +260,7 @@ export class GatewayStore {
     if (!isListedThread(t)) this.threads.delete(t.id);
     else this.threads.set(t.id, toThreadRecord(t, this.threads.get(t.id)));
     this.pinOverrides.threadTaken(t.id, readMark);
+    this.generalOverrides.threadTaken(t.id, readMark);
     this.#notify();
     return true;
   }
@@ -198,7 +271,9 @@ export class GatewayStore {
     this.#written(id);
     this.threads.delete(id);
     this.#lastCat.delete(id);
+    this.#rawContent.delete(id);
     this.pinOverrides.drop(id);
+    this.generalOverrides.drop(id);
     this.#notify();
     return true;
   }
@@ -268,6 +343,15 @@ export class GatewayStore {
     const sorted = [...messages].sort((a, b) => (a.timelineOrderAt ?? a.timestamp) - (b.timelineOrderAt ?? b.timestamp));
     for (const m of sorted) {
       if (!m || typeof m.id !== 'string' || isDraft(m)) continue;
+      if (typeof m.content === 'string' && m.content.trim()) {
+        let rawMap = this.#rawContent.get(threadId);
+        if (!rawMap) {
+          rawMap = new Map();
+          this.#rawContent.set(threadId, rawMap);
+        }
+        rawMap.set(m.id, m.content);
+        if (rawMap.size > RAW_CONTENT_PER_THREAD) rawMap.delete(rawMap.keys().next().value!);
+      }
       if (seen.has(m.id)) {
         if (this.#awaitingPictures.delete(`${threadId}\n${m.id}`)) {
           const mapped = mapMessage(m, threadId, this.catNames);

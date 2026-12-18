@@ -4,9 +4,16 @@ import Observation
 import SwiftUI
 import UIKit
 
+enum AppTab: Hashable {
+    case home
+    case works
+    case general
+}
+
 enum Route: Hashable {
     case conversation(id: String, focusMessageId: String?)
     case group(id: String, name: String)
+    case newConversation
 }
 
 enum ConnectionState: Equatable {
@@ -40,8 +47,35 @@ final class AppModel {
     private(set) var serverSkewMs: EpochMs = 0
     private(set) var homeError: String?
     private(set) var connection: ConnectionState = .connecting
-    var path: [Route] = []
-    /// A short notice on home and the corner list (固定到首页, 先不看).
+    var path: [Route] = [] {
+        didSet { updateFocus() }
+    }
+    var selectedTab: AppTab = .home {
+        didSet {
+            if oldValue != selectedTab {
+                if oldValue == .general, let genId = home?.generalConversationId {
+                    stores[genId]?.leftEnd()
+                }
+                updateFocus()
+            }
+        }
+    }
+    var drawerOpen = false {
+        didSet {
+            if drawerOpen {
+                for store in stores.values { store.leftEnd() }
+            }
+            updateFocus()
+        }
+    }
+    var showMore = false { didSet { updateSheetFlag() } }
+    var showSettings = false { didSet { updateSheetFlag() } }
+    var showStale = false { didSet { updateSheetFlag() } }
+    var showQuiet = false { didSet { updateSheetFlag() } }
+    private(set) var sheetShown = false
+    /// Routable cats in desktop catalog order (`GET /v1/cats`), for the `@` mention picker.
+    private(set) var mentionCats: [MentionCat] = []
+    /// A short notice on home and the drawer/sheets.
     var toast: String?
     /// 忽略 reasons whose dismissal failed, by waiting item id: the item's card opens with its reason again.
     var ignoreReasons: [String: String] = [:]
@@ -99,6 +133,8 @@ final class AppModel {
     @ObservationIgnored private var pinWrites: [String: Task<Bool, Never>] = [:]
     /// Corrections of an @ on their way, per item: one write at a time, in the order asked.
     @ObservationIgnored private var verdictWrites: [String: Task<Bool, Never>] = [:]
+    /// Serialized 「总」 label switch.
+    @ObservationIgnored private var generalWrite: Task<Bool, Never>?
 
     init() {
         let saved = pairingStore.load()
@@ -160,6 +196,9 @@ final class AppModel {
         pictures.client = client
         pictures.clear()
         path = []
+        selectedTab = .home
+        drawerOpen = false
+        mentionCats = []
         phase = .paired
         start()
     }
@@ -219,6 +258,13 @@ final class AppModel {
         focusedConversationId = nil
         focusSync.reset()
         path = []
+        selectedTab = .home
+        drawerOpen = false
+        showMore = false
+        showSettings = false
+        showStale = false
+        showQuiet = false
+        mentionCats = []
         connection = .connecting
         phase = .pairing(notice: notice)
         disk = folders.unpairedStore
@@ -268,6 +314,7 @@ final class AppModel {
         watchLink.offer()
         updateFocus()
         Task { await refreshHome() }
+        Task { await refreshCats() }
         if eventTask == nil { startEvents() }
     }
 
@@ -319,6 +366,20 @@ final class AppModel {
         saveSettled()
     }
 
+    /// Fetches routable cats in the desktop's catalog order for the `@` mention picker.
+    func refreshCats() async {
+        guard let client else { return }
+        do {
+            let list = try await client.cats()
+            guard isCurrent(client) else { return }
+            mentionCats = list
+        } catch _ where !isCurrent(client) {
+            return
+        } catch {
+            // Non-fatal: an older gateway without `/v1/cats` keeps mentionCats empty.
+        }
+    }
+
     /// The shown home is always computed by the ledger from the newest home and the unsettled actions.
     private func show(animated: Bool = false) {
         if animated {
@@ -326,6 +387,7 @@ final class AppModel {
         } else {
             home = ledger.shown
         }
+        updateFocus()
     }
 
     /// The cache keeps the newest home with the actions that went through (PROTOCOL.md).
@@ -369,7 +431,7 @@ final class AppModel {
             ledger.pinFailed(id, action: action)
             show(animated: true)
             saveSettled()
-            toast = (pinned ? String(localized: "没能固定到首页：") : String(localized: "没能取消固定：")) + Self.describe(error)
+            toast = (pinned ? String(localized: "没能置顶：") : String(localized: "没能取消置顶：")) + Self.describe(error)
             return false
         }
         guard isCurrent(client) else { return false }
@@ -377,7 +439,51 @@ final class AppModel {
         show()
         saveSettled()
         stores[id]?.conversation?.homePinned = pinned
-        toast = pinned ? String(localized: "已固定到首页") : String(localized: "已取消固定")
+        toast = pinned ? String(localized: "已置顶") : String(localized: "已取消置顶")
+        return true
+    }
+
+    /// Tags `conversation` with 「总」 (removing 「总」 from any other conversation) so the bottom 「总」 tab opens it.
+    @discardableResult
+    func setGeneral(_ conversation: Conversation) async -> Bool {
+        guard let client else { return false }
+        let id = conversation.id
+        let action = ledger.beginGeneral(id, conversation: conversation)
+        show(animated: true)
+        let previous = generalWrite
+        let write = Task { @MainActor [weak self] in
+            _ = await previous?.value
+            return await self?.writeGeneral(client, id, action: action) ?? false
+        }
+        generalWrite = write
+        let done = await write.value
+        if generalWrite == write { generalWrite = nil }
+        return done
+    }
+
+    private func writeGeneral(_ client: GatewayClient, _ id: String, action: Int) async -> Bool {
+        guard isCurrent(client) else { return false }
+        let answer: SetGeneralResponse
+        do {
+            answer = try await client.setGeneral(id)
+        } catch _ where !isCurrent(client) {
+            return false
+        } catch {
+            handle(error)
+            ledger.generalFailed(action: action)
+            show(animated: true)
+            saveSettled()
+            toast = String(localized: "没能设为「总」：") + Self.describe(error)
+            return false
+        }
+        guard isCurrent(client) else { return false }
+        ledger.generalSucceeded(action: action, run: answer.run, version: answer.version)
+        show()
+        saveSettled()
+        for (storeId, store) in stores {
+            store.conversation?.isGeneral = (storeId == id)
+        }
+        toast = String(localized: "已设为「总」")
         return true
     }
 
@@ -518,6 +624,7 @@ final class AppModel {
         stores = [:]
         pinWrites = [:]
         verdictWrites = [:]
+        generalWrite = nil
     }
 
     /// A picture he picked in a conversation let go while it was being prepared (he unpaired or paired again, or the
@@ -549,7 +656,14 @@ final class AppModel {
         if store.conversation == nil { store.conversation = conversation }
     }
 
+    func openNewConversation() {
+        drawerOpen = false
+        if path.last == .newConversation { return }
+        path.append(.newConversation)
+    }
+
     func open(_ conversation: Conversation, focusMessageId: String? = nil) {
+        drawerOpen = false
         seed(conversation)
         path.append(.conversation(id: conversation.id, focusMessageId: focusMessageId))
     }
@@ -604,9 +718,19 @@ final class AppModel {
         }.first
     }
 
-    /// Whether `conversationId` is the screen on top with the app active and no app-wide dialog over it.
+    /// Whether `conversationId` is the screen on top with the app active and no drawer, sheet or dialog over it.
     func isForegroundVisible(_ conversationId: String) -> Bool {
-        isActive && !dialogShown && frontConversationId == conversationId
+        isActive && !dialogShown && !drawerOpen && !sheetShown && frontConversationId == conversationId
+    }
+
+    private func updateSheetFlag() {
+        let next = showMore || showSettings || showStale || showQuiet
+        guard next != sheetShown else { return }
+        sheetShown = next
+        if next {
+            for store in stores.values { store.leftEnd() }
+        }
+        updateFocus()
     }
 
     func didOpen(_ id: String) {
@@ -623,9 +747,19 @@ final class AppModel {
         updateFocus()
     }
 
+    private var embeddedGeneralId: String? {
+        guard selectedTab == .general, path.isEmpty, !drawerOpen, !sheetShown, !dialogShown else { return nil }
+        return home?.generalConversationId
+    }
+
     private func updateFocus(inBackground: Bool = false) {
-        let top = openScreens.last
-        if frontConversationId != top { frontConversationId = top }
+        let top = openScreens.last ?? embeddedGeneralId
+        if frontConversationId != top {
+            if let prev = frontConversationId, prev != top {
+                stores[prev]?.leftEnd()
+            }
+            frontConversationId = top
+        }
         let next = isActive ? top : nil
         focusedConversationId = next
         guard client != nil else { return }
@@ -741,6 +875,7 @@ final class AppModel {
 
     private func refreshAfterReconnect() async {
         await refreshHome()
+        await refreshCats()
         if let id = focusedConversationId { await stores[id]?.refresh() }
     }
 
