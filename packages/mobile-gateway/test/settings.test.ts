@@ -21,7 +21,7 @@ test('device rows: a gateway status row, then one row per device with a confirme
   const now = Date.UTC(2026, 10, 29, 14, 30);
   const result = deviceRows(
     [{ deviceId: 'dev_7f3a9c2e', name: '示例 iPhone', platform: 'ios', keyHash: 'h', pairedAt: now, lastSeenAt: now }],
-    { state: 'running', port: 48124, message: null, fingerprint: 'f' },
+    { state: 'running', port: 48124, message: null, fingerprint: 'f', publicHost: null },
     null,
     now,
   );

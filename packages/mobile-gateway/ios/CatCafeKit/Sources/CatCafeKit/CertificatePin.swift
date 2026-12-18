@@ -35,12 +35,16 @@ public enum CertificatePin {
 
 /// URLSession delegate that accepts exactly one certificate. No trust-all path:
 /// anything else is cancelled, and the host is remembered so the error can say why.
+/// The one exception is the tunnel's hostname, whose publicly issued certificate the system checks as usual.
 public final class PinnedTrustDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     public let expectedFingerprint: String
+    /// Lowercased; challenges for exactly this host get the system's default evaluation.
+    public let systemTrustedHost: String?
     private let mismatchedHosts = OSAllocatedUnfairLock(initialState: Set<String>())
 
-    public init(expectedFingerprint: String) {
+    public init(expectedFingerprint: String, systemTrustedHost: String? = nil) {
         self.expectedFingerprint = CertificatePin.normalize(expectedFingerprint)
+        self.systemTrustedHost = systemTrustedHost?.lowercased()
     }
 
     // `data(for:)` asks the session-level method; `bytes(for:)` (the SSE stream) asks the
@@ -71,6 +75,9 @@ public final class PinnedTrustDelegate: NSObject, URLSessionTaskDelegate, @unche
             return (.performDefaultHandling, nil)
         }
         let host = challenge.protectionSpace.host
+        if let systemTrustedHost, host.lowercased() == systemTrustedHost {
+            return (.performDefaultHandling, nil)
+        }
         if CertificatePin.leafMatches(trust, expected: expectedFingerprint) {
             mismatchedHosts.withLock { _ = $0.remove(host) }
             return (.useCredential, URLCredential(trust: trust))

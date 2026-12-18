@@ -2,12 +2,13 @@
 
 [Chinese](README.md)
 
-Lets the paired Cat Café phone and watch apps reach this Mac on the same Wi-Fi. The gateway opens an HTTPS listener on a LAN port; the phone talks only to it, and the gateway calls the local Cat Café API on the phone's behalf, shaping the results into the small mobile protocol (`protocol/PROTOCOL.md`, not shipped in the package).
+Lets the paired Cat Café phone and watch apps reach this Mac: directly on the same Wi-Fi, and from anywhere behind a Cloudflare tunnel. The gateway opens an HTTPS listener on a port of the Mac; the phone talks only to it, and the gateway calls the local Cat Café API on the phone's behalf, shaping the results into the small mobile protocol (`protocol/PROTOCOL.md`, not shipped in the package).
 
 ## Using it
 
 1. Install this package from its local directory in the Host plugin manager and turn it on. The gateway listens on port `48124` by default; you can change it in settings. Ports `3001`, `3002` and the Redis ports are refused.
-2. In settings, open "Pair a phone" and generate the pairing QR code, then scan it with the phone app. The code works once and expires after 5 minutes. It carries the Mac's `.local` name, LAN IP, port, certificate fingerprint and the one-time code.
+2. In settings, open "Pair a phone" and generate the pairing QR code, then scan it with the phone app. The code works once and expires after 5 minutes. It carries the Mac's `.local` name, LAN IP, port, certificate fingerprint and the one-time code; with a public address set, that hostname takes the place of the name and IP.
+   To use it away from home: route a Cloudflare tunnel hostname to `https://localhost:<port>` (the gateway's certificate is self-signed and this leg stays on the Mac, so `originRequest.noTLSVerify: true`), enter it as the public address in settings, and pair again. The gateway then listens on `127.0.0.1` only, and the phone and watch always come through the tunnel: the phone checks Cloudflare's publicly issued certificate with the system trust store, and the self-signed certificate's fingerprint is no longer used. Cloudflare sees the traffic passing through, as it does for the web app over the tunnel.
 3. After pairing, the phone holds a device key and sends it with every request. "Paired devices" shows when each device was last seen; revoking a device makes its key stop working at once and closes its live event stream.
 4. The phone home shows the same 'stars' as the desktop, ranked once by Cat Café: the conversations the owner keeps going back to, ordered by the days he spoke there, a regular rhythm that is due, how many conversations under them moved lately and whether a cat is waiting for him, each with a short name and one line on where it stands. The gateway passes that order through and adds only what it sees live (who is running, what the lead cat is doing). The first 12 are the home list and the rest fold into one 'more' row; a conversation carrying a label named `首页` is pinned and never folds (on the phone, long-press a row to open its card and choose 'Pin to Home' in its '⋯' menu; the web's thread menu and the cats switch the same label). One card above the list gathers the @-mentions and approvals waiting for the owner, and each can be put off for three days ('Not now'), on the desktop too. Items left waiting a week or more wake no cat; they gather under one row at the bottom of that card ('N left for over a week'), where each can be ignored, with a reason or without, or asked about: its conversation opens with the cat's words quoted in the composer, and the cat wakes only when the owner sends. A conversation carrying a label named `「指挥」` (brackets included) opens in the lead presentation. The gateway never reads tags in titles; while Cat Café has no home data yet, home stays empty.
 
@@ -17,11 +18,11 @@ Lets the paired Cat Café phone and watch apps reach this Mac on the same Wi-Fi.
 - The gateway never creates or edits any conversation.
 - Cannot: settings, terminals, files, memory, plugin management, or any general API pass-through. A leaked key is limited to the actions above.
 - The gateway calls the Cat Café API as the owner on this Mac; that identity never leaves the Mac. Device keys are stored only as SHA-256 hashes in plugin storage.
-- Same Wi-Fi only for now; routes from outside come later.
+- Without a public address, same Wi-Fi only; with one, through the tunnel only. Pairing is the only call that needs no key: its code is 128 random bits, works once within 5 minutes, and repeated failures are refused.
 
 ## What it stores
 
-- Plugin data directory `mobile-gateway/tls/gateway.pem`: the self-signed certificate and private key, mode 0600, created on first use and valid for 825 days. A new certificate has a new fingerprint, so phones must pair again.
+- Plugin data directory `mobile-gateway/tls/gateway.pem`: the self-signed certificate and private key, mode 0600, created on first use and valid for 825 days. A new certificate has a new fingerprint, so phones must pair again. Pairing again keeps what the phone had not sent yet (drafts, messages, pictures): the app keeps one folder per pairing, by certificate fingerprint, so pairing back to the Mac with the same certificate finds everything as it was (an unconfirmed message is sent only when the owner taps retry). After a new certificate or with another Mac, the earlier folder is only shown, read-only, in the app's All sheet under the words not sent from an earlier pairing, to copy from; it never enters the new pairing and is never sent.
 - Plugin private storage: paired devices (name, platform, SHA-256 of the key, paired and last-seen times) and unused pairing codes (SHA-256 only). Kept when the plugin is disabled or uninstalled.
 
 ## Development and verification

@@ -3,12 +3,13 @@ version: 0.1.0-alpha.0
 contractVersion: 0.1.0
 name: 手机网关
 description:
-  default: 让配对过的猫咖手机和手表 App 在同一个 Wi‑Fi 里连回这台 Mac：看指挥线、读对话、说话、停止。
+  default: 让配对过的猫咖手机和手表 App 连回这台 Mac：看指挥线、读对话、说话、停止。同一个 Wi‑Fi 里直接连；接上 Cloudflare 隧道后出门也能连。
   translations:
-    en: Lets the paired Cat Café phone and watch apps reach this Mac on the same Wi-Fi to see the lead conversations, read conversations, talk and stop a run.
+    en: Lets the paired Cat Café phone and watch apps reach this Mac to see the lead conversations, read conversations, talk and stop a run. On the same Wi-Fi they connect directly; behind a Cloudflare tunnel they connect from anywhere.
 icon: { type: svg, src: assets/icon.svg }
 steps:
   - text: 打开插件开关，网关会在这台 Mac 的局域网端口上开一个只给配对设备用的 HTTPS 入口。
+  - text: 出门也要用的话，把 Cloudflare 隧道接到这个端口，在「外网地址」填隧道给网关的域名，再重新配对。
   - text: 点「配对手机」生成二维码，用手机 App 扫码。二维码 5 分钟内有效，只能用一次。
   - text: 手机丢了或不用了，在「已配对的设备」里作废那台设备的钥匙。
 configuration:
@@ -18,6 +19,11 @@ configuration:
     required: false
     default: 48124
     description: 手机连进来的端口。不能用 3001、3002 和 Redis 的端口；改了以后要重新配对。
+  - key: publicAddress
+    label: 外网地址
+    kind: string
+    required: false
+    description: Cloudflare 隧道给网关的域名（例如 mobile.example.com）。填了以后网关只听这台 Mac 本机，手机和手表经隧道连回来，出门也能用；留空只在同一个 Wi‑Fi 里能连。改了要重新配对。
   - key: ownerName
     label: 你的称呼
     kind: string

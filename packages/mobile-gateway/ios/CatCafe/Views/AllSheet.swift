@@ -25,6 +25,7 @@ struct AllSheet: View {
                         if !home.working.isEmpty { workingSection(home.working) }
                     }
                     fullList
+                    EarlierPairingSection()
                     macSection
                 }
                 .padding(.horizontal, 14)
@@ -32,6 +33,8 @@ struct AllSheet: View {
                 .padding(.bottom, 30)
             }
             .background(Palette.surface1)
+            // Other pairings' folders as they are now (something may have been written there since).
+            .onAppear { app.refreshEarlier() }
             .navigationTitle("全部")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -50,9 +53,9 @@ struct AllSheet: View {
         .presentationBackground(Palette.surface1)
         .task { if everything.isEmpty { await fetch(reset: true) } }
         .confirmationDialog("和这台 Mac 断开？", isPresented: $confirmUnpair, titleVisibility: .visible) {
-            Button("断开并重新配对", role: .destructive) { app.unpair() }
+            Button("断开并重新配对", role: .destructive) { app.disconnect() }
         } message: {
-            Text("断开后要重新扫 Mac 上的配对码。")
+            Text("断开后要重新扫 Mac 上的配对码。还没发到 Mac 的草稿、消息和图片留在手机上：重新连上同一台 Mac 后原样还在，换了 Mac 也能在「全部」里看到。")
         }
     }
 
@@ -183,7 +186,7 @@ struct AllSheet: View {
         VStack(alignment: .leading, spacing: 6) {
             sectionHead("这台 Mac", nil)
             HStack {
-                Text(app.paired.map { $0.endpoint.host ?? $0.endpoint.ip ?? "Mac" } ?? "Mac")
+                Text(app.paired?.endpoint.displayName ?? "Mac")
                     .font(.system(size: 14))
                     .foregroundStyle(Palette.body)
                     .lineLimit(1)

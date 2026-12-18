@@ -1,5 +1,5 @@
 import QRCode from 'qrcode';
-import { configuredPort, lanAddresses, macHostname, type GatewayHost, type GatewayStatus } from './gateway.js';
+import { configuredPort, configuredPublicHost, lanAddresses, macHostname, type GatewayHost, type GatewayStatus } from './gateway.js';
 import { DeviceRegistry, type DeviceRecord } from './pairing/devices.js';
 import { ensureCertificate } from './tls/cert-store.js';
 
@@ -27,15 +27,16 @@ async function current(call?: SettingsCall): Promise<void> {
   await call?.assertCurrent?.();
 }
 
-export function pairUrl(input: { hostname: string; ip: string; port: number; fingerprint: string; code: string }): string {
-  const q = new URLSearchParams({
-    v: '1',
-    h: `${input.hostname}.local`,
-    ip: input.ip,
-    p: String(input.port),
-    fp: input.fingerprint,
-    c: input.code,
-  });
+/**
+ * The QR payload. Behind a tunnel (`publicHost`) the phone reaches the gateway only by that name, so the link
+ * carries it instead of the Mac's LAN name and address; the port and fingerprint stay for the LAN form's sake.
+ */
+export function pairUrl(
+  input: { port: number; fingerprint: string; code: string } & ({ publicHost: string } | { hostname: string; ip: string }),
+): string {
+  const where: Record<string, string> =
+    'publicHost' in input ? { pub: input.publicHost } : { h: `${input.hostname}.local`, ip: input.ip };
+  const q = new URLSearchParams({ v: '1', ...where, p: String(input.port), fp: input.fingerprint, c: input.code });
   return `catcafe://pair?${q.toString()}`;
 }
 
@@ -59,6 +60,7 @@ function gatewayRow(status: GatewayStatus | null, configuredError: string | null
   if (!status || status.state === 'stopped') return { key: 'gateway', label: '网关未启用', detail: '打开插件开关后，手机才能连上来。' };
   if (status.state === 'error') return { key: 'gateway', label: '网关没启动', detail: (status.message ?? '启动失败').slice(0, 500) };
   if (status.state === 'starting') return { key: 'gateway', label: '网关正在启动', detail: '' };
+  if (status.publicHost) return { key: 'gateway', label: '网关在运行', detail: `https://${status.publicHost}（经隧道，只听这台 Mac 的 ${status.port} 端口）` };
   const ip = lanAddresses()[0];
   return { key: 'gateway', label: '网关在运行', detail: ip ? `https://${ip}:${status.port}` : `端口 ${status.port}（没找到局域网地址）` };
 }
@@ -103,13 +105,16 @@ export function createSettings(host: GatewayHost, runtime: SettingsRuntime, now:
         const port = await configuredPort(host.config);
         // Shown as a readable line on the settings page (the Host renders by the returned `render`).
         if ('error' in port) return { render: 'text', data: port.error };
+        const publicHost = await configuredPublicHost(host.config);
+        if ('error' in publicHost) return { render: 'text', data: publicHost.error };
         const ip = lanAddresses()[0];
-        if (!ip) return { render: 'text', data: '这台 Mac 现在没有局域网地址，连上 Wi‑Fi 再试。' };
+        if (!publicHost.host && !ip) return { render: 'text', data: '这台 Mac 现在没有局域网地址，连上 Wi‑Fi 再试。' };
+        const where = publicHost.host ? { publicHost: publicHost.host } : { hostname: macHostname(), ip: ip ?? '' };
         const cert = await ensureCertificate(host.dataPath, { hostname: macHostname(), ipAddresses: lanAddresses() });
         const { code } = await devices.createPairCode();
         await current(call);
         const running = runtime.status();
-        const url = await QRCode.toDataURL(pairUrl({ hostname: macHostname(), ip, port: running?.port ?? port.port, fingerprint: cert.fingerprint, code }), {
+        const url = await QRCode.toDataURL(pairUrl({ ...where, port: running?.port ?? port.port, fingerprint: cert.fingerprint, code }), {
           width: 384,
           margin: 2,
         });

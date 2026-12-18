@@ -52,7 +52,9 @@ final class AppModel {
     /// A watch with Cat Café on it is paired with this phone: 重新配对 for it is always there.
     private(set) var watchInstalled = false
 
-    @ObservationIgnored let disk = DiskStore()
+    /// One folder per pairing (`PairingFolders`): `disk` is the folder of the Mac paired now.
+    @ObservationIgnored private let folders = PairingFolders()
+    @ObservationIgnored private(set) var disk: DiskStore = PairingFolders().unpairedStore
     @ObservationIgnored let avatars = AvatarCache()
     @ObservationIgnored let pictures = PictureCache()
     @ObservationIgnored private let pairingStore = PairingStore()
@@ -76,7 +78,10 @@ final class AppModel {
     @ObservationIgnored private var verdictWrites: [String: Task<Bool, Never>] = [:]
 
     init() {
-        if let saved = pairingStore.load() {
+        let saved = pairingStore.load()
+        // The saved pairing's folder (on the first launch of per-pairing folders, the old single store becomes it).
+        disk = folders.atLaunch(saved: saved?.gateway.endpoint.fingerprint)
+        if let saved {
             paired = saved.gateway
             client = GatewayClient(endpoint: saved.gateway.endpoint, deviceKey: saved.deviceKey)
             phase = .paired
@@ -101,6 +106,7 @@ final class AppModel {
         watchLink.installed = { [weak self] in self?.watchInstalled = $0 }
         if let paired { watchAsked = WatchKeyAsks().isPending(phoneDeviceId: paired.deviceId) }
         watchLink.activate()
+        refreshEarlier()
     }
 
     var nowMs: EpochMs { Date().epochMs + serverSkewMs }
@@ -108,12 +114,18 @@ final class AppModel {
     // MARK: Pairing
 
     func pair(with link: PairingLink) async throws {
+        // The folder first, before the Mac is asked: a pairing whose drafts the phone cannot keep does not start
+        // (`PairingFolders.CannotWrite`). The same Mac (by its certificate, over the LAN or a tunnel alike) opens
+        // its folder as he left it: unconfirmed sends show 「没确认送到」 for him to send again. Other pairings'
+        // folders stay read-only.
+        let folder = try folders.open(for: link.endpoint.fingerprint, macName: link.endpoint.displayName)
         let pairing = GatewayClient(endpoint: link.endpoint, deviceKey: nil)
         let response = try await pairing.pair(code: link.code, deviceName: UIDevice.current.name)
         let gateway = PairedGateway(endpoint: link.endpoint, deviceId: response.deviceId, ownerName: response.ownerName, pairedAt: Date().epochMs)
         try pairingStore.save(gateway, deviceKey: response.deviceKey)
-        disk.removeAll()
         dropStores()
+        disk = folder
+        refreshEarlier()
         home = nil
         ledger = HomeLedger()
         lastEventId = nil
@@ -138,12 +150,37 @@ final class AppModel {
         }
     }
 
+    /// 断开 (he asked): only once what he wrote or picked is on disk. When the phone cannot write it (no room), nothing
+    /// changes and he is told; returns false.
+    @discardableResult
+    func disconnect() -> Bool {
+        let saved = stores.values.map { $0.saveAll() }
+        guard saved.allSatisfy({ $0 }) else {
+            toast = String(localized: "手机存储写不进去，还有没存下的字或图，这次没断开。空出一些空间后再断开")
+            return false
+        }
+        unpair()
+        return true
+    }
+
+    /// Unpairs: he asked (`disconnect`), or the Mac no longer knows this phone (`notice`).
     func unpair(notice: String? = nil) {
+        // What he wrote or picked that the Mac may not have yet stays in this pairing's folder, untouched: pairing
+        // to the same Mac again (say, to move onto a tunnel) opens it as he left it, any other pairing can only read
+        // it (「全部」). Only the copies of what the Mac has go; one left behind stays in this folder alone. What the
+        // phone could not write yet (no room) is kept by the app and written once it can (`dropStores`).
+        if let paired {
+            for store in stores.values { store.saveAll() }
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: disk.directory.path)) ?? []
+            // Open conversations too: what they could not write yet, or a picture still being prepared, lands later.
+            let ids = Set(names.compactMap { LocalKeys.Unsent(fileName: $0)?.conversationId }).union(stores.keys)
+            let titles = Dictionary(uniqueKeysWithValues: ids.compactMap { id in conversationTitle(id).map { (id, $0) } })
+            folders.close(disk, fingerprint: paired.endpoint.fingerprint, macName: paired.endpoint.displayName, titles: titles)
+        }
         watchAsked = false
         eventTask?.cancel()
         eventTask = nil
         pairingStore.clear()
-        disk.removeAll()
         // The pictures are his; they do not stay on a phone that is no longer paired.
         pictures.client = nil
         pictures.clear()
@@ -156,7 +193,24 @@ final class AppModel {
         path = []
         connection = .connecting
         phase = .pairing(notice: notice)
+        disk = folders.unpairedStore
+        refreshEarlier()
     }
+
+    /// A conversation's title as this Mac has it, wherever the phone knows it from: home, an open conversation, or
+    /// the conversation's cached page (one opened from 「全部」 is not on home).
+    private func conversationTitle(_ id: String) -> String? {
+        knownConversation(id)?.title ?? stores[id]?.conversation?.title
+            ?? disk.read(ConversationDetail.self, key: "conversation-\(id)")?.conversation.title
+    }
+
+    // MARK: Earlier pairings
+
+    /// Other pairings' folders that still hold his unsent words (another Mac's, or this Mac's before its certificate
+    /// changed). Read-only: shown and copied, never brought in, synced or sent.
+    private(set) var earlier: [EarlierPairing] = []
+
+    func refreshEarlier() { earlier = folders.earlier(excluding: disk) }
 
     /// Any call that got `401 device_unknown` ends up here.
     func handle(_ error: Error) {
@@ -176,6 +230,10 @@ final class AppModel {
 
     /// Called when the app becomes active and after pairing. Safe to call repeatedly.
     func start() {
+        // Conversations let go before all they held was on disk: written now if the phone can (into another
+        // pairing's folder, too: 「全部」 lists what is there now).
+        held.retry()
+        refreshEarlier()
         guard client != nil else { return }
         watchLink.offer()
         Task { await refreshHome() }
@@ -411,19 +469,42 @@ final class AppModel {
 
     // MARK: Conversations
 
+    /// Conversations let go before all they held was on disk (`HeldCopies`): kept, written once the phone can, and
+    /// handed back when the conversation opens again in the same pairing folder.
+    @ObservationIgnored private var held = HeldCopies<PendingMessage>()
+
     /// Unpaired or paired to another Mac: the open conversations are let go, and what they still have on its way
-    /// (a send, a picked picture, a draft save) can no longer reach the gateway, the disk or this app. Pin and
-    /// correction writes still waiting their turn are not sent (they name the client they were asked with).
+    /// (a send, a picked picture, a draft save) can no longer reach the gateway, the disk or this app. What they hold
+    /// is saved first; what the phone cannot write yet is kept (`held`). Pin and correction writes still waiting
+    /// their turn are not sent (they name the client they were asked with).
     private func dropStores() {
-        for store in stores.values { store.release() }
+        for store in stores.values {
+            if let copies = store.letGo() { held.letGo(copies) }
+        }
         stores = [:]
         pinWrites = [:]
         verdictWrites = [:]
     }
 
+    /// A picture he picked in a conversation let go while it was being prepared (he unpaired or paired again, or the
+    /// Mac stopped knowing the phone). It stays with that conversation in that pairing's folder, never another's: open
+    /// now in the same folder, it joins the composer; otherwise it is written there (kept by the app until the phone
+    /// can), and the conversation shows it when it opens in that folder again.
+    func pictureReadyAfterLetGo(_ picture: ComposerPicture, folder: URL, conversationId: String) {
+        if disk.directory.standardizedFileURL.path == folder.standardizedFileURL.path, let open = stores[conversationId] {
+            open.attach(picture)
+            return
+        }
+        var copies = held.take(folder: folder, conversationId: conversationId)
+            ?? UnsentCopies<PendingMessage>(disk: DiskStore(directory: folder), conversationId: conversationId)
+        _ = copies.savePictures(copies.screenPictures + [picture.image])
+        held.letGo(copies)
+        refreshEarlier() // another pairing's folder may hold it now: 「全部」 lists it at once
+    }
+
     func store(for id: String) -> ConversationStore {
         if let existing = stores[id] { return existing }
-        let store = ConversationStore(id: id, app: self)
+        let store = ConversationStore(id: id, app: self, kept: held.take(folder: disk.directory, conversationId: id))
         stores[id] = store
         return store
     }
@@ -517,11 +598,19 @@ final class AppModel {
 
     /// The home composer sends to `composeTarget` (the lead conversation the owner spoke in
     /// last), then shows that conversation with the message on its way.
-    func sendFromHome(_ text: String) {
-        guard let target = home?.composeTarget else { return }
+    /// Returns false when the phone could not keep the message (it was not sent; the home composer keeps the words).
+    @discardableResult
+    func sendFromHome(_ text: String) -> Bool {
+        guard let target = home?.composeTarget else { return false }
         if let known = knownConversation(target.conversationId) { seed(known) }
-        store(for: target.conversationId).send(text)
+        let conversation = store(for: target.conversationId)
+        guard conversation.send(text) else {
+            conversation.toast = nil
+            toast = String(localized: "手机存储写不进去，这条没发：原话还在输入框里。空出一些空间后再发")
+            return false
+        }
         path.append(.conversation(id: target.conversationId, focusMessageId: nil))
+        return true
     }
 
     // MARK: Events

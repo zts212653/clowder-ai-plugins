@@ -189,27 +189,267 @@ final class PictureFlowTests: XCTestCase {
         shot("r02-after-relaunch")
     }
 
-    /// Paired again while a picked photo is still being prepared: it lands nowhere (not in the new pairing's
-    /// composer, not on its disk).
-    func testAPhotoPickedBeforePairingAgainDoesNotLandInTheNewPairing() throws {
+    // MARK: A photo still being prepared as the pairing ends (read and made small at once, then held a minute)
+
+    /// Paired again with the same Mac (moving onto a tunnel, say) while a picked photo is still being prepared: once
+    /// ready it is in that conversation's composer, and still there after a relaunch.
+    func testAPhotoPickedWhilePairingTheSameMacAgainIsKeptInItsComposer() throws {
+        let docs = "thread_demo_docs"
         let link = try start(environment: ["CATCAFE_PREPARE_DELAY_MS": "60000"])
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        open(docs)
         let composerPictures = app.descendants(matching: .any).matching(identifier: "composerPicture")
         pickPhotos(1)
         must(element("composerPreparing"), 10)
-        let pickedAt = Date() // read and made small at once, then held a minute before it lands
+        let pickedAt = Date()
         shot("r00-preparing")
         pairAgain(link)
-        openMain()
+        open(docs)
         XCTAssertLessThan(Date().timeIntervalSince(pickedAt), 57, "paired again before the photo was ready")
-        Thread.sleep(forTimeInterval: max(0, 80 - Date().timeIntervalSince(pickedAt)))
-        waitCount(composerPictures, 0)
+        waitCount(composerPictures, 1, timeout: 80)
+        shot("r01-in-the-composer-once-ready")
         app.terminate()
         app.launch()
-        openMain()
-        must(element("composerField"), 10)
-        sleep(2)
+        open(docs)
+        waitCount(composerPictures, 1, timeout: 15)
+        shot("r02-still-there-after-relaunch")
+    }
+
+    /// The Mac stops knowing the phone while a picked photo is still being prepared: once ready it is written to that
+    /// Mac's folder, and the conversation shows it after pairing the same Mac again.
+    func testAPhotoPickedAsTheMacForgetsThePhoneIsKept() throws {
+        let disk = "thread_demo_disk"
+        let link = try start(environment: ["CATCAFE_PREPARE_DELAY_MS": "60000"])
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        open(disk)
+        let composerPictures = app.descendants(matching: .any).matching(identifier: "composerPicture")
+        pickPhotos(1)
+        must(element("composerPreparing"), 10)
+        let pickedAt = Date()
+        _ = mock.call("POST", "/dev/forget-phone")
+        _ = mock.call("POST", "/dev/offline", body: ["seconds": 1]) // the stream comes back and is answered 401
+        must(element("pairLinkField"), 40)
+        XCTAssertLessThan(Date().timeIntervalSince(pickedAt), 57, "unpaired before the photo was ready")
+        Thread.sleep(forTimeInterval: max(0, 70 - Date().timeIntervalSince(pickedAt))) // ready while unpaired
+        shot("f00-ready-while-unpaired")
+        pairIfAsked(link)
+        open(disk)
+        waitCount(composerPictures, 1, timeout: 15)
+        shot("f01-kept-after-pairing-again")
+    }
+
+    /// Another Mac paired while a picked photo is still being prepared: once ready it is not in that Mac's
+    /// conversation of the same id, and 「全部」 there lists it at once, read-only, under its conversation's title;
+    /// back on the first Mac it is in the composer.
+    func testAPhotoPickedBeforePairingAnotherMacStaysWithTheFirstMac() throws {
+        guard let renewed = ProcessInfo.processInfo.environment["CATCAFE_PAIR_LINK_RENEWED"], !renewed.isEmpty else {
+            throw XCTSkip("Start a second DevMock/mock_gateway.py with another --cert-dir and pass TEST_RUNNER_CATCAFE_PAIR_LINK_RENEWED.")
+        }
+        let watch = "thread_demo_watch"
+        let link = try start(environment: ["CATCAFE_PREPARE_DELAY_MS": "60000"])
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        open(watch)
+        let composerPictures = app.descendants(matching: .any).matching(identifier: "composerPicture")
+        pickPhotos(1)
+        must(element("composerPreparing"), 10)
+        let pickedAt = Date()
+        pairAgain(renewed)
+        open(watch)
+        XCTAssertLessThan(Date().timeIntervalSince(pickedAt), 57, "the other Mac paired before the photo was ready")
+        Thread.sleep(forTimeInterval: max(0, 70 - Date().timeIntervalSince(pickedAt)))
         waitCount(composerPictures, 0)
-        shot("r03-no-old-photo")
+        shot("o00-not-on-the-other-mac")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let all = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "全部")).firstMatch
+        must(all, 10)
+        all.tap()
+        let earlier = app.buttons["earlierPairing"]
+        for _ in 0..<6 where !(earlier.exists && earlier.isHittable) { app.swipeUp() }
+        must(earlier, 5)
+        earlier.tap()
+        must(text(containing: "· 手表语音"), 10)
+        shot("o01-listed-on-the-other-mac")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        must(app.buttons["allDone"], 10)
+        app.buttons["allDone"].tap()
+        // Back to the first Mac (this also leaves the app on it for the tests after this one).
+        pairAgain(link)
+        open(watch)
+        waitCount(composerPictures, 1, timeout: 15)
+        shot("o02-back-on-the-first-mac")
+    }
+
+    /// Paired again with the same Mac, as when moving from the LAN onto a tunnel: a picture waiting in the composer
+    /// and a send the Mac has not confirmed are still there afterwards, and nothing of it goes out on its own.
+    func testPairingAgainWithTheSameMacKeepsWhatWasNotSent() throws {
+        // Its own conversation: the unconfirmed send it leaves stays at the bottom of that one, not of main.
+        let garden = "thread_demo_garden"
+        let link = try start()
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        open(garden)
+        let composerPictures = app.descendants(matching: .any).matching(identifier: "composerPicture")
+        let before = mock.lastSeq()
+        // A send with a picture: the Mac holds its answer for two minutes, so it stays unconfirmed (a text-only
+        // send times out sooner and the app finishes it with a retry, which would confirm it).
+        _ = mock.call("POST", "/dev/send-delay", body: ["ms": 120000])
+        let field = element("composerField")
+        field.tap()
+        field.typeText("迁到隧道前还没确认的一句")
+        pickPhotos(1)
+        waitCount(composerPictures, 1, timeout: 15)
+        tapSend()
+        waitCount(composerPictures, 0)
+        must(text(containing: "迁到隧道前还没确认的一句"), 10)
+        // And one more picture waiting in the composer, not sent.
+        pickPhotos(1)
+        waitCount(composerPictures, 1, timeout: 15)
+        shot("k00-before-pairing-again")
+
+        pairAgain(link)
+        open(garden)
+        sleep(2)
+        shot("k01-after-pairing-again")
+        waitCount(composerPictures, 1, timeout: 15)
+        must(text(containing: "迁到隧道前还没确认的一句"), 10)
+        must(text(containing: "没确认送到"), 10)
+        sleep(1)
+        shot("k02-kept-after-pairing-again")
+        assertNotSentAgainOnItsOwn(mock.requests(since: before).filter { $0.method == "POST" && $0.path == "/v1/conversations/\(garden)/messages" })
+    }
+
+    /// Another certificate (here a second mock with its own: another fingerprint, the same conversations), then back
+    /// to the first Mac. On the second, nothing comes in by itself; 「全部」 shows the first pairing's words read-only,
+    /// to copy. Back on the first Mac, everything is where he left it, and neither mock got a second send.
+    func testAnotherCertificateShowsWhatWasNotSentReadOnlyAndTheFirstMacStillHasIt() throws {
+        guard let renewed = ProcessInfo.processInfo.environment["CATCAFE_PAIR_LINK_RENEWED"], !renewed.isEmpty else {
+            throw XCTSkip("Start a second DevMock/mock_gateway.py with another --cert-dir and pass TEST_RUNNER_CATCAFE_PAIR_LINK_RENEWED.")
+        }
+        // Its own conversation: the same-Mac test leaves its kept picture in the garden.
+        let reading = "thread_demo_reading"
+        let link = try start()
+        let mockRenewed = try XCTUnwrap(MockGateway(link: renewed), "the second link names the second mock")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        open(reading)
+        let composerPictures = app.descendants(matching: .any).matching(identifier: "composerPicture")
+        let before = mock.lastSeq()
+        let beforeRenewed = mockRenewed.lastSeq()
+        // Held past the whole test (about 2.5 minutes): back on the first Mac it must still be unconfirmed, not delivered.
+        _ = mock.call("POST", "/dev/send-delay", body: ["ms": 300000])
+        let field = element("composerField")
+        field.tap()
+        field.typeText("续证前还没确认的一句")
+        pickPhotos(1)
+        waitCount(composerPictures, 1, timeout: 15)
+        tapSend()
+        waitCount(composerPictures, 0)
+        must(text(containing: "续证前还没确认的一句"), 10)
+        pickPhotos(1)
+        waitCount(composerPictures, 1, timeout: 15)
+        // A conversation that is not on home (a star's sub-conversation, opened from 全部): a picture left in its
+        // composer is listed under its title too.
+        let kid = "thread_demo_kid_sky"
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "全部")).firstMatch.tap()
+        let kidRow = app.buttons["row-\(kid)"]
+        for _ in 0..<8 where !(kidRow.exists && kidRow.isHittable) { app.swipeUp() }
+        must(kidRow, 5)
+        kidRow.tap()
+        must(element("composerField"), 10)
+        pickPhotos(1)
+        waitCount(composerPictures, 1, timeout: 15)
+
+        pairAgain(renewed)
+        open(reading)
+        sleep(2)
+        shot("n01-other-certificate-nothing-by-itself")
+        XCTAssertEqual(composerPictures.count, 0, "another fingerprint gets nothing by itself")
+        XCTAssertFalse(text(containing: "续证前还没确认的一句").exists)
+
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let all = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "全部")).firstMatch
+        must(all, 10)
+        all.tap()
+        let earlier = app.buttons["earlierPairing"]
+        for _ in 0..<6 where !(earlier.exists && earlier.isHittable) { app.swipeUp() }
+        must(earlier, 5)
+        shot("n02-listed-in-all")
+        earlier.tap()
+        must(text(containing: "续证前还没确认的一句"), 10)
+        must(text(containing: "没确认送到"), 5)
+        must(app.buttons["copyEarlier"], 5)
+        must(text(containing: "星图移植"), 5) // the sub-conversation's title, though it was never on home
+        XCTAssertFalse(app.buttons["bringBack"].exists, "read-only: nothing is brought into another Mac's store")
+        shot("n03-read-only")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        must(app.buttons["allDone"], 10)
+        app.buttons["allDone"].tap()
+
+        // Back to the first Mac: its folder, as he left it. This also leaves the app on the first mock for the
+        // tests after this one.
+        pairAgain(link)
+        open(reading)
+        sleep(2)
+        waitCount(composerPictures, 1, timeout: 15)
+        must(text(containing: "续证前还没确认的一句"), 10)
+        must(text(containing: "没确认送到"), 10)
+        shot("n04-back-on-the-first-mac")
+        let path = "/v1/conversations/\(reading)/messages"
+        assertNotSentAgainOnItsOwn(mock.requests(since: before).filter { $0.method == "POST" && $0.path == path })
+        XCTAssertEqual(mockRenewed.requests(since: beforeRenewed).filter { $0.method == "POST" && $0.path == path }.count, 0,
+                       "nothing of the first pairing reaches the second")
+    }
+
+    // MARK: When the phone cannot write
+
+    /// The phone cannot write: a picture picked then is only on the screen. 断开 is refused and he is told; once the
+    /// phone can write, unpairing and pairing the same Mac again finds the picture in the composer.
+    func testUnpairingWaitsUntilWhatIsOnlyOnTheScreenIsOnThePhone() throws {
+        let trip = "thread_demo_trip"
+        let link = try start()
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        open(trip)
+        let composerPictures = app.descendants(matching: .any).matching(identifier: "composerPicture")
+        phoneCanWrite(false)
+        defer { phoneCanWrite(true) }
+        pickPhotos(1)
+        waitCount(composerPictures, 1, timeout: 15)
+
+        askToUnpair()
+        must(text(containing: "这次没断开"), 5)
+        shot("w00-unpair-refused")
+        XCTAssertFalse(element("pairLinkField").exists, "still paired")
+        app.buttons["allDone"].tap()
+
+        phoneCanWrite(true)
+        pairAgain(link)
+        open(trip)
+        waitCount(composerPictures, 1, timeout: 15)
+        shot("w01-picture-kept-after-unpairing")
+    }
+
+    /// The Mac stops knowing the phone while the phone cannot write: the app unpairs (it has to), keeps the picture
+    /// that is only on the screen, writes it once it can, and it is in the composer after pairing the same Mac again.
+    func testWhenTheMacForgetsThePhoneWhatIsOnlyOnTheScreenIsKept() throws {
+        let music = "thread_demo_music"
+        let link = try start()
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        open(music)
+        let composerPictures = app.descendants(matching: .any).matching(identifier: "composerPicture")
+        phoneCanWrite(false)
+        defer { phoneCanWrite(true) }
+        pickPhotos(1)
+        waitCount(composerPictures, 1, timeout: 15)
+
+        _ = mock.call("POST", "/dev/forget-phone")
+        _ = mock.call("POST", "/dev/offline", body: ["seconds": 1]) // the stream comes back and is answered 401
+        must(element("pairLinkField"), 40)
+        shot("w02-the-mac-forgot-the-phone")
+
+        phoneCanWrite(true)
+        pairIfAsked(link)
+        open(music)
+        waitCount(composerPictures, 1, timeout: 15)
+        shot("w03-picture-kept-after-the-mac-forgot")
     }
 
     private func start(environment: [String: String] = [:]) throws -> String {
@@ -236,16 +476,32 @@ final class PictureFlowTests: XCTestCase {
     }
 
     private func openMain() {
-        let mainLine = element("star-\(main)")
-        if !mainLine.waitForExistence(timeout: 20) { shot("p00-no-main-line") }
-        must(mainLine, 1)
-        mainLine.tap()
+        open(main)
+    }
+
+    private func open(_ conversationId: String) {
+        let line = element("star-\(conversationId)")
+        if !line.waitForExistence(timeout: 20) { shot("p00-no-line") }
+        must(line, 1)
+        // A line cut by the bottom edge counts as hittable, so it is not scrolled to, and the tap lands on what
+        // covers the edge: bring it well inside the screen first.
+        let bottom = app.windows.firstMatch.frame.maxY - 120
+        for _ in 0..<4 where line.frame.maxY > bottom { app.swipeUp() }
+        line.tap()
         must(element("composerField"), 10)
     }
 
-    /// Back home, 全部 → 重新配对 → 断开并重新配对, then the same link again.
+    /// Back home (from a conversation, or already there), 全部 → 重新配对 → 断开并重新配对, then `link`.
     private func pairAgain(_ link: String) {
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        askToUnpair()
+        must(element("pairLinkField"), 10)
+        pairIfAsked(link)
+    }
+
+    /// Back home (from a conversation, or already there), 全部 → 重新配对 → 断开并重新配对.
+    private func askToUnpair() {
+        let back = app.navigationBars.buttons.element(boundBy: 0)
+        if back.exists { back.tap() }
         let all = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "全部")).firstMatch
         must(all, 10)
         all.tap()
@@ -256,8 +512,12 @@ final class PictureFlowTests: XCTestCase {
         let confirm = app.buttons["断开并重新配对"]
         must(confirm, 5)
         confirm.tap()
-        must(element("pairLinkField"), 10)
-        pairIfAsked(link)
+    }
+
+    /// This Mac's folder on the simulator made read-only (as a full phone would refuse writes), or writable again.
+    private func phoneCanWrite(_ writable: Bool) {
+        let answer = mock.call("POST", "/dev/phone-storage", body: ["writable": writable]) as? [String: Any]
+        XCTAssertEqual(answer?["writable"] as? Bool, writable, "start the mock with --sim <simulator udid>")
     }
 
     /// Opens Photos from the composer, taps `count` photos and confirms. The picker's cells change while it loads,
@@ -294,6 +554,15 @@ final class PictureFlowTests: XCTestCase {
 
     private func text(containing fragment: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", fragment)).firstMatch
+    }
+
+    /// The kept send waits for 重试: the phone never sends it again by itself, as a new message (another clientId) or
+    /// as a retry. Its one send may reach the mock twice: one that times out on the Mac's first address is tried on
+    /// the next with the same clientId, and the gateway answers both with that one send.
+    private func assertNotSentAgainOnItsOwn(_ sends: [MockGateway.Request], file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertFalse(sends.isEmpty, "it was sent once", file: file, line: line)
+        XCTAssertEqual(Set(sends.compactMap { $0.body?["clientId"] as? String }).count, 1, "one message", file: file, line: line)
+        XCTAssertFalse(sends.contains { $0.body?["retry"] as? Bool == true }, "not retried on its own", file: file, line: line)
     }
 
     private func must(_ element: XCUIElement, _ timeout: TimeInterval, file: StaticString = #filePath, line: UInt = #line) {

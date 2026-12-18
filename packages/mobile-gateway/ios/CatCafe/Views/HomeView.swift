@@ -316,7 +316,7 @@ struct HomeComposer: View {
         Group {
             if expanded {
                 ComposerBar(text: $text, placeholder: target.buttonLabel, offline: app.connection.isOffline, focused: $focused) {
-                    app.sendFromHome(text)
+                    guard app.sendFromHome(text) else { return }
                     text = ""
                     focused = false
                     expanded = false

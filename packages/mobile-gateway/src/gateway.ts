@@ -26,7 +26,7 @@ export interface GatewayHost {
 export interface GatewayOptions {
   readonly upstreamBase?: string;
   readonly webBase?: string;
-  /** Tests bind loopback on a random port; production binds every IPv4 interface on the configured port. */
+  /** Tests bind loopback on a random port; production binds per `listenHost` on the configured port. */
   readonly bindHost?: string;
   readonly listenPort?: number;
   readonly now?: () => number;
@@ -41,6 +41,8 @@ export interface GatewayStatus {
   readonly port: number | null;
   readonly message: string | null;
   readonly fingerprint: string | null;
+  /** The tunnel's hostname from settings; when set the gateway listens on this Mac only. */
+  readonly publicHost: string | null;
 }
 
 export function lanAddresses(): string[] {
@@ -64,9 +66,39 @@ export async function configuredPort(config: GatewayHost['config']): Promise<{ p
   return { port };
 }
 
+const HOSTNAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/**
+ * The tunnel's hostname from settings (`publicAddress`), or null when the phone reaches the gateway on the LAN.
+ * A pasted `https://name/` is read as `name`; anything else that is not a plain DNS name is refused.
+ */
+export async function configuredPublicHost(config: GatewayHost['config']): Promise<{ host: string | null } | { error: string }> {
+  // A settings read that fails is not "left empty": reading it as empty would widen where the gateway listens.
+  let raw: unknown;
+  try {
+    raw = await config.get('publicAddress');
+  } catch {
+    return { error: '读不到「外网地址」这项设置，网关先不启动；稍后在设置页重开插件再试。' };
+  }
+  if (raw === undefined || raw === null) return { host: null };
+  const text = String(raw)
+    .trim()
+    .toLowerCase()
+    .replace(/^https:\/\//, '')
+    .replace(/\/+$/, '');
+  if (!text) return { host: null };
+  if (!HOSTNAME.test(text)) return { error: `外网地址「${String(raw).slice(0, 80)}」不能用：填隧道给网关的域名，例如 mobile.example.com` };
+  return { host: text };
+}
+
+/** Where the gateway listens: this Mac only behind a tunnel, every IPv4 interface on the LAN. */
+export function listenHost(publicHost: string | null): string {
+  return publicHost ? '127.0.0.1' : '0.0.0.0';
+}
+
 export class MobileGateway {
   readonly devices: DeviceRegistry;
-  #status: GatewayStatus = { state: 'stopped', port: null, message: null, fingerprint: null };
+  #status: GatewayStatus = { state: 'stopped', port: null, message: null, fingerprint: null, publicHost: null };
   #server: Server | null = null;
   readonly #sockets = new Set<Socket>();
   #hub: SseHub | null = null;
@@ -89,7 +121,7 @@ export class MobileGateway {
 
   /** Never throws: a failure is logged and shown on the settings page. */
   async start(): Promise<void> {
-    this.#status = { state: 'starting', port: null, message: null, fingerprint: null };
+    this.#status = { state: 'starting', port: null, message: null, fingerprint: null, publicHost: null };
     try {
       await this.#start();
     } catch (error) {
@@ -105,11 +137,17 @@ export class MobileGateway {
     if (port === undefined) {
       const resolved = await configuredPort(this.host.config);
       if ('error' in resolved) {
-        this.#status = { state: 'error', port: null, message: resolved.error, fingerprint: null };
+        this.#status = { state: 'error', port: null, message: resolved.error, fingerprint: null, publicHost: null };
         this.host.log('warn', 'mobile gateway: refused port', { message: resolved.error });
         return;
       }
       port = resolved.port;
+    }
+    const publicHost = await configuredPublicHost(this.host.config);
+    if ('error' in publicHost) {
+      this.#status = { state: 'error', port: null, message: publicHost.error, fingerprint: null, publicHost: null };
+      this.host.log('warn', 'mobile gateway: refused public address', { message: publicHost.error });
+      return;
     }
     const cert = await ensureCertificate(this.host.dataPath, { hostname: macHostname(), ipAddresses: lanAddresses() });
     const focus = new Map<string, string | null>();
@@ -168,7 +206,7 @@ export class MobileGateway {
     await new Promise<void>((resolve, reject) => {
       const onError = (error: Error) => reject(error);
       server.once('error', onError);
-      server.listen(port, this.options.bindHost ?? '0.0.0.0', () => {
+      server.listen(port, this.options.bindHost ?? listenHost(publicHost.host), () => {
         server.off('error', onError);
         server.on('error', (error) => this.host.log('warn', 'mobile gateway: server error', { error: String(error) }));
         resolve();
@@ -176,8 +214,8 @@ export class MobileGateway {
     });
     const address = server.address();
     const boundPort = typeof address === 'object' && address ? address.port : port;
-    this.#status = { state: 'running', port: boundPort, message: null, fingerprint: cert.fingerprint };
-    this.host.log('info', 'mobile gateway: listening', { port: boundPort });
+    this.#status = { state: 'running', port: boundPort, message: null, fingerprint: cert.fingerprint, publicHost: publicHost.host };
+    this.host.log('info', 'mobile gateway: listening', { port: boundPort, publicHost: publicHost.host });
 
     socket = new UpstreamSocket({
       baseUrl: this.options.upstreamBase ?? UPSTREAM_API_BASE,
@@ -210,7 +248,7 @@ export class MobileGateway {
 
   async stop(): Promise<void> {
     await this.#teardown();
-    this.#status = { state: 'stopped', port: null, message: null, fingerprint: null };
+    this.#status = { state: 'stopped', port: null, message: null, fingerprint: null, publicHost: null };
   }
 
   async #teardown(): Promise<void> {

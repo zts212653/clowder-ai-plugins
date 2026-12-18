@@ -29,8 +29,7 @@ struct CatCafeApp: App {
                     Button("用新的配对码重新配对") {
                         let link = relinkOffer
                         relinkOffer = nil
-                        app.unpair()
-                        incomingLink = link
+                        if app.disconnect() { incomingLink = link }
                     }
                 } message: {
                     Text("这台手机已经连着一台 Mac。重新配对会断开现在这台。")

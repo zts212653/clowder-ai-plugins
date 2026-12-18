@@ -74,6 +74,10 @@ Dev-only endpoints (no device key; for the UI test and for poking by hand):
 - POST /dev/restart {"putOff": [waiting ids], "push": bool}: as if the gateway started again: the next
   run, whose versions count from 1, with those waiting items put off on the desktop meanwhile; with
   "push", its first home goes out as an event at once.
+- POST /dev/phone-storage {"writable": bool}: the app's folder for this Mac on the simulator (--sim) made
+  read-only, as if the phone had no room, or writable again (also when the mock stops).
+- POST /dev/forget-phone: the Mac no longer knows the phone: its key answers 401 device_unknown until it
+  pairs again.
 """
 
 import argparse
@@ -84,6 +88,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import socket
 import ssl
 import struct
@@ -287,6 +292,7 @@ class State:
         self.group_fixture = load_fixture("group.json")
         self.pair = load_fixture("pair.response.json")
         self.device_key = self.pair["deviceKey"]
+        self.locked_folder = None         # dev: the app's folder made read-only by /dev/phone-storage
         self.events = []              # (id, name, data)
         # Ids start at the start time in microseconds, so they keep increasing across restarts.
         self.first_event_id = int(time.time() * 1_000_000)
@@ -305,6 +311,7 @@ class State:
         # Host uploads by path (made-up pictures and the ones sent from the phone): (mime, bytes).
         self.media = {}
         self.send_delay_ms = 0
+        self.sends_on_way = {}            # clientId -> Event set when that send is answered
         # The gateway counts its starts in its data folder; the mock keeps none, so it starts from the
         # clock in seconds (each mock start orders after the last), then counts up on /dev/restart.
         self.run = int(time.time())
@@ -807,6 +814,14 @@ class Handler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def phone_storage(self, writable):
+        folder = phone_folder()
+        if folder is None or not os.path.isdir(folder):
+            return self.error(409, "no_phone_folder", "start the mock with --sim <simulator udid>, after the app paired")
+        os.chmod(folder, 0o755 if writable else 0o555)
+        STATE.locked_folder = None if writable else folder
+        return self.send_json(200, {"writable": writable})
+
     def authorized(self):
         if self.headers.get("Authorization") != f"Bearer {STATE.device_key}":
             self.error(401, "device_unknown", "这台手机没有配对")
@@ -875,6 +890,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {"id": msg["id"]})
         if parts == ["dev", "draft"]:
             return self.desktop_draft(body)
+        if parts == ["dev", "phone-storage"]:
+            return self.phone_storage(bool(body.get("writable", True)))
+        if parts == ["dev", "forget-phone"]:
+            STATE.device_key = "forgotten-" + secrets.token_hex(8)
+            return self.send_json(200, {})
         if parts == ["dev", "send-delay"]:
             STATE.send_delay_ms = int(body.get("ms", 0))
             return self.send_json(200, {})
@@ -940,6 +960,7 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["v1", "pair"]:
             if not body.get("code"):
                 return self.error(400, "code_invalid", "缺配对码")
+            STATE.device_key = STATE.pair["deviceKey"]
             return self.send_json(200, STATE.pair)
         if not self.authorized():
             return
@@ -1196,8 +1217,37 @@ class Handler(BaseHTTPRequestHandler):
 
 
     def send_message(self, cid, body):
+        # Like the gateway: a send still on its way is shared by a plain resend of its clientId (the phone tries the
+        # Mac's next address when one times out): that resend answers when the first does, and nothing is sent twice.
+        key = str(body.get("clientId") or "").lower()
+        mine = None
+        with STATE.lock:
+            first = STATE.sends_on_way.get(key) if key else None
+            if first is None and key:
+                mine = STATE.sends_on_way[key] = threading.Event()
+        if first is not None and body.get("retry") is not True:
+            first.wait()
+            with STATE.lock:
+                received = next((m for m in STATE.messages.get(cid, []) if (m.get("clientId") or "").lower() == key), None)
+            if received:
+                return self.send_json(202, {"clientId": key, "messageId": received["id"], "status": "accepted", "draftRevision": None})
+            return self.error(503, "upstream_unavailable", "家里的 Cat Café 没响应")
+        try:
+            return self._send_message(cid, body)
+        finally:
+            if mine is not None:
+                with STATE.lock:
+                    STATE.sends_on_way.pop(key, None)
+                mine.set()
+
+    def _send_message(self, cid, body):
         client_id, text = body.get("clientId"), (body.get("text") or "").strip()
         delay, STATE.send_delay_ms = STATE.send_delay_ms, 0
+        # /dev/reroute belongs to the next send that arrives, not to one held by an earlier /dev/send-delay that
+        # answers later (it would take the reroute meant for a later send).
+        rerouted = False
+        if STATE.reroute_once and body.get("expectTo") is not None and body.get("retry") is not True:
+            STATE.reroute_once, rerouted = False, True
         if delay:
             time.sleep(delay / 1000)
         images = body.get("images")
@@ -1238,8 +1288,7 @@ class Handler(BaseHTTPRequestHandler):
         if expect is not None and not retry:
             # Like the gateway: the host's routing for this text now must be exactly these cats.
             now = {t["catId"] for t in route_text(cid, text)["targets"]}
-            if STATE.reroute_once:
-                STATE.reroute_once = False
+            if rerouted:
                 now = {"codex62-astra"}
             if not isinstance(expect, list) or set(expect) != now:
                 return self.send_json(409, {"code": "recipients_changed", "message": "Whom this goes to changed since it was shown",
@@ -1379,8 +1428,19 @@ def lan_ip():
         return "127.0.0.1"
 
 
+def phone_folder():
+    """The app's pairing folder for this mock's certificate on the simulator (`PairingFolders.folder(for:)`)."""
+    if not ARGS.sim:
+        return None
+    out = subprocess.run(["xcrun", "simctl", "get_app_container", ARGS.sim, "ai.clowder.catcafe", "data"],
+                         capture_output=True, text=True)
+    if out.returncode != 0:
+        return None
+    return os.path.join(out.stdout.strip(), "Library", "Application Support", "CatCafe-pairings", FINGERPRINT)
+
+
 def main():
-    global ARGS, STATE
+    global ARGS, STATE, FINGERPRINT
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--port", type=int, default=8743)
     parser.add_argument("--bind", default="127.0.0.1", help="0.0.0.0 to reach it from a phone on the LAN")
@@ -1390,10 +1450,14 @@ def main():
     parser.add_argument("--page-size", type=int, default=10, help="page size of the full list (the gateway uses 50)")
     parser.add_argument("--cert-dir", default=os.path.join(tempfile.gettempdir(), "catcafe-devmock-cert"),
                         help="where the throwaway certificate lives (reused so pairing survives restarts)")
+    parser.add_argument("--sim", default=None, help="udid of the simulator the app runs on (for /dev/phone-storage)")
     ARGS = parser.parse_args()
     STATE = State()
+    # Stopped by a test runner (SIGTERM): leave through `finally`, which gives the phone its folder back.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
     cert, key, fingerprint = ensure_cert(ARGS.cert_dir, ARGS.host_name)
+    FINGERPRINT = fingerprint
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.load_cert_chain(cert, key)
@@ -1413,6 +1477,9 @@ def main():
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        if STATE.locked_folder:
+            os.chmod(STATE.locked_folder, 0o755)
 
 
 if __name__ == "__main__":
