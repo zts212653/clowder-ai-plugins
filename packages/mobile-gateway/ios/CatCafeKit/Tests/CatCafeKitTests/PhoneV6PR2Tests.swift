@@ -163,7 +163,7 @@ final class PhoneV6PR2Tests: XCTestCase {
           }
         }
         """)
-        let detail = try await client.workDetail(vidRef, revision: 2)
+        let detail = try await client.workDetail(vidRef, revision: 2, threadId: "thread_demo_child", kind: .video)
         XCTAssertEqual(detail.revisions, [1, 2, 3])
         XCTAssertEqual(detail.ownerRevision, 2)
         XCTAssertEqual(detail.currentOwnerRevision, 3)
@@ -173,7 +173,7 @@ final class PhoneV6PR2Tests: XCTestCase {
             body: Data("abcdefghij".utf8),
             headers: ["Content-Type": "video/mp4", "Content-Range": "bytes 0-9/62"]
         )
-        let (slice, http) = try await client.workContent(vidRef, revision: 2, range: "bytes=0-9")
+        let (slice, http) = try await client.workContent(vidRef, revision: 2, threadId: "thread_demo_child", kind: .video, range: "bytes=0-9")
         XCTAssertEqual(http.statusCode, 206)
         XCTAssertEqual(String(decoding: slice, as: UTF8.self), "abcdefghij")
 
@@ -236,6 +236,10 @@ final class PhoneV6PR2Tests: XCTestCase {
         XCTAssertEqual(sent[0].path, "/v1/works")
         XCTAssertTrue(sent[0].query?.contains("filter=placed") == true)
         XCTAssertTrue(sent[0].query?.contains("cursor=cur_1") == true)
+        XCTAssertTrue(sent[1].query?.contains("threadId=thread_demo_child") == true)
+        XCTAssertTrue(sent[1].query?.contains("kind=video") == true)
+        XCTAssertTrue(sent[2].query?.contains("threadId=thread_demo_child") == true)
+        XCTAssertTrue(sent[2].query?.contains("kind=video") == true)
         XCTAssertEqual(sent[2].headers["Range"], "bytes=0-9")
         XCTAssertEqual(sent[2].headers["Accept"], "*/*")
         XCTAssertEqual(sent[4].method, "POST")
@@ -321,13 +325,47 @@ final class PhoneV6PR2Tests: XCTestCase {
         XCTAssertEqual(renamedTask.title, "看图发图 v2")
 
         PR2StubProtocol.enqueue(status: 200, json: taskDetailJSON("done", "看图发图 v2", false))
-        let accepted = try await client.acceptTask("task_1")
+        let accepted = try await client.acceptTask("task_1", expectedRevision: 4, decisionId: "11111111-1111-4111-8111-111111111111")
         XCTAssertEqual(accepted.status, .done)
         XCTAssertFalse(accepted.canAccept)
 
-        PR2StubProtocol.enqueue(status: 200, json: taskDetailJSON("cancelled", "看图发图 v2", false))
-        let stopped = try await client.stopTask("task_1", reason: "换方案")
-        XCTAssertEqual(stopped.status, .cancelled)
+        let stoppedJSON = """
+        {
+          "task": {
+            "id": "task_1",
+            "title": "看图发图 v2",
+            "plan": "聊天里能看图和作品卡",
+            "status": "cancelled",
+            "statusLabel": "已停下",
+            "updatedAt": 1797610000000,
+            "threadId": "thread_demo_main",
+            "targetThreadId": "thread_demo_child",
+            "targetThreadTitle": "施工 C",
+            "isEntrusted": true,
+            "steps": [],
+            "works": [],
+            "threadWorks": [],
+            "canAccept": false,
+            "canStop": false,
+            "entrustedRevision": 5
+          },
+          "stopOutcome": {
+            "kind": "entrusted_cancelled",
+            "executionStopState": "not_stopped",
+            "executionStopReasonCode": "terminal_binding_still_active"
+          }
+        }
+        """
+        PR2StubProtocol.enqueue(status: 200, json: stoppedJSON)
+        let stopped = try await client.stopTask(
+            "task_1",
+            reason: "换方案",
+            expectedRevision: 4,
+            decisionId: "22222222-2222-4222-8222-222222222222"
+        )
+        XCTAssertEqual(stopped.task.status, .cancelled)
+        XCTAssertEqual(stopped.stopOutcome?.kind, "entrusted_cancelled")
+        XCTAssertEqual(stopped.stopOutcome?.executionStopState, .notStopped)
 
         let sent = PR2StubProtocol.recorded
         XCTAssertEqual(sent.map(\.method), ["PATCH", "GET", "GET", "PATCH", "POST", "POST"])
@@ -339,5 +377,72 @@ final class PhoneV6PR2Tests: XCTestCase {
             "/v1/tasks/task_1/accept",
             "/v1/tasks/task_1/stop",
         ])
+        let acceptObj = try JSONSerialization.jsonObject(with: sent[4].body) as? [String: Any]
+        XCTAssertEqual(acceptObj?["expectedRevision"] as? Int, 4)
+        XCTAssertEqual(acceptObj?["decisionId"] as? String, "11111111-1111-4111-8111-111111111111")
+        let stopObj = try JSONSerialization.jsonObject(with: sent[5].body) as? [String: Any]
+        XCTAssertEqual(stopObj?["expectedRevision"] as? Int, 4)
+        XCTAssertEqual(stopObj?["decisionId"] as? String, "22222222-2222-4222-8222-222222222222")
+        XCTAssertEqual(stopObj?["reason"] as? String, "换方案")
+    }
+
+    func testAnnotationSubmissionDraftLocksDuringDelayedSubmitAndRotatesOperationIdOnEdit() async {
+        var draft = AnnotationSubmissionDraft(text: "first", operationId: "op-initial")
+        guard let firstSubmit = draft.beginSubmit() else {
+            XCTFail("expected submit payload")
+            return
+        }
+        XCTAssertEqual(firstSubmit.body, "first")
+        XCTAssertEqual(firstSubmit.operationId, "op-initial")
+        XCTAssertTrue(draft.submitting)
+
+        // Delayed response in flight: editing text MUST be rejected so late typing is never dropped on dismiss.
+        let acceptedLateEdit = draft.setText("first and second")
+        XCTAssertFalse(acceptedLateEdit)
+        XCTAssertEqual(draft.text, "first")
+
+        // Simulate async delay then failure -> unlocks editing with text intact.
+        try? await Task.sleep(for: .milliseconds(30))
+        draft.finishFailure()
+        XCTAssertFalse(draft.submitting)
+
+        // Retrying the exact same text reuses the same operationId so gateway can recover a lost 201.
+        guard let retrySame = draft.beginSubmit() else {
+            XCTFail("expected retry payload")
+            return
+        }
+        XCTAssertEqual(retrySame.operationId, "op-initial")
+        draft.finishFailure()
+
+        // Editing text after failure rotates operationId so modified content never collides as operation_reused.
+        XCTAssertTrue(draft.setText("first and second", newOperationId: { "op-edited" }))
+        XCTAssertEqual(draft.text, "first and second")
+        XCTAssertEqual(draft.operationId, "op-edited")
+        guard let secondSubmit = draft.beginSubmit() else {
+            XCTFail("expected edited submit payload")
+            return
+        }
+        XCTAssertEqual(secondSubmit.body, "first and second")
+        XCTAssertEqual(secondSubmit.operationId, "op-edited")
+        draft.finishSuccess()
+    }
+
+    func testEntrustedDecisionAttemptReusesOnSameRevisionAndRotatesOnNewRevision() {
+        var attempt = EntrustedDecisionAttempt()
+        var seq = 0
+        let nextId = { () -> String in
+            seq += 1
+            return "00000000-0000-4000-8000-00000000000\(seq)"
+        }
+        let t1 = attempt.token(for: 3, newId: nextId)
+        let t2 = attempt.token(for: 3, newId: nextId)
+        XCTAssertEqual(t1, t2)
+        XCTAssertEqual(t1, "00000000-0000-4000-8000-000000000001")
+
+        // Task advances from rev 3 -> rev 4: must mint a brand new decisionId.
+        let t3 = attempt.token(for: 4, newId: nextId)
+        XCTAssertNotEqual(t3, t1)
+        XCTAssertEqual(t3, "00000000-0000-4000-8000-000000000002")
+        XCTAssertNil(attempt.token(for: nil, newId: nextId))
     }
 }

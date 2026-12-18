@@ -477,20 +477,20 @@ Published work cards (`meta.kind === "work_reference"`, covering HTML, image, an
 
 ### `GET /v1/works?filter=recent|placed|html|image|video&cursor=&q=`
 
-Lists published works across the owner's conversations (`filter=placed` reads home-placed works; `html` maps to host `type=widget`). Returns `{ "works": WorkSummary[], "nextCursor"?: string, "complete": boolean }`. Video covers are resolved via host `/api/works/cover` and proxied through `/v1/media?u=/api/works/cover/image?...`.
+Lists published works across the owner's conversations (`filter=placed` reads home-placed works; `html` maps to host `type=widget`). Returns `{ "works": WorkSummary[], "nextCursor"?: string, "complete": boolean }`. Video covers are resolved via host `/api/works/cover` and proxied through `/v1/media?u=/api/works/cover/image?...`. When a search query scans a bounded page window with no hits yet, `complete` is `false` and `nextCursor` is returned so the client can keep searching.
 
-### `GET /v1/works/:contentRef?revision=`
+### `GET /v1/works/:contentRef?revision=&threadId=&kind=`
 
-Returns `{ "work": WorkDetail }` with version list `revisions`, source `threadId`/`threadTitle`, `coverSrc`, and streaming `contentUrl`.
+Returns `{ "work": WorkDetail }` with version list `revisions`, source `threadId`/`threadTitle`, `coverSrc`, and `contentUrl`. HTML works read fixed revisions from host `POST /api/works/command` (`action: "read"`), while image and video works read `/api/content-publications/:contentRef`.
 
-### `GET /v1/works/:contentRef/content?revision=`
+### `GET /v1/works/:contentRef/content?revision=&threadId=&kind=`
 
-Streams work bytes directly from the host with `Range` / `206 Partial Content` support and `Cache-Control: private, no-store` (for HTML rendering and on-demand video playback over a tunnel).
+Serves HTML works via host `POST /api/works/command` (`action: "read-body"`, `text/html; charset=utf-8`), and streams image/video bytes from `/api/content-publications/:contentRef/media/:revision` with `Range` / `206 Partial Content` support and `Cache-Control: private, no-store` (for on-demand video playback over a tunnel).
 
-### `GET /v1/works/:contentRef/annotations?revision=&threadId=` / `POST /v1/works/:contentRef/annotations`
+### `GET /v1/works/:contentRef/annotations?revision=&threadId=&kind=` / `POST /v1/works/:contentRef/annotations`
 
 - `GET` is strictly read-only (never creates a review ledger on open) and returns `{ "reviewId", "revision", "authorCatId", "annotations": WorkAnnotation[] }`.
-- `POST` saves a selection annotation (`{ "revision", "threadId"?, "kind"?, "quote", "prefix"?, "suffix"?, "body", "operationId"? }`), preparing the review ledger on first write and retrying once on `409 revision_conflict` with the same idempotent `operationId`.
+- `POST` saves a selection annotation (`{ "revision", "threadId"?, "kind"?, "quote", "prefix"?, "suffix"?, "body", "operationId"? }`), preparing the review ledger on first write. Retrying the identical submission with the same `operationId` recovers the persisted annotation (`200`, `replayed: true`); reusing an `operationId` with modified content fails closed (`409 operation_reused`); genuine concurrent `revision_conflict` retries once.
 
 ### `PATCH /v1/conversations/:id`
 
@@ -499,7 +499,7 @@ Body `{ "title": string }` (1–200 non-blank characters). Renames the conversat
 ### `GET /v1/conversations/:id/tasks` / `GET /v1/tasks/:taskId` / `PATCH /v1/tasks/:taskId` / `POST /v1/tasks/:taskId/accept` / `POST /v1/tasks/:taskId/stop`
 
 - `GET /v1/conversations/:id/tasks`: lists work tasks for the conversation, enriched with entrusted-work owner reads (`status`: `todo | doing | awaiting_review | done | cancelled`).
-- `GET /v1/tasks/:taskId`: returns `{ "task": TaskDetail }` with plan, chronological steps, produced works, delegated `targetThreadId`, `canAccept`, and `canStop`.
+- `GET /v1/tasks/:taskId`: returns `{ "task": TaskDetail }` with plan, chronological steps (parsed from host `TaskChangeEntry.changes` + entrusted progress), task-attributed `works`, separate `threadWorks` (unattributed works on the execution thread), delegated `targetThreadId`, `canAccept`, `canStop`, `stopAction` (`cancel_entrusted | cancel_wait`), and `entrustedRevision`.
 - `PATCH /v1/tasks/:taskId`: renames a task (`{ "title" }`).
-- `POST /v1/tasks/:taskId/accept`: marks the task accepted («收下» — uses `human-terminal` `satisfied` for entrusted work, `status: "done"` for plain tasks).
-- `POST /v1/tasks/:taskId/stop`: stops/cancels the task («停下这件事» — uses `human-terminal` `cancelled` with reason for entrusted work).
+- `POST /v1/tasks/:taskId/accept`: marks the task accepted («收下»). Entrusted tasks require `{ "expectedRevision", "decisionId"? }` bound to the version the human viewed and forward them to `human-terminal` (`satisfied`), returning `409 revision_conflict | task_running | already_closed` when stale or running. Plain tasks patch `status: "done"`.
+- `POST /v1/tasks/:taskId/stop`: cancels entrusted work via `human-terminal` (`cancelled`, bound to `{ "reason"?, "expectedRevision", "decisionId"? }`, returning `stopOutcome` with real `executionStopState`), or cancels an active wait on an ordinary task via `POST /api/tasks/:id/cancel-wait` (never marking an ordinary task `done`; returns `409 task_not_stoppable` when no wait is active).

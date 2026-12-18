@@ -80,10 +80,55 @@ final class PhoneV6PR2UITests: XCTestCase {
         annDone.tap()
         must(element("workViewer"), 6)
 
-        // Raise bottom "聊这件作品" conversation sheet.
-        app.buttons["workBottomChatBar"].tap()
-        let collapseBtn = app.buttons["workChatCollapse"]
+        // --- 3b. Real WKWebView text selection -> .context edit menu 「批注」 -> save -> reopen & tap pin #3 -> 「引用到对话」 ---
+        let anchorWord = app.webViews.staticTexts["CatCafe"].firstMatch
+        must(anchorWord, 8, tag: "webview-catcafe")
+        let annotateMenu = selectAndFindEditMenuAction("批注", on: anchorWord)
+        must(annotateMenu, 6, tag: "editmenu-annotate")
+        annotateMenu.tap()
+
+        let annInput = app.textViews["annotationInput"].firstMatch
+        must(annInput, 6, tag: "annotationInput")
+        annInput.tap()
+        annInput.typeText("Real selection note")
+        let seqBeforeAnn = mock.requests().last?.seq ?? 0
+        app.buttons["annotationSubmitButton"].firstMatch.tap()
+        must(element("workViewer"), 8)
+        sleep(1)
+        let annPost = mock.requests(since: seqBeforeAnn).first {
+            $0.method == "POST" && $0.path.contains(htmlRef) && $0.path.hasSuffix("/annotations")
+        }
+        XCTAssertNotNil(annPost, "saving annotation from WKWebView selection must POST /annotations")
+        XCTAssertEqual(annPost?.body?["quote"] as? String, "CatCafe")
+        XCTAssertEqual(annPost?.body?["body"] as? String, "Real selection note")
+
+        // Close and reopen HTML work -> verify red pin #3 renders in DOM and tapping it opens AnnotationDetailSheet.
+        app.buttons["workViewerClose"].tap()
+        must(element("worksTab"), 8)
+        htmlRow.tap()
+        must(element("workViewer"), 8)
+        let pin3 = app.webViews.buttons["批注 3"].firstMatch
+        must(pin3, 10, tag: "webview-pin3")
+        pin3.tap()
+        must(app.staticTexts["Real selection note"], 6, tag: "pin3-detail")
+        let detailDone = app.buttons["annotationDetailDone"]
+        must(detailDone, 5)
+        detailDone.tap()
+        must(element("workViewer"), 6)
+
+        // Select text again -> tap 「引用到对话」 in .context menu -> opens bottom chat sheet with work quote pre-filled.
+        let anchorWord2 = app.webViews.staticTexts["CatCafe"].firstMatch
+        must(anchorWord2, 8, tag: "webview-catcafe-quote")
+        let quoteMenu = selectAndFindEditMenuAction("引用到对话", on: anchorWord2)
+        must(quoteMenu, 6, tag: "editmenu-quote")
+        quoteMenu.tap()
+
+        let collapseBtn = app.buttons["workChatCollapse"].firstMatch
         must(collapseBtn, 8)
+        let sheetComposer = element("composerField").firstMatch
+        must(sheetComposer, 6)
+        let composerVal = (sheetComposer.value as? String) ?? ""
+        XCTAssertTrue(composerVal.contains("CatCafe"), "「引用到对话」 must insert selected quote into bottom chat composer; saw '\(composerVal)'")
         sleep(1)
         shot("pr2-06-work-bottom-chat")
         collapseBtn.tap()
@@ -189,6 +234,39 @@ final class PhoneV6PR2UITests: XCTestCase {
         let connect = app.buttons["pairConnect"]
         must(connect, 5, tag: "pairConnect")
         connect.tap()
+    }
+
+    private func selectAndFindEditMenuAction(_ title: String, on target: XCUIElement) -> XCUIElement {
+        func matchNow() -> XCUIElement? {
+            let item = app.menuItems[title]
+            if item.exists && item.isHittable { return item }
+            let btn = app.buttons[title]
+            if btn.exists && btn.isHittable { return btn }
+            let txt = app.staticTexts[title]
+            if txt.exists && txt.isHittable { return txt }
+            return nil
+        }
+
+        func findAction() -> XCUIElement? {
+            if app.menuItems[title].waitForExistence(timeout: 3), let hit = matchNow() { return hit }
+            if let hit = matchNow() { return hit }
+            // iOS edit menu may paginate overflow items behind a trailing chevron button.
+            for label in ["Forward", "Next", "Show more items"] {
+                let nextArrow = app.buttons[label]
+                if nextArrow.exists && nextArrow.isHittable {
+                    nextArrow.tap()
+                    _ = app.menuItems[title].waitForExistence(timeout: 2)
+                    if let hit = matchNow() { return hit }
+                }
+            }
+            return nil
+        }
+
+        target.doubleTap()
+        if let found = findAction() { return found }
+        target.press(forDuration: 0.9)
+        if let found = findAction() { return found }
+        return app.menuItems[title]
     }
 
     private func element(_ id: String) -> XCUIElement {

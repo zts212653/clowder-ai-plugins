@@ -465,7 +465,7 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
 h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F4730}.tag{display:inline-block;background:#F3E3DA;color:#8F4730;font-size:12px;padding:2px 9px;border-radius:999px;margin-bottom:12px}
 .card{background:#FFFBF6;border:1px solid #E5DFD5;border-radius:14px;padding:14px;margin:12px 0}</style></head>
 <body><span class="tag">第 2 版 · 最新</span><h1>手机端信息架构（最终稿）</h1>
-<p>底栏保持三格：首页、作品、总。点开任意一件作品都会全屏铺开，底部保留聊这件作品的快捷条。</p>
+<p><strong>CatCafe</strong> 底栏保持三格：首页、作品、总。点开任意一件作品都会全屏铺开，底部保留聊这件作品的快捷条。</p>
 <div class="card"><h2>一、划字批注与红图钉</h2><p>在网页作品里长按选中任意一段文字，可以直接记下批注并在文末插上红色编号图钉，也可以把原句引用回原对话。</p></div>
 <div class="card"><h2>二、视频按需播放</h2><p>视频作品打开时先展示封面帧和播放按钮，点一下播放后才按字节区间流式加载，不浪费流量。</p></div></body></html>"""
 
@@ -1432,7 +1432,7 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) == 4 and parts[:2] == ["v1", "works"] and parts[3] == "annotations":
             return self.create_work_annotation(parts[2], body)
         if len(parts) == 4 and parts[:2] == ["v1", "tasks"] and parts[3] == "accept":
-            return self.accept_task(parts[2])
+            return self.accept_task(parts[2], body)
         if len(parts) == 4 and parts[:2] == ["v1", "tasks"] and parts[3] == "stop":
             return self.stop_task(parts[2], body)
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "read":
@@ -1670,12 +1670,23 @@ class Handler(BaseHTTPRequestHandler):
         rev = int(body.get("revision") or 1)
         note_body = (body.get("body") or "").strip()
         quote_text = re.sub(r"\s+", " ", (body.get("quote") or "")).strip()
+        op_id = (body.get("operationId") or "").strip() or None
         if not note_body or not quote_text:
             return self.error(400, "bad_request", "缺 quote 或 body")
         with STATE.lock:
             anns = STATE.work_annotations.setdefault((ref, rev), [])
+            if op_id:
+                existing = next((a for a in anns if a.get("operationId") == op_id), None)
+                if existing:
+                    if existing.get("body") == note_body and existing.get("quote") == quote_text:
+                        all_anns = copy.deepcopy(anns)
+                        return self.send_json(200, {"reviewId": f"rev_demo_{rev}", "revision": len(all_anns),
+                                                    "annotation": copy.deepcopy(existing), "annotations": all_anns,
+                                                    "replayed": True})
+                    return self.error(409, "operation_reused", "同一提交编号对应的批注内容已变更")
             ann = {
                 "id": f"ann_demo_{len(anns) + 1}_{now_ms()}",
+                "operationId": op_id,
                 "index": len(anns) + 1,
                 "body": note_body,
                 "quote": quote_text,
@@ -1741,18 +1752,26 @@ class Handler(BaseHTTPRequestHandler):
             out = copy.deepcopy(task)
         self.send_json(200, {"task": out})
 
-    def accept_task(self, tid):
+    def accept_task(self, tid, body):
         with STATE.lock:
             task = STATE.tasks.get(tid)
             if not task:
                 return self.error(404, "task_not_found", "没有这个任务")
+            if task.get("isEntrusted"):
+                expected = body.get("expectedRevision")
+                if not isinstance(expected, int) or expected < 1:
+                    return self.error(400, "missing_expected_revision", "缺少任务版本号")
+                if expected != task.get("entrustedRevision"):
+                    return self.error(409, "revision_conflict", "任务刚有更新，请刷新后再确认")
             if not task.get("canAccept"):
-                return self.error(409, "task_conflict", "还在运行中，暂时不能收下")
+                return self.error(409, "task_running", "还在运行中，暂时不能收下")
             task["status"] = "done"
             task["statusLabel"] = "已完成"
             task["canAccept"] = False
             task["canStop"] = False
             task["blocker"] = None
+            if task.get("entrustedRevision"):
+                task["entrustedRevision"] += 1
             task["updatedAt"] = now_ms()
             for s in task.get("steps", []):
                 s["status"] = "done"
@@ -1764,14 +1783,27 @@ class Handler(BaseHTTPRequestHandler):
             task = STATE.tasks.get(tid)
             if not task:
                 return self.error(404, "task_not_found", "没有这个任务")
+            if task.get("isEntrusted"):
+                expected = body.get("expectedRevision")
+                if not isinstance(expected, int) or expected < 1:
+                    return self.error(400, "missing_expected_revision", "缺少任务版本号")
+                if expected != task.get("entrustedRevision"):
+                    return self.error(409, "revision_conflict", "任务刚有更新，请刷新后再确认")
+            if not task.get("canStop"):
+                return self.error(409, "task_not_stoppable", "没有正在等待的操作，无法停下")
             task["status"] = "cancelled"
             task["statusLabel"] = "已停下"
             task["canAccept"] = False
             task["canStop"] = False
             task["blocker"] = None
+            if task.get("entrustedRevision"):
+                task["entrustedRevision"] += 1
             task["updatedAt"] = now_ms()
             out = copy.deepcopy(task)
-        self.send_json(200, {"task": out})
+        self.send_json(200, {
+            "task": out,
+            "stopOutcome": {"kind": "entrusted_cancelled", "executionStopState": "stopped"},
+        })
 
     def plant_pictures(self, cid):
         with STATE.lock:

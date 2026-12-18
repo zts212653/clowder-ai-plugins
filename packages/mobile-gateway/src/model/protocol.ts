@@ -293,13 +293,32 @@ export interface TaskSummary {
   readonly isEntrusted: boolean;
 }
 
+export type TaskStopActionKind = 'cancel_entrusted' | 'cancel_wait';
+
+export type TaskExecutionStopState =
+  | 'not_requested'
+  | 'not_running'
+  | 'prevented_start'
+  | 'stopped'
+  | 'not_stopped'
+  | 'unknown';
+
+export interface TaskStopOutcome {
+  readonly kind: 'entrusted_cancelled' | 'wait_cancelled';
+  readonly executionStopState?: TaskExecutionStopState;
+  readonly executionStopReasonCode?: string;
+}
+
 export interface TaskDetail extends TaskSummary {
   readonly steps: readonly TaskStep[];
   readonly works: readonly WorkSummary[];
+  /** Works on the execution thread that are not explicitly attributed to this task. */
+  readonly threadWorks?: readonly WorkSummary[];
   readonly blocker?: string;
   readonly nextStep?: string;
   readonly canAccept: boolean;
   readonly canStop: boolean;
+  readonly stopAction?: TaskStopActionKind;
   readonly entrustedRevision?: number;
 }
 

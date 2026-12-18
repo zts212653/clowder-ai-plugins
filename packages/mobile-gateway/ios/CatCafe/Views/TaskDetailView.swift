@@ -188,6 +188,8 @@ struct TaskDetailView: View {
     @State private var renameText = ""
     @State private var showStopConfirm = false
     @State private var acting = false
+    @State private var acceptAttempt = EntrustedDecisionAttempt()
+    @State private var stopAttempt = EntrustedDecisionAttempt()
     @State private var toast: String?
     @FocusState private var composerFocused: Bool
 
@@ -224,7 +226,7 @@ struct TaskDetailView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         headerSection(task)
-                        if let blocker = task.blocker, !blocker.isEmpty {
+                        if task.status != .done && task.status != .cancelled, let blocker = task.blocker, !blocker.isEmpty {
                             blockerCard(blocker)
                         }
                         if !task.steps.isEmpty {
@@ -232,6 +234,9 @@ struct TaskDetailView: View {
                         }
                         if !task.works.isEmpty {
                             producedWorksSection(task)
+                        }
+                        if !task.threadWorks.isEmpty {
+                            threadWorksSection(task)
                         }
                         if task.canAccept {
                             acceptActionSection(task)
@@ -284,13 +289,21 @@ struct TaskDetailView: View {
                 Task { await performRename(title: next) }
             }
         }
-        .confirmationDialog("停下这件事？", isPresented: $showStopConfirm, titleVisibility: .visible) {
-            Button("停下这件事", role: .destructive) {
+        .confirmationDialog(
+            detail?.stopAction == .cancelWait ? "取消当前等待？" : "停下这件事？",
+            isPresented: $showStopConfirm,
+            titleVisibility: .visible
+        ) {
+            Button(detail?.stopAction == .cancelWait ? "取消等待" : "停下这件事", role: .destructive) {
                 Task { await performStop() }
             }
             Button("继续做", role: .cancel) {}
         } message: {
-            Text("会告诉猫猫停下当前进度，把这件事标为已停下。")
+            Text(
+                detail?.stopAction == .cancelWait
+                    ? "会取消这项任务当前的外部等待，任务本身不会被标为已完成。"
+                    : "会取消这项托付并尝试停下正在执行的动作。"
+            )
         }
         .toast($toast)
         .task(id: taskId) { await load() }
@@ -420,12 +433,19 @@ struct TaskDetailView: View {
                     Rectangle().fill(Palette.hairline).frame(height: 1)
                 }
 
+                let isTerminal = task.status == .done || task.status == .cancelled
+                let isAwaitingReview = task.status == .awaitingReview
                 let shownList = remainingStepsExpanded ? highlightedSteps : visibleNonFolded
                 ForEach(Array(shownList.enumerated()), id: \.offset) { idx, step in
                     if idx > 0 {
                         Rectangle().fill(Palette.hairline).frame(height: 1).padding(.leading, 38)
                     }
-                    TaskStepRow(step: step, emphasized: foldEarlier || step.status == .doing)
+                    TaskStepRow(
+                        step: step,
+                        emphasized: !isTerminal && (foldEarlier || step.status == .doing),
+                        isTerminal: isTerminal,
+                        isAwaitingReview: isAwaitingReview
+                    )
                 }
 
                 if hiddenTodoCount > 0 && !remainingStepsExpanded {
@@ -470,6 +490,36 @@ struct TaskDetailView: View {
                         coverSrc: work.coverSrc,
                         subtitleExtra: work.updatedAt > 0 ? TimeText.short(work.updatedAt) : nil,
                         accessibilityId: "taskWork-\(work.contentRef)"
+                    ) {
+                        composerFocused = false
+                        app.openWork(work)
+                    }
+                }
+            }
+        }
+    }
+
+    private func threadWorksSection(_ task: TaskDetail) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("这条对话里的其它作品")
+                    .font(Fonts.section)
+                    .foregroundStyle(Palette.muted)
+                Text("来自同一条执行线，暂未明确归属本任务")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.faint)
+            }
+            .padding(.horizontal, 4)
+
+            VStack(spacing: 8) {
+                ForEach(task.threadWorks) { work in
+                    WorkCardView(
+                        title: work.title,
+                        kind: work.kind,
+                        revision: work.ownerRevision,
+                        coverSrc: work.coverSrc,
+                        subtitleExtra: work.updatedAt > 0 ? TimeText.short(work.updatedAt) : nil,
+                        accessibilityId: "taskThreadWork-\(work.contentRef)"
                     ) {
                         composerFocused = false
                         app.openWork(work)
@@ -537,7 +587,11 @@ struct TaskDetailView: View {
             }
             if detail?.canStop == true {
                 Divider()
-                Button("停下这件事", systemImage: "stop.circle", role: .destructive) {
+                Button(
+                    detail?.stopAction == .cancelWait ? "取消等待" : "停下这件事",
+                    systemImage: "stop.circle",
+                    role: .destructive
+                ) {
                     showStopConfirm = true
                 }
             }
@@ -591,17 +645,35 @@ struct TaskDetailView: View {
     }
 
     private func performAccept() async {
-        guard let client = app.client, !acting else { return }
+        guard let client = app.client, !acting, let current = detail else { return }
+        if current.isEntrusted && current.entrustedRevision == nil {
+            toast = "任务版本缺失，正在刷新…"
+            await load()
+            return
+        }
+        let expectedRevision = current.isEntrusted ? current.entrustedRevision : nil
+        let decisionId = current.isEntrusted ? acceptAttempt.token(for: expectedRevision) : nil
         acting = true
         defer { acting = false }
         do {
-            let updated = try await client.acceptTask(taskId)
+            let updated = try await client.acceptTask(taskId, expectedRevision: expectedRevision, decisionId: decisionId)
             guard app.isCurrent(client) else { return }
             detail = updated
+            acceptAttempt.reset()
+            stopAttempt.reset()
             toast = "已收下这件事"
-        } catch GatewayError.http(409, _, _) {
+        } catch GatewayError.http(409, let code, _) {
             guard app.isCurrent(client) else { return }
-            toast = "猫猫还在忙这一步，等它跑完再收下"
+            switch code {
+            case "revision_conflict":
+                toast = "任务刚有更新，已刷新到最新版，请确认后再收下"
+            case "task_running":
+                toast = "猫猫还在忙这一步，等它跑完再收下"
+            case "already_closed":
+                toast = "这件事已经在别处结束了"
+            default:
+                toast = "任务状态刚变化，已刷新，请确认后再试"
+            }
             await load()
         } catch {
             guard app.isCurrent(client) else { return }
@@ -611,14 +683,48 @@ struct TaskDetailView: View {
     }
 
     private func performStop() async {
-        guard let client = app.client, !acting else { return }
+        guard let client = app.client, !acting, let current = detail else { return }
+        if current.isEntrusted && current.entrustedRevision == nil {
+            toast = "任务版本缺失，正在刷新…"
+            await load()
+            return
+        }
+        let expectedRevision = current.isEntrusted ? current.entrustedRevision : nil
+        let decisionId = current.isEntrusted ? stopAttempt.token(for: expectedRevision) : nil
         acting = true
         defer { acting = false }
         do {
-            let updated = try await client.stopTask(taskId, reason: "在手机上停下了这件事")
+            let response = try await client.stopTask(
+                taskId,
+                reason: "在手机上停下了这件事",
+                expectedRevision: expectedRevision,
+                decisionId: decisionId
+            )
             guard app.isCurrent(client) else { return }
-            detail = updated
-            toast = "已停下这件事"
+            detail = response.task
+            acceptAttempt.reset()
+            stopAttempt.reset()
+            if response.stopOutcome?.kind == "wait_cancelled" {
+                toast = "已取消当前等待"
+            } else if response.stopOutcome?.executionStopState == .notStopped ||
+                      response.stopOutcome?.executionStopState?.rawValue == "unknown" {
+                toast = "已取消托付，但正在执行的动作尚未确认停下，请留意执行线"
+            } else {
+                toast = "已停下这件事"
+            }
+        } catch GatewayError.http(409, let code, _) {
+            guard app.isCurrent(client) else { return }
+            switch code {
+            case "revision_conflict":
+                toast = "任务刚有更新，已刷新到最新版，请确认后再决定"
+            case "task_not_stoppable":
+                toast = "这项普通任务没有正在等待的操作，无法直接停下"
+            case "already_closed":
+                toast = "这件事已经在别处结束了"
+            default:
+                toast = "任务状态刚变化，已刷新，请确认后再试"
+            }
+            await load()
         } catch {
             guard app.isCurrent(client) else { return }
             app.handle(error)
@@ -632,6 +738,8 @@ struct TaskDetailView: View {
 private struct TaskStepRow: View {
     let step: TaskStep
     let emphasized: Bool
+    var isTerminal: Bool = false
+    var isAwaitingReview: Bool = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -642,7 +750,7 @@ private struct TaskStepRow: View {
                     .font(.system(size: 14.5, weight: emphasized ? .medium : .regular))
                     .foregroundStyle(step.status == .done && !emphasized ? Palette.muted : Palette.ink)
                     .fixedSize(horizontal: false, vertical: true)
-                if let note = step.note, !note.isEmpty {
+                if !isTerminal, let note = step.note, !note.isEmpty {
                     Text(note)
                         .font(.system(size: 12.5))
                         .foregroundStyle(Palette.waitingLabel)
@@ -664,7 +772,7 @@ private struct TaskStepRow: View {
                 .foregroundStyle(Palette.success)
         case .doing:
             Circle()
-                .fill(Palette.info)
+                .fill(isAwaitingReview ? Palette.waitingDot : Palette.info)
                 .frame(width: 10, height: 10)
                 .padding(3)
         case .todo:

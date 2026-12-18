@@ -504,10 +504,15 @@ struct WorkViewerScreen: View {
             if gen == loadGeneration { contentLoading = false }
         }
 
-        // 1. Metadata & revisions list (fall back gracefully to Passed work info if offline/unavailable).
+        // 1. Metadata & revisions list (passes threadId & kind so HTML works route via /api/works/command).
         var loadedDetail: WorkDetail?
         do {
-            let fetched = try await client.workDetail(work.contentRef, revision: revision)
+            let fetched = try await client.workDetail(
+                work.contentRef,
+                revision: revision,
+                threadId: effectiveThreadId,
+                kind: effectiveKind
+            )
             guard app.isCurrent(client), gen == loadGeneration else { return }
             detail = fetched
             loadedDetail = fetched
@@ -533,7 +538,7 @@ struct WorkViewerScreen: View {
         switch kind {
         case .html:
             do {
-                let (data, _) = try await client.workContent(work.contentRef, revision: revision)
+                let (data, _) = try await client.workContent(work.contentRef, revision: revision, threadId: tid, kind: .html)
                 guard app.isCurrent(client), gen == loadGeneration else { return }
                 if let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) {
                     htmlContent = text
@@ -550,7 +555,7 @@ struct WorkViewerScreen: View {
 
         case .image:
             do {
-                let (data, _) = try await client.workContent(work.contentRef, revision: revision)
+                let (data, _) = try await client.workContent(work.contentRef, revision: revision, threadId: tid, kind: .image)
                 guard app.isCurrent(client), gen == loadGeneration else { return }
                 if let image = UIImage(data: data) {
                     imageContent = image
@@ -627,7 +632,8 @@ final class AnnotatableWKWebView: WKWebView {
 
     override func buildMenu(with builder: any UIMenuBuilder) {
         super.buildMenu(with: builder)
-        guard builder.system == .main else { return }
+        // iOS text selection callout bar uses `.context` (WWDC22 10071).
+        guard builder.system == .context else { return }
         let annotate = UIAction(title: "批注", image: UIImage(systemName: "pin.fill")) { [weak self] _ in
             self?.onAnnotateSelection?()
         }
@@ -635,7 +641,11 @@ final class AnnotatableWKWebView: WKWebView {
             self?.onQuoteSelection?()
         }
         let menu = UIMenu(title: "", options: .displayInline, children: [annotate, quote])
-        builder.insertSibling(menu, afterMenu: .standardEdit)
+        if builder.menu(for: .standardEdit) != nil {
+            builder.insertSibling(menu, beforeMenu: .standardEdit)
+        } else {
+            builder.insertChild(menu, atStartOfMenu: .root)
+        }
     }
 }
 
@@ -808,47 +818,68 @@ struct HTMLWorkWebView: UIViewRepresentable {
         return String(s || '').replace(/\\s+/g, ' ').trim();
       }
 
-      function collectTextNodes() {
-        var nodes = [];
-        if (!document.body) return nodes;
-        var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
-          acceptNode: function(node) {
-            var p = node.parentElement;
-            if (!p) return NodeFilter.FILTER_REJECT;
-            var tag = p.tagName;
-            if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') return NodeFilter.FILTER_REJECT;
-            if (p.classList && p.classList.contains('cc-pin-badge')) return NodeFilter.FILTER_REJECT;
-            return node.nodeValue ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
-          }
-        });
-        var n;
-        while ((n = walker.nextNode())) nodes.push(n);
-        return nodes;
-      }
+      var BLOCK_TAGS = {
+        ADDRESS: 1, ARTICLE: 1, ASIDE: 1, BLOCKQUOTE: 1, DD: 1, DETAILS: 1, DIALOG: 1, DIV: 1,
+        DL: 1, DT: 1, FIELDSET: 1, FIGCAPTION: 1, FIGURE: 1, FOOTER: 1, FORM: 1, H1: 1, H2: 1,
+        H3: 1, H4: 1, H5: 1, H6: 1, HEADER: 1, HGROUP: 1, HR: 1, LI: 1, MAIN: 1, NAV: 1, OL: 1,
+        P: 1, PRE: 1, SECTION: 1, TABLE: 1, TBODY: 1, TD: 1, TFOOT: 1, TH: 1, THEAD: 1, TR: 1, UL: 1
+      };
 
-      function buildCollapsedIndex(nodes) {
+      // Single canonical text index shared by BOTH selection extraction and pin anchoring:
+      // excludes injected `.cc-pin-badge` elements and normalizes block boundaries to a single space
+      // so cross-paragraph selections and repeated quotes with existing pins round-trip identically.
+      function buildCleanIndex() {
         var chars = [];
         var map = [];
         var lastWasSpace = true;
-        for (var i = 0; i < nodes.length; i++) {
-          var node = nodes[i];
-          var val = node.nodeValue || '';
-          for (var j = 0; j < val.length; j++) {
-            var ch = val[j];
-            if (/\\s/.test(ch)) {
-              if (!lastWasSpace) {
-                chars.push(' ');
+
+        function pushSeparator() {
+          if (chars.length > 0 && !lastWasSpace) {
+            chars.push(' ');
+            map.push(null);
+            lastWasSpace = true;
+          }
+        }
+
+        function walk(node) {
+          if (!node) return;
+          if (node.nodeType === 1) {
+            var tag = node.tagName;
+            if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') return;
+            if (node.classList && node.classList.contains('cc-pin-badge')) return;
+            if (tag === 'BR') {
+              pushSeparator();
+              return;
+            }
+            var isBlock = Boolean(BLOCK_TAGS[tag]);
+            if (isBlock) pushSeparator();
+            for (var child = node.firstChild; child; child = child.nextSibling) {
+              walk(child);
+            }
+            if (isBlock) pushSeparator();
+            return;
+          }
+          if (node.nodeType === 3) {
+            var val = node.nodeValue || '';
+            for (var j = 0; j < val.length; j++) {
+              var ch = val[j];
+              if (/\\s/.test(ch)) {
+                if (chars.length > 0 && !lastWasSpace) {
+                  chars.push(' ');
+                  map.push({ node: node, offset: j });
+                  lastWasSpace = true;
+                }
+              } else {
+                chars.push(ch);
                 map.push({ node: node, offset: j });
-                lastWasSpace = true;
+                lastWasSpace = false;
               }
-            } else {
-              chars.push(ch);
-              map.push({ node: node, offset: j });
-              lastWasSpace = false;
             }
           }
         }
-        if (chars.length > 0 && chars[chars.length - 1] === ' ') {
+
+        if (document.body) walk(document.body);
+        while (chars.length > 0 && chars[chars.length - 1] === ' ') {
           chars.pop();
           map.pop();
         }
@@ -859,33 +890,36 @@ struct HTMLWorkWebView: UIViewRepresentable {
         var sel = window.getSelection();
         if (!sel || sel.rangeCount === 0) return null;
         var range = sel.getRangeAt(0);
-        var quote = collapse(sel.toString());
-        if (!quote) return null;
-        if (quote.length > 1000) quote = quote.slice(0, 1000);
-        var prefix = '';
-        var suffix = '';
-        try {
-          if (document.body) {
-            var beforeRange = document.createRange();
-            beforeRange.selectNodeContents(document.body);
-            beforeRange.setEnd(range.startContainer, range.startOffset);
-            var beforeText = collapse(beforeRange.toString());
-            prefix = beforeText.slice(-64).trim();
+        if (range.collapsed) return null;
 
-            var afterRange = document.createRange();
-            afterRange.selectNodeContents(document.body);
-            afterRange.setStart(range.endContainer, range.endOffset);
-            var afterText = collapse(afterRange.toString());
-            suffix = afterText.slice(0, 64).trim();
-          }
-        } catch (_) {
-          var full = collapse(document.body ? document.body.innerText : '');
-          var idx = full.indexOf(quote);
-          if (idx >= 0) {
-            prefix = full.slice(Math.max(0, idx - 64), idx).trim();
-            suffix = full.slice(idx + quote.length, idx + quote.length + 64).trim();
-          }
+        var indexed = buildCleanIndex();
+        var startIdx = -1;
+        var endIdx = -1;
+        for (var i = 0; i < indexed.map.length; i++) {
+          var pos = indexed.map[i];
+          if (!pos) continue;
+          try {
+            if (range.comparePoint(pos.node, pos.offset) >= 0 && range.comparePoint(pos.node, pos.offset + 1) <= 0) {
+              if (startIdx < 0) startIdx = i;
+              endIdx = i + 1;
+            }
+          } catch (_) {}
         }
+        if (startIdx < 0 || endIdx <= startIdx) return null;
+
+        // Trim leading/trailing synthetic or whitespace characters from selection bounds.
+        while (startIdx < endIdx && indexed.text[startIdx] === ' ') startIdx++;
+        while (endIdx > startIdx && indexed.text[endIdx - 1] === ' ') endIdx--;
+        if (endIdx <= startIdx) return null;
+
+        var quote = indexed.text.slice(startIdx, endIdx);
+        if (!quote) return null;
+        if (quote.length > 1000) {
+          quote = quote.slice(0, 1000);
+          endIdx = startIdx + quote.length;
+        }
+        var prefix = indexed.text.slice(Math.max(0, startIdx - 64), startIdx).trim();
+        var suffix = indexed.text.slice(endIdx, Math.min(indexed.text.length, endIdx + 64)).trim();
         return { quote: quote, prefix: prefix, suffix: suffix };
       };
 
@@ -910,21 +944,38 @@ struct HTMLWorkWebView: UIViewRepresentable {
         }
         if (matches.length === 0) return -1;
         if (matches.length === 1) return matches[0];
-        var best = matches[0];
+        var best = -1;
         var bestScore = -1;
+        var tieCount = 0;
         for (var i = 0; i < matches.length; i++) {
           var m = matches[i];
           var score = 0;
           if (prefix) {
-            var before = text.slice(Math.max(0, m - prefix.length - 2), m).trim();
-            if (before.endsWith(prefix)) score += prefix.length;
+            var before = text.slice(Math.max(0, m - prefix.length - 4), m).trim();
+            if (before.endsWith(prefix)) {
+              score += prefix.length;
+            } else if (before.length > 0 && prefix.endsWith(before) && m <= prefix.length + 4) {
+              score += before.length;
+            }
           }
           if (suffix) {
-            var after = text.slice(m + quote.length, m + quote.length + suffix.length + 2).trim();
-            if (after.startsWith(suffix)) score += suffix.length;
+            var after = text.slice(m + quote.length, m + quote.length + suffix.length + 4).trim();
+            if (after.startsWith(suffix)) {
+              score += suffix.length;
+            } else if (after.length > 0 && suffix.startsWith(after) && (m + quote.length + suffix.length + 4) >= text.length) {
+              score += after.length;
+            }
           }
-          if (score > bestScore) { bestScore = score; best = m; }
+          if (score > bestScore) {
+            bestScore = score;
+            best = m;
+            tieCount = 1;
+          } else if (score === bestScore) {
+            tieCount++;
+          }
         }
+        // Ambiguous repeated quote without disambiguating context: do not silently jump to the first match.
+        if (bestScore <= 0 || tieCount > 1) return -1;
         return best;
       }
 
@@ -935,18 +986,26 @@ struct HTMLWorkWebView: UIViewRepresentable {
           var ann = annotations[k];
           var quote = collapse(ann.quote);
           if (!quote) continue;
-          var nodes = collectTextNodes();
-          var indexed = buildCollapsedIndex(nodes);
+          var indexed = buildCleanIndex();
           var start = findQuoteIndex(indexed.text, quote, collapse(ann.prefix), collapse(ann.suffix));
           if (start < 0) continue;
           var end = Math.min(indexed.map.length - 1, start + quote.length - 1);
-          var sPos = indexed.map[start];
-          var ePos = indexed.map[end];
-          if (!sPos || !ePos) continue;
+
+          // Group real character positions by text node so cross-paragraph selections highlight cleanly.
+          var segments = [];
+          for (var idx = start; idx <= end; idx++) {
+            var p = indexed.map[idx];
+            if (!p) continue;
+            var prevSeg = segments.length > 0 ? segments[segments.length - 1] : null;
+            if (prevSeg && prevSeg.node === p.node) {
+              prevSeg.endOffset = p.offset + 1;
+            } else {
+              segments.push({ node: p.node, startOffset: p.offset, endOffset: p.offset + 1 });
+            }
+          }
+          if (segments.length === 0) continue;
+
           try {
-            var range = document.createRange();
-            range.setStart(sPos.node, sPos.offset);
-            range.setEnd(ePos.node, Math.min((ePos.node.nodeValue || '').length, ePos.offset + 1));
             var badge = document.createElement('button');
             badge.type = 'button';
             badge.className = 'cc-pin-badge' + (ann.resolved ? ' cc-resolved' : '');
@@ -962,17 +1021,25 @@ struct HTMLWorkWebView: UIViewRepresentable {
               });
             })(ann.id);
 
-            if (sPos.node === ePos.node) {
+            // Wrap segments in reverse order so splitting text nodes never shifts earlier offsets.
+            var lastSpan = null;
+            for (var s = segments.length - 1; s >= 0; s--) {
+              var seg = segments[s];
+              var len = (seg.node.nodeValue || '').length;
+              var clampedStart = Math.max(0, Math.min(len, seg.startOffset));
+              var clampedEnd = Math.max(clampedStart, Math.min(len, seg.endOffset));
+              if (clampedEnd <= clampedStart) continue;
+              var segRange = document.createRange();
+              segRange.setStart(seg.node, clampedStart);
+              segRange.setEnd(seg.node, clampedEnd);
               var span = document.createElement('span');
               span.className = 'cc-pin-hl';
               span.setAttribute('data-hl-id', ann.id);
-              range.surroundContents(span);
-              span.insertAdjacentElement('afterend', badge);
-            } else {
-              var endRange = document.createRange();
-              endRange.setStart(ePos.node, Math.min((ePos.node.nodeValue || '').length, ePos.offset + 1));
-              endRange.collapse(true);
-              endRange.insertNode(badge);
+              segRange.surroundContents(span);
+              if (!lastSpan) lastSpan = span;
+            }
+            if (lastSpan) {
+              lastSpan.insertAdjacentElement('afterend', badge);
             }
           } catch (_) {}
         }
@@ -1107,7 +1174,7 @@ private final class GatewayVideoResourceLoader: NSObject, AVAssetResourceLoaderD
             if let info = loadingRequest.contentInformationRequest {
                 var (total, contentType) = state.withLock { ($0.totalLength, $0.resolvedContentType) }
                 if total == nil {
-                    let (data, response) = try await client.workContent(contentRef, revision: revision, range: "bytes=0-1")
+                    let (data, response) = try await client.workContent(contentRef, revision: revision, kind: .video, range: "bytes=0-1")
                     guard !Task.isCancelled else { return }
                     let parsed = Self.parseTotalLength(from: response) ?? Int64(data.count)
                     let uti = Self.uti(for: response.mimeType ?? mimeType)
@@ -1141,6 +1208,7 @@ private final class GatewayVideoResourceLoader: NSObject, AVAssetResourceLoaderD
                     let (chunk, response) = try await client.workContent(
                         contentRef,
                         revision: revision,
+                        kind: .video,
                         range: "bytes=\(cursor)-\(chunkEnd)"
                     )
                     guard !Task.isCancelled else { return }
@@ -1246,11 +1314,16 @@ private struct AnnotationComposerSheet: View {
     let selection: WebSelectionPayload
     let onSubmit: (String, String) async throws -> Void
 
-    @State private var noteBody = ""
-    @State private var operationId = UUID().uuidString.lowercased()
-    @State private var submitting = false
+    @State private var draft = AnnotationSubmissionDraft()
     @State private var errorMessage: String?
     @FocusState private var inputFocused: Bool
+
+    private var lockedTextBinding: Binding<String> {
+        Binding(
+            get: { draft.text },
+            set: { draft.setText($0) }
+        )
+    }
 
     var body: some View {
         NavigationStack {
@@ -1268,7 +1341,7 @@ private struct AnnotationComposerSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Palette.surface2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-                TextEditor(text: $noteBody)
+                TextEditor(text: lockedTextBinding)
                     .font(.system(size: 15.5))
                     .foregroundStyle(Palette.ink)
                     .scrollContentBackground(.hidden)
@@ -1276,9 +1349,11 @@ private struct AnnotationComposerSheet: View {
                     .frame(minHeight: 100)
                     .background(Palette.canvas, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.hairline))
+                    .disabled(draft.submitting)
+                    .opacity(draft.submitting ? 0.65 : 1)
                     .focused($inputFocused)
                     .overlay(alignment: .topLeading) {
-                        if noteBody.isEmpty {
+                        if draft.text.isEmpty {
                             Text("写下你想改的或想问的…")
                                 .font(.system(size: 15.5))
                                 .foregroundStyle(Palette.faint)
@@ -1304,39 +1379,44 @@ private struct AnnotationComposerSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("取消") { dismiss() }
-                        .disabled(submitting)
+                        .disabled(draft.submitting)
                         .accessibilityIdentifier("annotationCancelButton")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         submit()
                     } label: {
-                        if submitting {
+                        if draft.submitting {
                             ProgressView().controlSize(.small)
                         } else {
                             Text("存批注").fontWeight(.semibold)
                         }
                     }
-                    .disabled(submitting || noteBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(draft.submitting || draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier("annotationSubmitButton")
                 }
             }
             .onAppear { inputFocused = true }
-            .interactiveDismissDisabled(submitting || !noteBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .interactiveDismissDisabled(draft.submitting || !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
     }
 
     private func submit() {
-        let trimmed = noteBody.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !submitting else { return }
-        submitting = true
+        inputFocused = false
+        guard let payload = draft.beginSubmit() else { return }
         errorMessage = nil
         Task {
             do {
-                try await onSubmit(trimmed, operationId)
+                try await onSubmit(payload.body, payload.operationId)
+                draft.finishSuccess()
                 dismiss()
+            } catch GatewayError.http(409, "operation_reused", _) {
+                draft.finishFailure()
+                let current = draft.text
+                draft = AnnotationSubmissionDraft(text: current)
+                errorMessage = "批注内容已更新，请再点一次「存批注」保存。"
             } catch {
-                submitting = false
+                draft.finishFailure()
                 errorMessage = "没能存下批注，文字还在，再点一次重试：\(AppModel.describe(error))"
             }
         }

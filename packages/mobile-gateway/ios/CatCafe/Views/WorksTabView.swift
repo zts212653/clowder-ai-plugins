@@ -141,7 +141,7 @@ struct WorksTabView: View {
                             .padding(.horizontal, 13)
                             .padding(.vertical, 7)
                             .background(
-                                active ? Palette.ink : Palette.canvas,
+                                active ? Palette.primary : Palette.canvas,
                                 in: Capsule()
                             )
                             .overlay {
@@ -194,6 +194,10 @@ struct WorksTabView: View {
             .padding(.vertical, 44)
         } else if works.isEmpty {
             emptyState
+            if nextCursor != nil {
+                loadMoreButton(idleTitle: searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "加载更多作品" : "继续往后找",
+                               loadingTitle: "正在往后找…")
+            }
         } else {
             VStack(spacing: 0) {
                 ForEach(Array(works.enumerated()), id: \.element.id) { index, work in
@@ -213,27 +217,32 @@ struct WorksTabView: View {
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Palette.hairline))
 
             if nextCursor != nil {
-                Button {
-                    Task { await loadWorks(reset: false) }
-                } label: {
-                    HStack(spacing: 8) {
-                        if loadingMore {
-                            ProgressView().controlSize(.small)
-                        }
-                        Text(loadingMore ? "加载中…" : "加载更多作品")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(Palette.muted)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                    .background(Palette.canvas, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.hairline))
-                }
-                .buttonStyle(.plain)
-                .disabled(loadingMore)
-                .accessibilityIdentifier("worksLoadMore")
+                loadMoreButton(idleTitle: searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "加载更多作品" : "继续往后找",
+                               loadingTitle: "加载中…")
             }
         }
+    }
+
+    private func loadMoreButton(idleTitle: String, loadingTitle: String) -> some View {
+        Button {
+            Task { await loadWorks(reset: false) }
+        } label: {
+            HStack(spacing: 8) {
+                if loadingMore {
+                    ProgressView().controlSize(.small)
+                }
+                Text(loadingMore ? loadingTitle : idleTitle)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Palette.primary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .background(Palette.canvas, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.hairline))
+        }
+        .buttonStyle(.plain)
+        .disabled(loadingMore)
+        .accessibilityIdentifier("worksLoadMore")
     }
 
     private var emptyState: some View {
@@ -269,7 +278,9 @@ struct WorksTabView: View {
     }
 
     private var emptyTitle: String {
-        if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "没找到匹配的作品" }
+        if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return nextCursor != nil ? "前几页还没搜到匹配的作品" : "没找到匹配的作品"
+        }
         switch filter {
         case .recent: return "还没有作品"
         case .placed: return "首页还没有摆出来的作品"
@@ -281,7 +292,9 @@ struct WorksTabView: View {
 
     private var emptySubtitle: String {
         if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return "换个关键词试试，或切回「最近」看看全部作品。"
+            return nextCursor != nil
+                ? "还有更早的作品未搜索，点下方「继续往后找」继续查下一页。"
+                : "换个关键词试试，或切回「最近」看看全部作品。"
         }
         return "猫猫画的网页稿、图片和视频都会收在这里，点开就能按版本翻看、划字批注或回到原对话接着聊。"
     }
@@ -366,7 +379,7 @@ struct WorkListRow: View {
 
                 Spacer(minLength: 4)
 
-                VStack(alignment: .trailing, spacing: 4) {
+                HStack(spacing: 6) {
                     if work.currentOwnerRevision > 1 {
                         Text("v\(work.ownerRevision)")
                             .font(.system(size: 11, weight: .semibold).monospacedDigit())

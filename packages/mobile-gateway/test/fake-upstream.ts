@@ -109,6 +109,22 @@ export interface FakeState {
   worksArtifacts?: (url: URL) => { artifacts: any[]; nextCursor?: string; complete?: boolean };
   /** PR2: `GET /api/content-publications/:contentRef` descriptors keyed by `contentRef` (or callback). */
   publications?: Map<string, any> | ((contentRef: string, ownerRevision?: number) => { status: number; body: unknown });
+  /**
+   * PR2: `POST /api/works/command` (`read` / `read-body`) HTML works keyed by `contentRef`.
+   * Matches host `living-work-routes.ts` — HTML works are rejected by `/api/content-publications/*` with 400 `invalid_media`.
+   */
+  htmlWorks?: Map<
+    string,
+    {
+      title: string;
+      threadId: string;
+      currentOwnerRevision: number;
+      committerCatId?: string | null;
+      creatorCatId?: string | null;
+      updatedAt?: number;
+      revisions: Record<number, { title?: string; html: string }>;
+    }
+  >;
   /** PR2: `GET /api/works/cover` answers keyed by `${contentRef}:${ownerRevision}`. */
   workCovers?: Map<string, any>;
   /** PR2: HTML/media content-review ledgers keyed by reviewId. */
@@ -123,6 +139,8 @@ export interface FakeState {
   threadWorks?: Map<string, any[]>;
   /** PR2: Override `POST /api/tasks/:id/entrusted-work/human-terminal` response. */
   humanTerminal?: (taskId: string, body: any) => { status: number; body: unknown };
+  /** PR2: Optional `execution.stop` override returned by `human-terminal` on `cancelled`. */
+  humanTerminalStop?: (taskId: string) => { state: string; reasonCode: string; executionRefs?: string[] };
 }
 
 export interface FakeUpstream {
@@ -171,6 +189,8 @@ export interface FakeUpstream {
   readonly receipts: any[];
   /** Reads of served files (`media`), by request path and query. */
   readonly mediaReads: string[];
+  /** PR2: `POST /api/works/command` calls (`read` / `read-body`). */
+  readonly workCommands: any[];
   /** PR2: `POST /api/content-reviews/prepare` calls (asserts opening a work stays strictly read-only). */
   readonly reviewPrepares: any[];
   /** PR2: `POST /api/tasks/:id/entrusted-work/human-terminal` calls. */
@@ -313,6 +333,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const previews: any[] = [];
   const receipts: any[] = [];
   const mediaReads: string[] = [];
+  const workCommands: any[] = [];
   const reviewPrepares: any[] = [];
   const humanTerminals: any[] = [];
   const dismissed = new Set<string>();
@@ -356,11 +377,20 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     }
     const token = tokenOf(req);
     if (!token || !valid.has(token)) return json(res, 401, { error: 'Identity required' });
-    const pubMedia = /^\/api\/content-publications\/[^/]+\/media\/[1-9]\d*$/.test(path);
-    if (req.method === 'GET' && (path.startsWith('/uploads/') || path === '/api/workspace/file/raw' || path === '/api/works/cover/image' || pubMedia)) {
+    const pubMedia = /^\/api\/content-publications\/([^/]+)\/media\/[1-9]\d*$/.exec(path);
+    if (req.method === 'GET' && (path.startsWith('/uploads/') || path === '/api/workspace/file/raw' || path === '/api/works/cover/image' || Boolean(pubMedia))) {
       mediaReads.push(req.url ?? '');
+      if (pubMedia) {
+        const ref = decodeURIComponent(pubMedia[1]!);
+        if (state.htmlWorks?.has(ref)) {
+          return json(res, 400, { error: 'invalid_media' });
+        }
+      }
       const file = state.media?.get(req.url ?? '');
       if (!file) return json(res, 404, { error: 'not found' });
+      if (pubMedia && file.type.split(';')[0]!.trim().toLowerCase() === 'text/html') {
+        return json(res, 400, { error: 'invalid_media' });
+      }
       const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : undefined;
       if (rangeHeader && (file.status ?? 200) === 200) {
         const m = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
@@ -394,6 +424,47 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       res.end(file.body);
       return;
     }
+    if (req.method === 'POST' && path === '/api/works/command') {
+      const body = await read(req);
+      workCommands.push(body);
+      const threadId = typeof body.threadId === 'string' ? body.threadId.trim() : '';
+      const cmd = body.command;
+      if (!threadId || !cmd || typeof cmd !== 'object') {
+        return json(res, 400, { error: 'invalid_request' });
+      }
+      const ref = cmd.reference?.contentRef;
+      const rev = cmd.reference?.ownerRevision;
+      const hw = typeof ref === 'string' ? state.htmlWorks?.get(ref) : undefined;
+      if (!hw || !Number.isSafeInteger(rev) || rev < 1 || rev > hw.currentOwnerRevision) {
+        return json(res, 404, { error: 'not_found' });
+      }
+      const revData = hw.revisions[rev] ?? hw.revisions[hw.currentOwnerRevision];
+      if (!revData) return json(res, 404, { error: 'not_found' });
+      if (cmd.action === 'read') {
+        return json(res, 200, {
+          reference: { contentRef: ref, ownerRevision: rev },
+          currentOwnerRevision: hw.currentOwnerRevision,
+          description: {
+            mediaType: 'text/html',
+            publicationScope: {
+              kind: 'work',
+              threadId: hw.threadId,
+              ...(hw.creatorCatId ? { createdBy: { kind: 'cat', actorId: hw.creatorCatId } } : {}),
+            },
+          },
+          version: { title: revData.title ?? hw.title, createdAt: hw.updatedAt ?? Date.now() },
+          ...(hw.committerCatId ? { revision: { committedBy: { kind: 'cat', actorId: hw.committerCatId }, createdAt: hw.updatedAt ?? Date.now() } } : {}),
+        });
+      }
+      if (cmd.action === 'read-body') {
+        return json(res, 200, {
+          reference: { contentRef: ref, ownerRevision: rev },
+          mediaType: 'text/html',
+          html: revData.html,
+        });
+      }
+      return json(res, 400, { error: 'invalid_request' });
+    }
     if (req.method === 'GET' && path === '/api/works/cover') {
       const ref = url.searchParams.get('contentRef') ?? '';
       const rev = url.searchParams.get('ownerRevision') ?? '';
@@ -405,12 +476,18 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       const ref = decodeURIComponent(pubDesc[1]!);
       const revParam = url.searchParams.get('ownerRevision');
       const rev = revParam ? Number(revParam) : undefined;
+      if (state.htmlWorks?.has(ref)) {
+        return json(res, 400, { error: 'invalid_media' });
+      }
       if (typeof state.publications === 'function') {
         const ans = state.publications(ref, rev);
         return json(res, ans.status, ans.body);
       }
       const entry = state.publications?.get(ref);
       if (!entry) return json(res, 404, { error: 'not_found' });
+      if (entry.asset?.mediaType === 'text/html') {
+        return json(res, 400, { error: 'invalid_media' });
+      }
       const chosenRev = rev ?? entry.currentOwnerRevision ?? entry.asset?.ownerRevision ?? 1;
       const body = { ...entry, asset: { ...entry.asset, ownerRevision: chosenRev } };
       return json(res, 200, body);
@@ -459,12 +536,30 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       const entry = state.contentReviews?.get(decodeURIComponent(revRead[1]!));
       return entry ? json(res, 200, { review: entry.review }) : json(res, 404, { error: { code: 'not_found' } });
     }
+    const revOp = path.match(/^\/api\/content-reviews\/([^/]+)\/operations\/([^/]+)$/);
+    if (req.method === 'GET' && revOp) {
+      const reviewId = decodeURIComponent(revOp[1]!);
+      const opId = decodeURIComponent(revOp[2]!);
+      const entry = state.contentReviews?.get(reviewId);
+      if (!entry) return json(res, 404, { error: { code: 'not_found' } });
+      const receipt = entry.operations?.get(opId)?.receipt ?? null;
+      return json(res, 200, { receipt });
+    }
     const revAnnotate = path.match(/^\/api\/content-reviews\/([^/]+)\/annotations$/);
     if (req.method === 'POST' && revAnnotate) {
       const reviewId = decodeURIComponent(revAnnotate[1]!);
       const entry = state.contentReviews?.get(reviewId);
       if (!entry) return json(res, 404, { error: { code: 'not_found' } });
       const body = await read(req);
+      const ops: Map<string, { fingerprint: string; receipt: any }> = (entry.operations ??= new Map());
+      const fp = JSON.stringify([body.expectedRevision, body.body, body.target]);
+      const priorOp = ops.get(body.operationId);
+      if (priorOp) {
+        if (priorOp.fingerprint !== fp) {
+          return json(res, 409, { error: { code: 'operation_reused' } });
+        }
+        return json(res, 200, { review: entry.review, receipt: { ...priorOp.receipt, replayed: true }, replayed: true });
+      }
       if (state.conflictNextAnnotationOnce?.has(reviewId)) {
         state.conflictNextAnnotationOnce.delete(reviewId);
         entry.review.revision += 1;
@@ -473,20 +568,19 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       if (body.expectedRevision !== entry.review.revision) {
         return json(res, 409, { error: { code: 'revision_conflict' } });
       }
-      const existingOp = entry.review.annotations.find((a: any) => a.operationId === body.operationId);
-      if (!existingOp) {
-        entry.review.revision += 1;
-        entry.review.annotations.push({
-          id: `ann_demo_${entry.review.annotations.length + 1}`,
-          operationId: body.operationId,
-          body: body.body,
-          anchor: body.target,
-          author: { kind: 'human', actorId: 'default-user' },
-          state: 'open',
-          createdAt: new Date().toISOString(),
-        });
-      }
-      return json(res, 200, { review: entry.review });
+      entry.review.revision += 1;
+      entry.review.annotations.push({
+        id: `ann_demo_${entry.review.annotations.length + 1}`,
+        operationId: body.operationId,
+        body: body.body,
+        anchor: body.target,
+        author: { kind: 'human', actorId: 'default-user' },
+        state: 'open',
+        createdAt: new Date().toISOString(),
+      });
+      const receipt = { reviewId, operationId: body.operationId, revision: entry.review.revision, replayed: false };
+      ops.set(body.operationId, { fingerprint: fp, receipt });
+      return json(res, 200, { review: entry.review, receipt, replayed: false });
     }
     if (req.method === 'GET' && path === '/api/tasks') {
       const tid = url.searchParams.get('threadId');
@@ -511,23 +605,48 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       }
       const task = (state.tasks ?? []).find((t) => t.id === taskId);
       if (!task) return json(res, 404, { error: 'Task not found' });
+      const or = state.ownerReads?.get(taskId);
+      if (task.entrustedWork && task.entrustedWork.closure?.state !== 'open') {
+        return json(res, 409, { error: 'Entrusted work is already closed', code: 'HUMAN_TERMINAL_ALREADY_CLOSED' });
+      }
       if (task.entrustedWork && body.expectedRevision !== task.entrustedWork.revision) {
-        return json(res, 409, { error: 'Revision mismatch', code: 'REVISION_MISMATCH' });
+        return json(res, 409, { error: 'Entrusted-work revision is no longer current', code: 'HUMAN_TERMINAL_REVISION_CONFLICT' });
+      }
+      if (body.decision?.state === 'satisfied' && or?.execution && or.execution.state !== 'idle') {
+        return json(res, 409, { error: 'This Task binding is not proven idle', code: 'HUMAN_TERMINAL_EXECUTION_NOT_IDLE' });
       }
       task.status = 'done';
+      const isCancelled = body.decision?.state === 'cancelled';
       if (task.entrustedWork) {
         task.entrustedWork.revision += 1;
-        task.entrustedWork.closure = { state: body.decision?.state === 'cancelled' ? 'cancelled' : 'satisfied' };
+        task.entrustedWork.closure = { state: isCancelled ? 'cancelled' : 'satisfied' };
       }
-      const or = state.ownerReads?.get(taskId);
       if (or) {
         or.envelope.revision = task.entrustedWork?.revision ?? or.envelope.revision + 1;
-        or.terminal = { state: body.decision?.state === 'cancelled' ? 'cancelled' : 'satisfied' };
+        or.terminal = { state: isCancelled ? 'cancelled' : 'satisfied' };
       }
-      return json(res, 200, { status: 'ok' });
+      const stop = isCancelled
+        ? (state.humanTerminalStop?.(taskId) ?? { state: 'stopped', reasonCode: 'exact_tracker_execution_aborted', executionRefs: ['exec_demo'] })
+        : { state: 'not_requested', reasonCode: 'satisfied_decision', executionRefs: [] };
+      return json(res, 200, { status: 'closed', task, execution: { stop } });
     }
     const taskCancelWait = path.match(/^\/api\/tasks\/([^/]+)\/cancel-wait$/);
     if (req.method === 'POST' && taskCancelWait) {
+      const taskId = decodeURIComponent(taskCancelWait[1]!);
+      const task = (state.tasks ?? []).find((t) => t.id === taskId);
+      if (!task) return json(res, 404, { error: 'Task not found' });
+      const hasDeploymentWait = task.kind === 'work' && task.status !== 'done' && Boolean(task.deploymentWait?.await || task.deploymentWait?.waitOutcome?.delivery === 'pending');
+      const hasPluginWait = !task.entrustedWork && Boolean(task.pluginWait && !task.pluginWait.invalidated && (task.pluginWait.await || task.pluginWait.waitOutcome?.delivery === 'pending'));
+      if (!hasDeploymentWait && !hasPluginWait) {
+        return json(res, 409, { error: 'Task has no active wait' });
+      }
+      if (task.pluginWait) {
+        delete task.pluginWait.await;
+        task.pluginWait.invalidated = 'user_cancel';
+      }
+      if (task.deploymentWait) {
+        delete task.deploymentWait.await;
+      }
       return json(res, 200, { status: 'cancelled' });
     }
     const taskSingle = path.match(/^\/api\/tasks\/([^/]+)$/);
@@ -927,6 +1046,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     previews,
     receipts,
     mediaReads,
+    workCommands,
     reviewPrepares,
     humanTerminals,
     connections: () => connections,

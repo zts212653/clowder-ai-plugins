@@ -1709,8 +1709,9 @@ public struct CreateWorkAnnotationResponse: Codable, Hashable, Sendable {
     public var revision: Int
     public var annotation: WorkAnnotation?
     public var annotations: [WorkAnnotation]
+    public var replayed: Bool
 
-    enum CodingKeys: String, CodingKey { case reviewId, revision, annotation, annotations }
+    enum CodingKeys: String, CodingKey { case reviewId, revision, annotation, annotations, replayed }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -1718,6 +1719,74 @@ public struct CreateWorkAnnotationResponse: Codable, Hashable, Sendable {
         revision = try c.decodeIfPresent(Int.self, forKey: .revision) ?? 1
         annotation = try c.decodeIfPresent(WorkAnnotation.self, forKey: .annotation)
         annotations = try c.decodeIfPresent([WorkAnnotation].self, forKey: .annotations) ?? []
+        replayed = try c.decodeIfPresent(Bool.self, forKey: .replayed) ?? false
+    }
+}
+
+/// Pure state machine for composing and submitting one work annotation:
+/// locks text while a submit is in flight so late typing is never dropped on dismiss,
+/// keeps `operationId` stable when retrying the exact failed text, and rotates
+/// `operationId` once the text is edited after a failed attempt.
+public struct AnnotationSubmissionDraft: Equatable, Sendable {
+    public private(set) var text: String
+    public private(set) var submitting: Bool = false
+    public private(set) var operationId: String
+    private var attemptedText: String?
+
+    public init(text: String = "", operationId: String = UUID().uuidString.lowercased()) {
+        self.text = text
+        self.operationId = operationId
+    }
+
+    @discardableResult
+    public mutating func setText(_ next: String, newOperationId: () -> String = { UUID().uuidString.lowercased() }) -> Bool {
+        guard !submitting else { return false }
+        text = next
+        if let attemptedText, next.trimmingCharacters(in: .whitespacesAndNewlines) != attemptedText {
+            operationId = newOperationId()
+            self.attemptedText = nil
+        }
+        return true
+    }
+
+    public mutating func beginSubmit() -> (body: String, operationId: String)? {
+        guard !submitting else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        submitting = true
+        attemptedText = trimmed
+        return (trimmed, operationId)
+    }
+
+    public mutating func finishFailure() {
+        submitting = false
+    }
+
+    public mutating func finishSuccess() {
+        submitting = false
+    }
+}
+
+/// Keeps one sticky `decisionId` per viewed entrusted-task revision across retries,
+/// rotating automatically when the task refreshes to a newer revision.
+public struct EntrustedDecisionAttempt: Equatable, Sendable {
+    public private(set) var revision: Int?
+    public private(set) var decisionId: String?
+
+    public init() {}
+
+    public mutating func token(for revision: Int?, newId: () -> String = { UUID().uuidString.lowercased() }) -> String? {
+        guard let revision else { return nil }
+        if self.revision == revision, let decisionId { return decisionId }
+        let fresh = newId()
+        self.revision = revision
+        self.decisionId = fresh
+        return fresh
+    }
+
+    public mutating func reset() {
+        revision = nil
+        decisionId = nil
     }
 }
 
@@ -1843,6 +1912,89 @@ public struct TaskSummary: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+public enum TaskStopActionKind: Hashable, Sendable, Codable {
+    case cancelEntrusted
+    case cancelWait
+    case unknown(String)
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "cancel_entrusted": self = .cancelEntrusted
+        case "cancel_wait": self = .cancelWait
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .cancelEntrusted: "cancel_entrusted"
+        case .cancelWait: "cancel_wait"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+public enum TaskExecutionStopState: Hashable, Sendable, Codable {
+    case notRequested
+    case notRunning
+    case preventedStart
+    case stopped
+    case notStopped
+    case unknown(String)
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "not_requested": self = .notRequested
+        case "not_running": self = .notRunning
+        case "prevented_start": self = .preventedStart
+        case "stopped": self = .stopped
+        case "not_stopped": self = .notStopped
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .notRequested: "not_requested"
+        case .notRunning: "not_running"
+        case .preventedStart: "prevented_start"
+        case .stopped: "stopped"
+        case .notStopped: "not_stopped"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+public struct TaskStopOutcome: Codable, Hashable, Sendable {
+    public var kind: String
+    public var executionStopState: TaskExecutionStopState?
+    public var executionStopReasonCode: String?
+
+    public init(kind: String, executionStopState: TaskExecutionStopState? = nil, executionStopReasonCode: String? = nil) {
+        self.kind = kind
+        self.executionStopState = executionStopState
+        self.executionStopReasonCode = executionStopReasonCode
+    }
+}
+
 public struct TaskDetail: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var title: String
@@ -1857,16 +2009,20 @@ public struct TaskDetail: Codable, Hashable, Sendable, Identifiable {
     public var isEntrusted: Bool
     public var steps: [TaskStep]
     public var works: [WorkSummary]
+    /// Works on the execution thread not explicitly attributed to this task.
+    public var threadWorks: [WorkSummary]
     public var blocker: String?
     public var nextStep: String?
     public var canAccept: Bool
     public var canStop: Bool
+    public var stopAction: TaskStopActionKind?
     public var entrustedRevision: Int?
 
     public init(id: String, title: String, plan: String = "", status: TaskStatusKind = .doing, statusLabel: String = "进行中",
                 updatedAt: EpochMs = 0, threadId: String, targetThreadId: String, targetThreadTitle: String = "",
                 ownerCat: CatRef? = nil, isEntrusted: Bool = false, steps: [TaskStep] = [], works: [WorkSummary] = [],
-                blocker: String? = nil, nextStep: String? = nil, canAccept: Bool = false, canStop: Bool = true,
+                threadWorks: [WorkSummary] = [], blocker: String? = nil, nextStep: String? = nil,
+                canAccept: Bool = false, canStop: Bool = false, stopAction: TaskStopActionKind? = nil,
                 entrustedRevision: Int? = nil) {
         self.id = id
         self.title = title
@@ -1881,16 +2037,18 @@ public struct TaskDetail: Codable, Hashable, Sendable, Identifiable {
         self.isEntrusted = isEntrusted
         self.steps = steps
         self.works = works
+        self.threadWorks = threadWorks
         self.blocker = blocker
         self.nextStep = nextStep
         self.canAccept = canAccept
         self.canStop = canStop
+        self.stopAction = stopAction
         self.entrustedRevision = entrustedRevision
     }
 
     enum CodingKeys: String, CodingKey {
         case id, title, plan, status, statusLabel, updatedAt, threadId, targetThreadId, targetThreadTitle, ownerCat, isEntrusted
-        case steps, works, blocker, nextStep, canAccept, canStop, entrustedRevision
+        case steps, works, threadWorks, blocker, nextStep, canAccept, canStop, stopAction, entrustedRevision
     }
 
     public init(from decoder: Decoder) throws {
@@ -1908,10 +2066,12 @@ public struct TaskDetail: Codable, Hashable, Sendable, Identifiable {
         isEntrusted = try c.decodeIfPresent(Bool.self, forKey: .isEntrusted) ?? false
         steps = try c.decodeIfPresent([TaskStep].self, forKey: .steps) ?? []
         works = try c.decodeIfPresent([WorkSummary].self, forKey: .works) ?? []
+        threadWorks = try c.decodeIfPresent([WorkSummary].self, forKey: .threadWorks) ?? []
         blocker = try c.decodeIfPresent(String.self, forKey: .blocker)
         nextStep = try c.decodeIfPresent(String.self, forKey: .nextStep)
         canAccept = try c.decodeIfPresent(Bool.self, forKey: .canAccept) ?? false
         canStop = try c.decodeIfPresent(Bool.self, forKey: .canStop) ?? false
+        stopAction = try c.decodeIfPresent(TaskStopActionKind.self, forKey: .stopAction)
         entrustedRevision = try c.decodeIfPresent(Int.self, forKey: .entrustedRevision)
     }
 }
@@ -1924,10 +2084,27 @@ public struct TaskDetailResponse: Codable, Hashable, Sendable {
     public var task: TaskDetail
 }
 
+public struct StopTaskResponse: Codable, Hashable, Sendable {
+    public var task: TaskDetail
+    public var stopOutcome: TaskStopOutcome?
+
+    public init(task: TaskDetail, stopOutcome: TaskStopOutcome? = nil) {
+        self.task = task
+        self.stopOutcome = stopOutcome
+    }
+}
+
 struct RenameTaskRequest: Encodable {
     var title: String
 }
 
+struct AcceptTaskRequest: Encodable {
+    var expectedRevision: Int?
+    var decisionId: String?
+}
+
 struct StopTaskRequest: Encodable {
     var reason: String?
+    var expectedRevision: Int?
+    var decisionId: String?
 }

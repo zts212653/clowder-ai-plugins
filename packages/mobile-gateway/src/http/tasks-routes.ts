@@ -1,7 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { avatarUrl } from '../model/present.js';
-import type { CatRef, TaskDetail, TaskStatusKind, TaskStep, TaskSummary, WorkSummary } from '../model/protocol.js';
+import type {
+  CatRef,
+  TaskDetail,
+  TaskExecutionStopState,
+  TaskStatusKind,
+  TaskStep,
+  TaskStopActionKind,
+  TaskStopOutcome,
+  TaskSummary,
+  WorkSummary,
+} from '../model/protocol.js';
 import type { DeviceRecord } from '../pairing/devices.js';
 import type { GatewayStore } from '../state/store.js';
 import { query, UpstreamError } from '../upstream/http.js';
@@ -9,13 +19,35 @@ import { HttpError, readJson, sendJson, str, upstreamFailure } from './io.js';
 import type { RouteServices } from './routes.js';
 import { projectWorkArtifacts, type UpstreamWorkArtifact } from './works-routes.js';
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const VALID_STOP_STATES: ReadonlySet<string> = new Set([
+  'not_requested',
+  'not_running',
+  'prevented_start',
+  'stopped',
+  'not_stopped',
+  'unknown',
+]);
+
+interface UpstreamTaskFieldChange {
+  readonly field?: string;
+  readonly from?: string | null;
+  readonly to?: string | null;
+}
+
+/** Matches host `TaskChangeEntry` (`packages/shared/src/types/task.ts`). */
 interface UpstreamTaskChange {
   readonly at?: number;
-  readonly summary?: string;
-  readonly reason?: string;
-  readonly status?: string;
-  readonly field?: string;
-  readonly to?: unknown;
+  readonly by?: string;
+  readonly threadId?: string;
+  readonly changes?: readonly UpstreamTaskFieldChange[];
+  readonly basisMessageId?: string;
+}
+
+interface UpstreamTaskWait {
+  readonly await?: unknown;
+  readonly invalidated?: unknown;
+  readonly waitOutcome?: { readonly delivery?: string };
 }
 
 interface UpstreamTaskItem {
@@ -28,10 +60,15 @@ interface UpstreamTaskItem {
   readonly why?: string;
   readonly createdAt?: number;
   readonly updatedAt?: number;
+  readonly sourceMessageId?: string;
+  readonly ordinaryFinalReport?: { readonly messageId?: string; readonly handoffMessageId?: string };
+  readonly deploymentWait?: UpstreamTaskWait;
+  readonly pluginWait?: UpstreamTaskWait;
   readonly changeLog?: readonly UpstreamTaskChange[];
   readonly entrustedWork?: {
     readonly revision?: number;
     readonly intendedOutcome?: string;
+    readonly artifactRefs?: readonly string[];
     readonly executionDelegation?: {
       readonly destination?: {
         readonly threadId?: string;
@@ -45,6 +82,12 @@ interface UpstreamTaskItem {
       readonly nextStep?: string;
       readonly blockerReason?: string;
     };
+    readonly completion?: {
+      readonly artifactSnapshot?: {
+        readonly artifactRef?: string;
+        readonly contentRef?: string;
+      };
+    };
     readonly closure?: {
       readonly state?: string;
     };
@@ -56,7 +99,7 @@ interface UpstreamOwnerRead {
   readonly brief?: {
     readonly outcome?: { readonly state?: string; readonly value?: string };
     readonly current?: { readonly state?: string };
-    readonly verifiedMilestone?: { readonly kind?: string };
+    readonly verifiedMilestone?: { readonly kind?: string; readonly evidenceRef?: string };
     readonly needsMe?: { readonly state?: string };
   };
   readonly work?: {
@@ -70,6 +113,13 @@ interface UpstreamOwnerRead {
       readonly blockerReason?: string;
     };
   };
+  readonly preparedArtifact?: {
+    readonly artifactRef?: string;
+    readonly contentRef?: string;
+  };
+  readonly completion?: {
+    readonly evidenceRefs?: readonly string[];
+  };
   readonly execution?: {
     readonly state?: string;
     readonly canConfirmSatisfied?: boolean;
@@ -80,6 +130,17 @@ interface UpstreamOwnerRead {
   };
   readonly terminal?: {
     readonly state?: string;
+  };
+}
+
+interface UpstreamHumanTerminalResponse {
+  readonly status?: string;
+  readonly task?: UpstreamTaskItem;
+  readonly execution?: {
+    readonly stop?: {
+      readonly state?: string;
+      readonly reasonCode?: string;
+    };
   };
 }
 
@@ -127,7 +188,54 @@ function resolveTaskStatus(task: UpstreamTaskItem, ownerRead: UpstreamOwnerRead 
   return 'todo';
 }
 
-function projectTaskSteps(task: UpstreamTaskItem, ownerRead: UpstreamOwnerRead | null, status: TaskStatusKind): TaskStep[] {
+/** Matches host `selectCancelableWait` (`packages/api/src/routes/tasks.ts`). */
+function hasActiveCancelableWait(task: UpstreamTaskItem): boolean {
+  if (task.entrustedWork && task.entrustedWork.closure?.state !== 'open') return false;
+  if (
+    task.kind === 'work' &&
+    task.status !== 'done' &&
+    Boolean(task.deploymentWait?.await || task.deploymentWait?.waitOutcome?.delivery === 'pending')
+  ) {
+    return true;
+  }
+  const wait = task.pluginWait;
+  return Boolean(
+    !task.entrustedWork &&
+      wait &&
+      !wait.invalidated &&
+      (wait.await || wait.waitOutcome?.delivery === 'pending'),
+  );
+}
+
+function formatFieldChange(store: GatewayStore, change: UpstreamTaskFieldChange): string | null {
+  const to = typeof change.to === 'string' ? change.to.trim() : '';
+  switch (change.field) {
+    case 'status':
+      if (to === 'doing') return '开始处理';
+      if (to === 'blocked') return '等待确认';
+      if (to === 'done') return '已完成';
+      if (to === 'todo') return '回到待开始';
+      return to ? `状态更新为 ${to}` : null;
+    case 'ownerCatId':
+      if (!to) return '取消负责猫';
+      return `交由 ${store.cats.get(to)?.name ?? to} 处理`;
+    case 'result':
+      return to || null;
+    case 'why':
+      return to || null;
+    case 'title':
+      return to ? `更新任务名：${to}` : null;
+    default:
+      return null;
+  }
+}
+
+function projectTaskSteps(
+  store: GatewayStore,
+  task: UpstreamTaskItem,
+  ownerRead: UpstreamOwnerRead | null,
+  status: TaskStatusKind,
+): TaskStep[] {
   const steps: TaskStep[] = [];
   const seen = new Set<string>();
   const push = (step: TaskStep) => {
@@ -138,9 +246,16 @@ function projectTaskSteps(task: UpstreamTaskItem, ownerRead: UpstreamOwnerRead |
   };
 
   for (const entry of task.changeLog ?? []) {
-    const line = (entry.summary ?? entry.reason ?? '').trim();
-    if (!line) continue;
-    push({ title: line, status: 'done', ...(typeof entry.at === 'number' ? { at: entry.at } : {}) });
+    if (!Array.isArray(entry.changes) || entry.changes.length === 0) continue;
+    const parts = entry.changes
+      .map((change) => formatFieldChange(store, change))
+      .filter((line): line is string => Boolean(line));
+    if (parts.length === 0) continue;
+    push({
+      title: parts.join(' · '),
+      status: 'done',
+      ...(typeof entry.at === 'number' ? { at: entry.at } : {}),
+    });
   }
 
   const progress = ownerRead?.work?.progress ?? task.entrustedWork?.progress;
@@ -160,7 +275,7 @@ function projectTaskSteps(task: UpstreamTaskItem, ownerRead: UpstreamOwnerRead |
     push({
       title: progress.blockerReason.trim(),
       status: status === 'done' ? 'done' : 'doing',
-      note: '需要你确认',
+      ...(status === 'done' || status === 'cancelled' ? {} : { note: '需要你确认' }),
     });
   }
 
@@ -174,6 +289,51 @@ function projectTaskSteps(task: UpstreamTaskItem, ownerRead: UpstreamOwnerRead |
     }
   }
   return steps;
+}
+
+function collectTaskAttributedRefs(task: UpstreamTaskItem, ownerRead: UpstreamOwnerRead | null): {
+  readonly refs: Set<string>;
+  readonly messageIds: Set<string>;
+} {
+  const refs = new Set<string>();
+  const messageIds = new Set<string>();
+  const addRef = (raw: string | undefined | null) => {
+    const v = typeof raw === 'string' ? raw.trim() : '';
+    if (!v) return;
+    refs.add(v);
+    // Support refs wrapped with revision or prefix (e.g. `work:<64-hex>#2` or `publication:work:<64-hex>`).
+    const match = v.match(/work:[0-9a-f]{64}/);
+    if (match) refs.add(match[0]);
+  };
+  const addMsg = (raw: string | undefined | null) => {
+    const v = typeof raw === 'string' ? raw.trim() : '';
+    if (v) messageIds.add(v);
+  };
+
+  for (const r of task.entrustedWork?.artifactRefs ?? []) addRef(r);
+  addRef(task.entrustedWork?.completion?.artifactSnapshot?.artifactRef);
+  addRef(task.entrustedWork?.completion?.artifactSnapshot?.contentRef);
+  addRef(ownerRead?.preparedArtifact?.artifactRef);
+  addRef(ownerRead?.preparedArtifact?.contentRef);
+  addRef(ownerRead?.brief?.verifiedMilestone?.evidenceRef);
+  for (const r of ownerRead?.completion?.evidenceRefs ?? []) addRef(r);
+
+  addMsg(task.sourceMessageId);
+  addMsg(task.ordinaryFinalReport?.messageId);
+  addMsg(task.ordinaryFinalReport?.handoffMessageId);
+  return { refs, messageIds };
+}
+
+function artifactAttributedToTask(
+  item: UpstreamWorkArtifact,
+  attributed: { readonly refs: Set<string>; readonly messageIds: Set<string> },
+): boolean {
+  const contentRef = item.work?.contentRef;
+  if (contentRef && attributed.refs.has(contentRef)) return true;
+  if (item.artifactRef && attributed.refs.has(item.artifactRef)) return true;
+  if (item.id && attributed.refs.has(item.id)) return true;
+  if (item.sourceMessageId && attributed.messageIds.has(item.sourceMessageId)) return true;
+  return false;
 }
 
 function projectTaskSummary(
@@ -234,6 +394,37 @@ function statusSortRank(status: TaskStatusKind): number {
   }
 }
 
+function parseExpectedRevision(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw < 1) {
+    throw new HttpError(400, 'missing_expected_revision', 'expectedRevision must be a positive integer matching the viewed task version');
+  }
+  return raw;
+}
+
+function parseDecisionId(raw: unknown): string {
+  if (raw === undefined || raw === null || raw === '') return randomUUID();
+  if (typeof raw !== 'string' || !UUID_RE.test(raw.trim())) {
+    throw new HttpError(400, 'bad_request', 'decisionId must be a valid UUID');
+  }
+  return raw.trim().toLowerCase();
+}
+
+function mapHumanTerminalConflict(body: unknown, fallbackMessage: string): HttpError {
+  const rec = (body && typeof body === 'object' ? body : null) as { code?: unknown; error?: unknown } | null;
+  const hostCode = typeof rec?.code === 'string' ? rec.code : undefined;
+  const hostMessage = typeof rec?.error === 'string' && rec.error ? rec.error : fallbackMessage;
+  if (hostCode === 'HUMAN_TERMINAL_REVISION_CONFLICT') {
+    return new HttpError(409, 'revision_conflict', hostMessage);
+  }
+  if (hostCode === 'HUMAN_TERMINAL_EXECUTION_NOT_IDLE') {
+    return new HttpError(409, 'task_running', hostMessage);
+  }
+  if (hostCode === 'HUMAN_TERMINAL_ALREADY_CLOSED') {
+    return new HttpError(409, 'already_closed', hostMessage);
+  }
+  return new HttpError(409, 'task_conflict', hostMessage);
+}
+
 export function createTasksRoutes(
   s: RouteServices,
   deps: {
@@ -257,22 +448,35 @@ export function createTasksRoutes(
     const id = task.id ?? '';
     const ownerRead = task.entrustedWork ? await readOwnerProjection(id) : null;
     const summary = projectTaskSummary(s.store, task, ownerRead);
-    const steps = projectTaskSteps(task, ownerRead, summary.status);
+    const steps = projectTaskSteps(s.store, task, ownerRead, summary.status);
     const progress = ownerRead?.work?.progress ?? task.entrustedWork?.progress;
 
     let works: WorkSummary[] = [];
+    let threadWorks: WorkSummary[] = [];
     if (summary.targetThreadId) {
       try {
         const resp = await s.upstream.json<{ artifacts?: readonly UpstreamWorkArtifact[] }>(
           'GET',
           `/api/threads/${encodeURIComponent(summary.targetThreadId)}/artifacts${query({ view: 'works' })}`,
         );
-        works = await projectWorkArtifacts(s, resp.artifacts ?? [], {
-          id: summary.targetThreadId,
-          title: summary.targetThreadTitle,
-        });
+        const rawArtifacts = Array.isArray(resp.artifacts) ? resp.artifacts : [];
+        const attributed = collectTaskAttributedRefs(task, ownerRead);
+        const ownRaw: UpstreamWorkArtifact[] = [];
+        const otherRaw: UpstreamWorkArtifact[] = [];
+        for (const item of rawArtifacts) {
+          if (artifactAttributedToTask(item, attributed)) {
+            ownRaw.push(item);
+          } else {
+            otherRaw.push(item);
+          }
+        }
+        const fallbackThread = { id: summary.targetThreadId, title: summary.targetThreadTitle };
+        works = await projectWorkArtifacts(s, ownRaw, fallbackThread);
+        const ownRefs = new Set(works.map((w) => w.contentRef));
+        threadWorks = (await projectWorkArtifacts(s, otherRaw, fallbackThread)).filter((w) => !ownRefs.has(w.contentRef));
       } catch {
         works = [];
+        threadWorks = [];
       }
     }
 
@@ -282,15 +486,25 @@ export function createTasksRoutes(
       !terminal &&
       (!summary.isEntrusted ||
         (ownerRead?.execution?.canConfirmSatisfied !== false && ownerRead?.execution?.state !== 'running'));
+    let stopAction: TaskStopActionKind | undefined;
+    if (!terminal) {
+      if (summary.isEntrusted) {
+        stopAction = 'cancel_entrusted';
+      } else if (hasActiveCancelableWait(task)) {
+        stopAction = 'cancel_wait';
+      }
+    }
 
     return {
       ...summary,
       steps,
       works,
+      ...(threadWorks.length > 0 ? { threadWorks } : {}),
       ...(progress?.blockerReason?.trim() ? { blocker: progress.blockerReason.trim() } : {}),
       ...(progress?.nextStep?.trim() ? { nextStep: progress.nextStep.trim() } : {}),
       canAccept,
-      canStop: !terminal,
+      canStop: Boolean(stopAction),
+      ...(stopAction ? { stopAction } : {}),
       ...(entrustedRevision ? { entrustedRevision } : {}),
     };
   }
@@ -364,40 +578,35 @@ export function createTasksRoutes(
     sendJson(res, 200, { task: await buildTaskDetail(updated) });
   }
 
-  /** `POST /v1/tasks/:taskId/accept`: owner marks the task accepted («收下»). */
+  /**
+   * `POST /v1/tasks/:taskId/accept`: owner marks the task accepted («收下»).
+   * For entrusted work, requires `expectedRevision` matching the exact version the person viewed
+   * and forwards the caller's sticky `decisionId` so retries are idempotent without silently
+   * confirming a newer unseen version.
+   */
   async function acceptTask(taskId: string, device: DeviceRecord, req: IncomingMessage, res: ServerResponse): Promise<void> {
-    await readJson(req);
+    const body = await readJson(req);
     deps.requireNotRevoked(device);
     const current = await fetchTask(taskId);
 
     if (current.entrustedWork) {
-      const ownerRead = await readOwnerProjection(taskId);
-      if (ownerRead?.execution?.canConfirmSatisfied === false || ownerRead?.execution?.state === 'running') {
-        throw new HttpError(409, 'task_conflict', 'Task is still running; cannot accept yet');
-      }
-      const expectedRevision = ownerRead?.envelope?.revision ?? current.entrustedWork.revision;
-      if (!expectedRevision) {
-        throw new HttpError(409, 'task_conflict', 'Task revision unavailable');
-      }
+      const expectedRevision = parseExpectedRevision(body.expectedRevision);
+      const decisionId = parseDecisionId(body.decisionId);
       deps.requireNotRevoked(device);
       const answer = await s.upstream.send(
         'POST',
         `/api/tasks/${encodeURIComponent(taskId)}/entrusted-work/human-terminal`,
         {
           v: 1,
-          decisionId: randomUUID(),
+          decisionId,
           expectedRevision,
           decision: { state: 'satisfied' },
         },
       );
       if (answer.status === 409) {
-        const msg = (answer.body as { error?: unknown } | null)?.error;
-        throw new HttpError(
-          409,
-          'task_conflict',
-          typeof msg === 'string' && msg ? msg : 'Task is still running or changed; cannot accept yet',
-        );
+        throw mapHumanTerminalConflict(answer.body, 'Task is still running or changed; refresh and try again');
       }
+      if (answer.status === 403) throw new HttpError(403, 'forbidden', 'Not allowed to confirm this task');
       if (answer.status === 404) throw new HttpError(404, 'task_not_found', 'No such task');
       if (answer.status < 200 || answer.status >= 300) {
         throw new HttpError(502, 'upstream_error', `Cat Café answered ${answer.status}`);
@@ -416,7 +625,11 @@ export function createTasksRoutes(
     sendJson(res, 200, { task: await buildTaskDetail(answer.body as UpstreamTaskItem) });
   }
 
-  /** `POST /v1/tasks/:taskId/stop`: owner stops/cancels the task («停下这件事»). */
+  /**
+   * `POST /v1/tasks/:taskId/stop`: owner cancels entrusted work (bound to viewed `expectedRevision`
+   * and sticky `decisionId`, reporting real `execution.stop.state`) or cancels an active wait on
+   * an ordinary task. Never converts a non-stoppable ordinary task into `done`.
+   */
   async function stopTask(taskId: string, device: DeviceRecord, req: IncomingMessage, res: ServerResponse): Promise<void> {
     const body = await readJson(req);
     const reason = str(body.reason, 500)?.trim() || '在手机上停下了这件事';
@@ -424,48 +637,67 @@ export function createTasksRoutes(
     const current = await fetchTask(taskId);
 
     if (current.entrustedWork) {
-      const ownerRead = await readOwnerProjection(taskId);
-      const expectedRevision = ownerRead?.envelope?.revision ?? current.entrustedWork.revision;
-      if (!expectedRevision) {
-        throw new HttpError(409, 'task_conflict', 'Task revision unavailable');
-      }
+      const expectedRevision = parseExpectedRevision(body.expectedRevision);
+      const decisionId = parseDecisionId(body.decisionId);
       deps.requireNotRevoked(device);
       const answer = await s.upstream.send(
         'POST',
         `/api/tasks/${encodeURIComponent(taskId)}/entrusted-work/human-terminal`,
         {
           v: 1,
-          decisionId: randomUUID(),
+          decisionId,
           expectedRevision,
           decision: { state: 'cancelled', reason },
         },
       );
       if (answer.status === 409) {
-        const msg = (answer.body as { error?: unknown } | null)?.error;
-        throw new HttpError(409, 'task_conflict', typeof msg === 'string' && msg ? msg : 'Task changed; refresh and try again');
+        throw mapHumanTerminalConflict(answer.body, 'Task changed; refresh and try again');
       }
+      if (answer.status === 403) throw new HttpError(403, 'forbidden', 'Not allowed to stop this task');
       if (answer.status === 404) throw new HttpError(404, 'task_not_found', 'No such task');
       if (answer.status < 200 || answer.status >= 300) {
         throw new HttpError(502, 'upstream_error', `Cat Café answered ${answer.status}`);
       }
+      const payload = (answer.body && typeof answer.body === 'object' ? answer.body : null) as UpstreamHumanTerminalResponse | null;
+      const rawStopState = payload?.execution?.stop?.state;
+      const executionStopState =
+        typeof rawStopState === 'string' && VALID_STOP_STATES.has(rawStopState)
+          ? (rawStopState as TaskExecutionStopState)
+          : undefined;
+      const executionStopReasonCode =
+        typeof payload?.execution?.stop?.reasonCode === 'string' && payload.execution.stop.reasonCode
+          ? payload.execution.stop.reasonCode
+          : undefined;
+      const stopOutcome: TaskStopOutcome = {
+        kind: 'entrusted_cancelled',
+        ...(executionStopState ? { executionStopState } : {}),
+        ...(executionStopReasonCode ? { executionStopReasonCode } : {}),
+      };
       const fresh = await fetchTask(taskId);
-      sendJson(res, 200, { task: await buildTaskDetail(fresh) });
+      sendJson(res, 200, { task: await buildTaskDetail(fresh), stopOutcome });
       return;
     }
 
-    // Plain task: cancel any active wait first (best-effort), then mark done.
-    try {
-      await s.upstream.send('POST', `/api/tasks/${encodeURIComponent(taskId)}/cancel-wait`, {});
-    } catch {
-      // Ignore when no wait exists.
-    }
-    const answer = await s.upstream.send('PATCH', `/api/tasks/${encodeURIComponent(taskId)}`, { status: 'done' });
+    // Ordinary task: only cancel an active wait; never silently mark the task `done`.
+    deps.requireNotRevoked(device);
+    const answer = await s.upstream.send('POST', `/api/tasks/${encodeURIComponent(taskId)}/cancel-wait`, {});
     if (answer.status === 404) throw new HttpError(404, 'task_not_found', 'No such task');
-    if (answer.status === 409) throw new HttpError(409, 'task_conflict', 'Task changed; refresh and try again');
+    if (answer.status === 403) throw new HttpError(403, 'forbidden', 'Not allowed to cancel wait on this task');
+    if (answer.status === 409) {
+      const msg = (answer.body as { error?: unknown } | null)?.error;
+      throw new HttpError(
+        409,
+        'task_not_stoppable',
+        typeof msg === 'string' && msg ? msg : 'This task has no active wait to stop',
+      );
+    }
+    if (answer.status === 503) throw new HttpError(503, 'upstream_error', 'Wait cancellation is currently unavailable');
     if (answer.status < 200 || answer.status >= 300) {
       throw new HttpError(502, 'upstream_error', `Cat Café answered ${answer.status}`);
     }
-    sendJson(res, 200, { task: await buildTaskDetail(answer.body as UpstreamTaskItem) });
+    const fresh = await fetchTask(taskId);
+    const stopOutcome: TaskStopOutcome = { kind: 'wait_cancelled' };
+    sendJson(res, 200, { task: await buildTaskDetail(fresh), stopOutcome });
   }
 
   return { listConversationTasks, taskDetail, renameTask, acceptTask, stopTask };

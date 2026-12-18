@@ -160,21 +160,28 @@ public final class GatewayClient: @unchecked Sendable {
     }
 
     /// Metadata and revision list for a single work (Screen 8).
-    public func workDetail(_ contentRef: String, revision: Int? = nil) async throws -> WorkDetail {
+    /// Passes `threadId` and `kind` so HTML works route directly through host `/api/works/command` (`read`).
+    public func workDetail(_ contentRef: String, revision: Int? = nil, threadId: String? = nil, kind: WorkMediaKind? = nil) async throws -> WorkDetail {
         var query: [URLQueryItem] = []
         if let revision { query.append(URLQueryItem(name: "revision", value: String(revision))) }
+        if let threadId, !threadId.isEmpty { query.append(URLQueryItem(name: "threadId", value: threadId)) }
+        if let kind { query.append(URLQueryItem(name: "kind", value: kind.rawValue)) }
         let (data, _) = try await perform("GET", path: ["v1", "works", contentRef], query: query, timeout: 15)
         return try decode(WorkDetailResponse.self, data).work
     }
 
-    /// Raw bytes for a published work (HTML, image, or video range slice) via pinned TLS + Bearer auth.
-    public func workContent(_ contentRef: String, revision: Int, range: String? = nil) async throws -> (data: Data, response: HTTPURLResponse) {
+    /// Raw bytes for a published work (HTML via `/api/works/command` `read-body`, or image/video range slice)
+    /// via pinned TLS + Bearer auth.
+    public func workContent(_ contentRef: String, revision: Int, threadId: String? = nil, kind: WorkMediaKind? = nil, range: String? = nil) async throws -> (data: Data, response: HTTPURLResponse) {
+        var query = [URLQueryItem(name: "revision", value: String(revision))]
+        if let threadId, !threadId.isEmpty { query.append(URLQueryItem(name: "threadId", value: threadId)) }
+        if let kind { query.append(URLQueryItem(name: "kind", value: kind.rawValue)) }
         var headers = ["Accept": "*/*"]
         if let range, !range.isEmpty { headers["Range"] = range }
         return try await perform(
             "GET",
             path: ["v1", "works", contentRef, "content"],
-            query: [URLQueryItem(name: "revision", value: String(revision))],
+            query: query,
             headers: headers,
             timeout: 90,
             passing: [206]
@@ -236,19 +243,24 @@ public final class GatewayClient: @unchecked Sendable {
         return try decode(TaskDetailResponse.self, data).task
     }
 
-    /// Accepts («收下») a completed or awaiting-review task.
-    public func acceptTask(_ taskId: String) async throws -> TaskDetail {
-        let body = try encoder.encode(EmptyBody())
+    /// Accepts («收下») a task, bound to the exact entrusted revision the human viewed and a sticky `decisionId`.
+    public func acceptTask(_ taskId: String, expectedRevision: Int? = nil, decisionId: String? = nil) async throws -> TaskDetail {
+        let body = try encoder.encode(AcceptTaskRequest(expectedRevision: expectedRevision, decisionId: decisionId))
         let (data, _) = try await perform("POST", path: ["v1", "tasks", taskId, "accept"], body: body, timeout: 15)
         return try decode(TaskDetailResponse.self, data).task
     }
 
-    /// Stops («停下这件事») a task with an optional reason.
-    public func stopTask(_ taskId: String, reason: String? = nil) async throws -> TaskDetail {
+    /// Stops («停下这件事») a task, bound to the viewed entrusted revision and sticky `decisionId`,
+    /// returning both the refreshed task and honest stop outcome (`executionStopState`).
+    public func stopTask(_ taskId: String, reason: String? = nil, expectedRevision: Int? = nil, decisionId: String? = nil) async throws -> StopTaskResponse {
         let trimmed = reason?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let body = try encoder.encode(StopTaskRequest(reason: trimmed?.isEmpty == false ? trimmed : nil))
+        let body = try encoder.encode(StopTaskRequest(
+            reason: trimmed?.isEmpty == false ? trimmed : nil,
+            expectedRevision: expectedRevision,
+            decisionId: decisionId
+        ))
         let (data, _) = try await perform("POST", path: ["v1", "tasks", taskId, "stop"], body: body, timeout: 15)
-        return try decode(TaskDetailResponse.self, data).task
+        return try decode(StopTaskResponse.self, data)
     }
 
     public func conversation(_ id: String) async throws -> (ConversationDetail, Data) {
