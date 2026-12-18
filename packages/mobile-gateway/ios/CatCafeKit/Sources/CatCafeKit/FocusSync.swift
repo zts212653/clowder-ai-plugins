@@ -113,8 +113,9 @@ public final class FocusSync {
                     self.told = .known(target)
                     break
                 }
-                // A newer target or forced resend arrived while this request was in flight: keep `told` unknown
-                // and loop immediately to tell the gateway the latest state.
+                // A newer target or forced resend arrived while this request was in flight: the gateway now
+                // holds `target` (no longer whatever was known before), so clear `told` and loop immediately.
+                self.told = .unknown
             }
             guard let self, self.session == currentSession else { return }
             self.sendingSession = nil

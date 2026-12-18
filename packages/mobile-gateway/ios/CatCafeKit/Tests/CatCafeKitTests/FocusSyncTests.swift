@@ -63,6 +63,61 @@ final class FocusSyncTests: XCTestCase {
         XCTAssertEqual(errors, 0, "superseded stale failure must not fire onError")
     }
 
+    func testDelayedSuccessAfterReturningToPreviousTargetResendsPreviousTargetWithoutResend() async {
+        let bGate = Gate()
+        var sent: [String?] = []
+        let sync = FocusSync(
+            send: { target in
+                sent.append(target)
+                if target == "thread_demo_b" {
+                    await bGate.wait()
+                }
+            }
+        )
+
+        // Confirm A first (`told = .known("thread_demo_a")`).
+        sync.set("thread_demo_a")
+        await until("A confirmed") { sent == ["thread_demo_a"] && !sync.isSending }
+
+        // Open B (held in flight), then quickly return to A without any SSE reconnect/resend.
+        sync.set("thread_demo_b")
+        await until("B in flight") { sent == ["thread_demo_a", "thread_demo_b"] }
+        sync.set("thread_demo_a")
+
+        // B now succeeds with 200: gateway holds B, so FocusSync must send A again.
+        await bGate.open()
+        await until("A resent after delayed B succeeded") {
+            sent == ["thread_demo_a", "thread_demo_b", "thread_demo_a"] && !sync.isSending
+        }
+    }
+
+    func testDelayedOpenConversationSuccessAfterQuickBackToHomeStillClearsFocusToNil() async {
+        let openGate = Gate()
+        var sent: [String?] = []
+        let sync = FocusSync(
+            send: { target in
+                sent.append(target)
+                if target == "thread_demo_main" {
+                    await openGate.wait()
+                }
+            }
+        )
+
+        // Home confirmed null focus first (`told = .known(nil)`).
+        sync.set(nil)
+        await until("home nil confirmed") { sent == [nil] && !sync.isSending }
+
+        // Tap into conversation (held), then quickly tap back to home (nil) with SSE still connected.
+        sync.set("thread_demo_main")
+        await until("open focus in flight") { sent == [nil, "thread_demo_main"] }
+        sync.set(nil)
+
+        await openGate.open()
+        await until("home nil resent after delayed open focus succeeded") {
+            sent == [nil, "thread_demo_main", nil] && !sync.isSending
+        }
+    }
+
     func testTransientFailureOnUnchangedTargetRetriesAfterPause() async {
         var sent: [String?] = []
         var errors = 0
