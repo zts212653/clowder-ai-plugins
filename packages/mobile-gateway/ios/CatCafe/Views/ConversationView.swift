@@ -22,8 +22,14 @@ struct ConversationScreen: View {
     /// (`[☰] [🐱 总 · <cat>] [✎]`), keeps the bottom tab bar visible, and relies on `AppModel.embeddedGeneralId`
     /// for foreground focus rather than pushing into `openScreens`.
     var embeddedAsGeneral: Bool = false
+    /// True when embedded inside Screen 8's bottom "聊这件作品" sheet: suppresses navigation bar & title strip
+    /// and relies on `AppModel.workChatConversationId` for focus/read tracking.
+    var embeddedInWorkSheet: Bool = false
 
     @State private var showChildren = false
+    @State private var showTasks = false
+    @State private var showRenameAlert = false
+    @State private var renameText = ""
     /// "看原对话": a lead conversation shown in the plain presentation on this screen.
     @State private var showOriginal = false
     @State private var afterSheet: Route?
@@ -44,10 +50,12 @@ struct ConversationScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            OfflineBar()
+            if !embeddedInWorkSheet {
+                OfflineBar()
+            }
             if embeddedAsGeneral {
                 generalTopBar
-            } else {
+            } else if !embeddedInWorkSheet {
                 titleStrip
             }
             childrenRow
@@ -106,11 +114,11 @@ struct ConversationScreen: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbarRole(.editor)
-        .toolbar(embeddedAsGeneral ? .hidden : .visible, for: .navigationBar)
+        .toolbar((embeddedAsGeneral || embeddedInWorkSheet) ? .hidden : .visible, for: .navigationBar)
         .toolbarBackground(Palette.surface1, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
-            if !embeddedAsGeneral {
+            if !embeddedAsGeneral && !embeddedInWorkSheet {
                 ToolbarItem(placement: .principal) { header }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if let status = store.conversation?.status, status.stoppableRun != nil {
@@ -125,6 +133,9 @@ struct ConversationScreen: View {
         .environment(\.openURL, OpenURLAction { url in
             if let link = InAppLink(url) {
                 composerFocused = false
+                if embeddedInWorkSheet {
+                    app.presentedWork = nil
+                }
                 app.open(link)
                 return .handled
             }
@@ -137,17 +148,35 @@ struct ConversationScreen: View {
                 showChildren = false
             }
         }
+        .sheet(isPresented: $showTasks, onDismiss: pushAfterSheet) {
+            ConversationTasksSheet(
+                conversationId: store.id,
+                conversationTitle: store.conversation?.title ?? headerTitle
+            ) { task in
+                afterSheet = .task(id: task.id, title: task.title)
+                showTasks = false
+            }
+        }
+        .alert("重命名对话", isPresented: $showRenameAlert) {
+            TextField("新名字", text: $renameText)
+            Button("取消", role: .cancel) {}
+            Button("保存") {
+                let next = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !next.isEmpty else { return }
+                Task { _ = await app.renameConversation(store.id, title: next) }
+            }
+        }
         .onAppear {
             // Before focus is sent and live messages merge: what the latest page must reach.
             store.willAppear()
-            if !embeddedAsGeneral {
+            if !embeddedAsGeneral && !embeddedInWorkSheet {
                 app.didOpen(store.id)
             }
             if app.mentionCats.isEmpty { Task { await app.refreshCats() } }
         }
         .onDisappear {
             store.leftEnd()
-            if !embeddedAsGeneral {
+            if !embeddedAsGeneral && !embeddedInWorkSheet {
                 app.didClose(store.id)
             }
         }
@@ -164,7 +193,7 @@ struct ConversationScreen: View {
     /// The delivered messages to mark read while the owner is viewing this conversation in the foreground;
     /// nil when another screen, sheet, dialog or the background is in the way.
     private var readWhileViewing: [String]? {
-        guard !showChildren, scenePhase == .active, app.isForegroundVisible(store.id) else { return nil }
+        guard !showChildren, !showTasks, scenePhase == .active, app.isForegroundVisible(store.id) else { return nil }
         var ids = store.messageIds(inRows: visibleRows)
         if let latest = store.messages.last?.id, !ids.contains(latest) {
             ids.append(latest)
@@ -209,6 +238,15 @@ struct ConversationScreen: View {
                         showChildren = true
                     }
                 }
+                Button("这条线里的任务", systemImage: "checklist") {
+                    composerFocused = false
+                    showTasks = true
+                }
+                Button("重命名", systemImage: "pencil") {
+                    composerFocused = false
+                    renameText = store.conversation?.title ?? ""
+                    showRenameAlert = true
+                }
                 let pinned = store.conversation?.homePinned ?? false
                 Button(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.slash" : "pin") {
                     Task { await app.setHomePinned(store.id, !pinned) }
@@ -251,6 +289,16 @@ struct ConversationScreen: View {
 
     private var moreMenuButton: some View {
         Menu {
+            Button("这条线里的任务", systemImage: "checklist") {
+                composerFocused = false
+                showTasks = true
+            }
+            Button("重命名", systemImage: "pencil") {
+                composerFocused = false
+                renameText = store.conversation?.title ?? ""
+                showRenameAlert = true
+            }
+            Divider()
             let pinned = store.conversation?.homePinned ?? false
             Button(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.slash" : "pin") {
                 Task { await app.setHomePinned(store.id, !pinned) }

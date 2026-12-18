@@ -85,8 +85,15 @@ struct RootView: View {
                             GroupView(groupId: id, name: name)
                         case .newConversation:
                             NewConversationView()
+                        case .task(let id, let title):
+                            TaskDetailView(taskId: id, initialTitle: title)
                         }
                     }
+                }
+                .fullScreenCover(item: $app.presentedWork) { work in
+                    WorkViewerScreen(work: work)
+                        .id(work.id)
+                        .interactiveDismissDisabled(true)
                 }
                 .sheet(isPresented: $app.showMore) {
                     MoreSheet { groupId, name in

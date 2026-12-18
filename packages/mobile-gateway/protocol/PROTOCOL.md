@@ -454,3 +454,52 @@ is sent every 15 seconds.
 | `message` | `{"conversationId", "message", "replacesStreamId", "phoneFocused"}` | A message became final: for the focused conversation and the home rows (stars not folded); `phoneFocused` is true when a paired iPhone has this conversation open in the foreground (the watch uses it to avoid duplicate reply haptics). The owner's own sends always echo, except one with pictures, which comes once with them when the host has it (see the send's **Pictures**) |
 | `home` | the same body as `GET /v1/home` | Anything in `GET /v1/home` changed |
 | `reset` | `{}` | The gateway lost track (for example the API restarted); refetch home and the open conversation |
+
+---
+
+## Works, Annotations, Tasks, and Rename (v6 PR2)
+
+### Message `work` Block
+
+Published work cards (`meta.kind === "work_reference"`, covering HTML, image, and video works) map to:
+
+```json
+{
+  "kind": "work",
+  "contentRef": "work:<64-hex>",
+  "ownerRevision": 5,
+  "title": "手机 App 怎么排",
+  "mediaKind": "html",
+  "mime": "text/html",
+  "coverSrc": "/v1/media?u=..."
+}
+```
+
+### `GET /v1/works?filter=recent|placed|html|image|video&cursor=&q=`
+
+Lists published works across the owner's conversations (`filter=placed` reads home-placed works; `html` maps to host `type=widget`). Returns `{ "works": WorkSummary[], "nextCursor"?: string, "complete": boolean }`. Video covers are resolved via host `/api/works/cover` and proxied through `/v1/media?u=/api/works/cover/image?...`.
+
+### `GET /v1/works/:contentRef?revision=`
+
+Returns `{ "work": WorkDetail }` with version list `revisions`, source `threadId`/`threadTitle`, `coverSrc`, and streaming `contentUrl`.
+
+### `GET /v1/works/:contentRef/content?revision=`
+
+Streams work bytes directly from the host with `Range` / `206 Partial Content` support and `Cache-Control: private, no-store` (for HTML rendering and on-demand video playback over a tunnel).
+
+### `GET /v1/works/:contentRef/annotations?revision=&threadId=` / `POST /v1/works/:contentRef/annotations`
+
+- `GET` is strictly read-only (never creates a review ledger on open) and returns `{ "reviewId", "revision", "authorCatId", "annotations": WorkAnnotation[] }`.
+- `POST` saves a selection annotation (`{ "revision", "threadId"?, "kind"?, "quote", "prefix"?, "suffix"?, "body", "operationId"? }`), preparing the review ledger on first write and retrying once on `409 revision_conflict` with the same idempotent `operationId`.
+
+### `PATCH /v1/conversations/:id`
+
+Body `{ "title": string }` (1–200 non-blank characters). Renames the conversation on the host and returns `{ "conversation": Conversation }`.
+
+### `GET /v1/conversations/:id/tasks` / `GET /v1/tasks/:taskId` / `PATCH /v1/tasks/:taskId` / `POST /v1/tasks/:taskId/accept` / `POST /v1/tasks/:taskId/stop`
+
+- `GET /v1/conversations/:id/tasks`: lists work tasks for the conversation, enriched with entrusted-work owner reads (`status`: `todo | doing | awaiting_review | done | cancelled`).
+- `GET /v1/tasks/:taskId`: returns `{ "task": TaskDetail }` with plan, chronological steps, produced works, delegated `targetThreadId`, `canAccept`, and `canStop`.
+- `PATCH /v1/tasks/:taskId`: renames a task (`{ "title" }`).
+- `POST /v1/tasks/:taskId/accept`: marks the task accepted («收下» — uses `human-terminal` `satisfied` for entrusted work, `status: "done"` for plain tasks).
+- `POST /v1/tasks/:taskId/stop`: stops/cancels the task («停下这件事» — uses `human-terminal` `cancelled` with reason for entrusted work).

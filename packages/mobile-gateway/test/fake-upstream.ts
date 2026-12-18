@@ -102,9 +102,27 @@ export interface FakeState {
   pingTimeoutMs?: number;
   /**
    * Files the host serves, by request path and query: `/uploads/<name>`, `/api/workspace/file/raw?…`,
-   * `/api/content-publications/…/media/<n>`. Pictures sent with a multipart message land here too.
+   * `/api/content-publications/…/media/<n>`, `/api/works/cover/image?…`. Pictures sent with a multipart message land here too.
    */
   media?: Map<string, FakeFile>;
+  /** PR2: `GET /api/artifacts?view=works&read=pages` mock pages keyed by query string or callback. */
+  worksArtifacts?: (url: URL) => { artifacts: any[]; nextCursor?: string; complete?: boolean };
+  /** PR2: `GET /api/content-publications/:contentRef` descriptors keyed by `contentRef` (or callback). */
+  publications?: Map<string, any> | ((contentRef: string, ownerRevision?: number) => { status: number; body: unknown });
+  /** PR2: `GET /api/works/cover` answers keyed by `${contentRef}:${ownerRevision}`. */
+  workCovers?: Map<string, any>;
+  /** PR2: HTML/media content-review ledgers keyed by reviewId. */
+  contentReviews?: Map<string, any>;
+  /** PR2: Force one 409 revision_conflict on the next annotation POST for this reviewId. */
+  conflictNextAnnotationOnce?: Set<string>;
+  /** PR2: `GET /api/tasks` & `/api/tasks/:id` items. */
+  tasks?: any[];
+  /** PR2: `GET /api/entrusted-work/:taskId/owner-read` projections keyed by taskId. */
+  ownerReads?: Map<string, any>;
+  /** PR2: `GET /api/threads/:id/artifacts?view=works` lists keyed by threadId. */
+  threadWorks?: Map<string, any[]>;
+  /** PR2: Override `POST /api/tasks/:id/entrusted-work/human-terminal` response. */
+  humanTerminal?: (taskId: string, body: any) => { status: number; body: unknown };
 }
 
 export interface FakeUpstream {
@@ -153,6 +171,10 @@ export interface FakeUpstream {
   readonly receipts: any[];
   /** Reads of served files (`media`), by request path and query. */
   readonly mediaReads: string[];
+  /** PR2: `POST /api/content-reviews/prepare` calls (asserts opening a work stays strictly read-only). */
+  readonly reviewPrepares: any[];
+  /** PR2: `POST /api/tasks/:id/entrusted-work/human-terminal` calls. */
+  readonly humanTerminals: any[];
   /** Socket connections made so far (the first, then one per reconnect). */
   connections(): number;
   /** Stop pinging the sockets connected now, keeping them open: a host that is gone without closing. */
@@ -291,6 +313,8 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const previews: any[] = [];
   const receipts: any[] = [];
   const mediaReads: string[] = [];
+  const reviewPrepares: any[] = [];
+  const humanTerminals: any[] = [];
   const dismissed = new Set<string>();
   const verdicts: any[] = [];
   /** His corrections, as the host keeps them: id → needsOwner. */
@@ -332,13 +356,193 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     }
     const token = tokenOf(req);
     if (!token || !valid.has(token)) return json(res, 401, { error: 'Identity required' });
-    if (req.method === 'GET' && (path.startsWith('/uploads/') || path === '/api/workspace/file/raw' || path.startsWith('/api/content-publications/'))) {
+    const pubMedia = /^\/api\/content-publications\/[^/]+\/media\/[1-9]\d*$/.test(path);
+    if (req.method === 'GET' && (path.startsWith('/uploads/') || path === '/api/workspace/file/raw' || path === '/api/works/cover/image' || pubMedia)) {
       mediaReads.push(req.url ?? '');
       const file = state.media?.get(req.url ?? '');
       if (!file) return json(res, 404, { error: 'not found' });
-      res.writeHead(file.status ?? 200, { 'content-type': file.type, ...(file.noLength ? {} : { 'content-length': String(file.body.length) }), ...(file.cache ? { 'cache-control': file.cache } : {}) });
+      const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : undefined;
+      if (rangeHeader && (file.status ?? 200) === 200) {
+        const m = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+        if (m) {
+          const total = file.body.length;
+          const start = m[1] ? Number(m[1]) : 0;
+          const end = m[2] ? Math.min(total - 1, Number(m[2])) : total - 1;
+          if (start >= total || start > end) {
+            res.writeHead(416, { 'content-range': `bytes */${total}` });
+            res.end();
+            return;
+          }
+          const slice = file.body.subarray(start, end + 1);
+          res.writeHead(206, {
+            'content-type': file.type,
+            'content-length': String(slice.length),
+            'content-range': `bytes ${start}-${end}/${total}`,
+            'accept-ranges': 'bytes',
+            ...(file.cache ? { 'cache-control': file.cache } : {}),
+          });
+          res.end(slice);
+          return;
+        }
+      }
+      res.writeHead(file.status ?? 200, {
+        'content-type': file.type,
+        'accept-ranges': 'bytes',
+        ...(file.noLength ? {} : { 'content-length': String(file.body.length) }),
+        ...(file.cache ? { 'cache-control': file.cache } : {}),
+      });
       res.end(file.body);
       return;
+    }
+    if (req.method === 'GET' && path === '/api/works/cover') {
+      const ref = url.searchParams.get('contentRef') ?? '';
+      const rev = url.searchParams.get('ownerRevision') ?? '';
+      const cover = state.workCovers?.get(`${ref}:${rev}`);
+      return cover ? json(res, 200, cover) : json(res, 404, { error: 'cover_unavailable' });
+    }
+    const pubDesc = path.match(/^\/api\/content-publications\/([^/]+)$/);
+    if (req.method === 'GET' && pubDesc) {
+      const ref = decodeURIComponent(pubDesc[1]!);
+      const revParam = url.searchParams.get('ownerRevision');
+      const rev = revParam ? Number(revParam) : undefined;
+      if (typeof state.publications === 'function') {
+        const ans = state.publications(ref, rev);
+        return json(res, ans.status, ans.body);
+      }
+      const entry = state.publications?.get(ref);
+      if (!entry) return json(res, 404, { error: 'not_found' });
+      const chosenRev = rev ?? entry.currentOwnerRevision ?? entry.asset?.ownerRevision ?? 1;
+      const body = { ...entry, asset: { ...entry.asset, ownerRevision: chosenRev } };
+      return json(res, 200, body);
+    }
+    if (req.method === 'GET' && path === '/api/artifacts') {
+      if (state.worksArtifacts) return json(res, 200, state.worksArtifacts(url));
+      return json(res, 200, { artifacts: [], complete: true });
+    }
+    const threadArts = path.match(/^\/api\/threads\/([^/]+)\/artifacts$/);
+    if (req.method === 'GET' && threadArts) {
+      const tid = decodeURIComponent(threadArts[1]!);
+      return json(res, 200, { threadId: tid, artifacts: state.threadWorks?.get(tid) ?? [] });
+    }
+    if (req.method === 'POST' && path === '/api/content-reviews/html-work') {
+      const body = await read(req);
+      const reviews = (state.contentReviews ??= new Map());
+      const found = [...reviews.values()].find((r) => r.contentRef === body.contentRef && r.kind === 'html-work');
+      return json(res, 200, { view: found ? { review: found.review } : null, author: found?.author ?? null });
+    }
+    if (req.method === 'POST' && path === '/api/content-reviews/resolve') {
+      const body = await read(req);
+      const reviews = (state.contentReviews ??= new Map());
+      const found = [...reviews.values()].filter((r) => r.contentRef === body.contentRef);
+      return json(res, 200, { ownerUserId: 'default-user', contexts: found.map((r) => ({ reviewId: r.review.reviewId })) });
+    }
+    if (req.method === 'POST' && path === '/api/content-reviews/prepare') {
+      const body = await read(req);
+      reviewPrepares.push(body);
+      const reviews = (state.contentReviews ??= new Map());
+      const contentRef = body.htmlWork?.contentRef ?? body.publication?.contentRef ?? '';
+      const kind = body.htmlWork ? 'html-work' : 'publication';
+      let existing = [...reviews.values()].find((r) => r.contentRef === contentRef && r.kind === kind);
+      if (!existing) {
+        const reviewId = `rev_demo_${reviews.size + 1}`;
+        existing = {
+          contentRef,
+          kind,
+          review: { reviewId, revision: 1, annotations: [] },
+        };
+        reviews.set(reviewId, existing);
+      }
+      return json(res, 200, { review: existing.review });
+    }
+    const revRead = path.match(/^\/api\/content-reviews\/([^/]+)$/);
+    if (req.method === 'GET' && revRead) {
+      const entry = state.contentReviews?.get(decodeURIComponent(revRead[1]!));
+      return entry ? json(res, 200, { review: entry.review }) : json(res, 404, { error: { code: 'not_found' } });
+    }
+    const revAnnotate = path.match(/^\/api\/content-reviews\/([^/]+)\/annotations$/);
+    if (req.method === 'POST' && revAnnotate) {
+      const reviewId = decodeURIComponent(revAnnotate[1]!);
+      const entry = state.contentReviews?.get(reviewId);
+      if (!entry) return json(res, 404, { error: { code: 'not_found' } });
+      const body = await read(req);
+      if (state.conflictNextAnnotationOnce?.has(reviewId)) {
+        state.conflictNextAnnotationOnce.delete(reviewId);
+        entry.review.revision += 1;
+        return json(res, 409, { error: { code: 'revision_conflict' } });
+      }
+      if (body.expectedRevision !== entry.review.revision) {
+        return json(res, 409, { error: { code: 'revision_conflict' } });
+      }
+      const existingOp = entry.review.annotations.find((a: any) => a.operationId === body.operationId);
+      if (!existingOp) {
+        entry.review.revision += 1;
+        entry.review.annotations.push({
+          id: `ann_demo_${entry.review.annotations.length + 1}`,
+          operationId: body.operationId,
+          body: body.body,
+          anchor: body.target,
+          author: { kind: 'human', actorId: 'default-user' },
+          state: 'open',
+          createdAt: new Date().toISOString(),
+        });
+      }
+      return json(res, 200, { review: entry.review });
+    }
+    if (req.method === 'GET' && path === '/api/tasks') {
+      const tid = url.searchParams.get('threadId');
+      const kind = url.searchParams.get('kind');
+      const list = (state.tasks ?? []).filter((t) => (!tid || t.threadId === tid) && (!kind || t.kind === kind));
+      return json(res, 200, { tasks: list });
+    }
+    const ownerReadMatch = path.match(/^\/api\/entrusted-work\/([^/]+)\/owner-read$/);
+    if (req.method === 'GET' && ownerReadMatch) {
+      const tid = decodeURIComponent(ownerReadMatch[1]!);
+      const or = state.ownerReads?.get(tid);
+      return or ? json(res, 200, { ownerRead: or }) : json(res, 404, { error: 'Not found', code: 'OWNER_READ_NOT_FOUND' });
+    }
+    const taskHumanTerminal = path.match(/^\/api\/tasks\/([^/]+)\/entrusted-work\/human-terminal$/);
+    if (req.method === 'POST' && taskHumanTerminal) {
+      const taskId = decodeURIComponent(taskHumanTerminal[1]!);
+      const body = await read(req);
+      humanTerminals.push({ taskId, body, csrf: req.headers['x-csrf-token'] });
+      if (state.humanTerminal) {
+        const ans = state.humanTerminal(taskId, body);
+        return json(res, ans.status, ans.body);
+      }
+      const task = (state.tasks ?? []).find((t) => t.id === taskId);
+      if (!task) return json(res, 404, { error: 'Task not found' });
+      if (task.entrustedWork && body.expectedRevision !== task.entrustedWork.revision) {
+        return json(res, 409, { error: 'Revision mismatch', code: 'REVISION_MISMATCH' });
+      }
+      task.status = 'done';
+      if (task.entrustedWork) {
+        task.entrustedWork.revision += 1;
+        task.entrustedWork.closure = { state: body.decision?.state === 'cancelled' ? 'cancelled' : 'satisfied' };
+      }
+      const or = state.ownerReads?.get(taskId);
+      if (or) {
+        or.envelope.revision = task.entrustedWork?.revision ?? or.envelope.revision + 1;
+        or.terminal = { state: body.decision?.state === 'cancelled' ? 'cancelled' : 'satisfied' };
+      }
+      return json(res, 200, { status: 'ok' });
+    }
+    const taskCancelWait = path.match(/^\/api\/tasks\/([^/]+)\/cancel-wait$/);
+    if (req.method === 'POST' && taskCancelWait) {
+      return json(res, 200, { status: 'cancelled' });
+    }
+    const taskSingle = path.match(/^\/api\/tasks\/([^/]+)$/);
+    if (taskSingle) {
+      const taskId = decodeURIComponent(taskSingle[1]!);
+      const task = (state.tasks ?? []).find((t) => t.id === taskId);
+      if (!task) return json(res, 404, { error: 'Task not found' });
+      if (req.method === 'GET') return json(res, 200, task);
+      if (req.method === 'PATCH') {
+        const body = await read(req);
+        if (typeof body.title === 'string' && body.title.trim()) task.title = body.title.trim();
+        if (typeof body.status === 'string') task.status = body.status;
+        task.updatedAt = Date.now();
+        return json(res, 200, task);
+      }
     }
     if (req.method === 'GET' && path === '/api/threads') {
       await state.holdBeforeThreads?.();
@@ -383,15 +587,18 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       if (!t) return json(res, 404, { error: 'Thread not found' });
       if (body.labels !== undefined) return json(res, 400, { error: 'fake: the gateway must not write a thread\'s whole label set' });
       const view = body.bubbleCli;
-      if (Object.keys(body).some((k) => k !== 'bubbleCli' && k !== 'labelByName') || (view === undefined && body.labelByName === undefined))
+      const title = body.title;
+      if (Object.keys(body).some((k) => k !== 'bubbleCli' && k !== 'labelByName' && k !== 'title') || (view === undefined && body.labelByName === undefined && title === undefined))
         return json(res, 400, { error: 'Invalid request body' });
       if (view !== undefined && !['global', 'expanded', 'collapsed'].includes(view)) return json(res, 400, { error: 'Invalid request body' });
+      if (title !== undefined && (typeof title !== 'string' || !title.trim())) return json(res, 400, { error: 'Invalid request body' });
       if (body.labelByName !== undefined) {
         const done = applyLabelByName(labels(), t, body.labelByName, () => `lbl_demo_new${labelWrites.length + 1}`);
         if (done.created) labelWrites.push({ body: { name: done.created.name, color: done.created.color }, csrf, via: 'labelByName' });
         if (done.status !== 200) return json(res, done.status, { error: done.error });
       }
       if (view !== undefined) t.bubbleCli = view;
+      if (title !== undefined) t.title = title.trim();
       return json(res, 200, t);
     }
     const draftPath = path.match(/^\/api\/threads\/([^/]+)\/composer-draft$/);
@@ -720,6 +927,8 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     previews,
     receipts,
     mediaReads,
+    reviewPrepares,
+    humanTerminals,
     connections: () => connections,
     async silenceHeartbeats() {
       // engine.io 6.6: the next ping is armed when the pong comes back; wait for none in flight, then disarm it.

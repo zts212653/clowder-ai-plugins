@@ -11,7 +11,12 @@ export interface Call {
 }
 
 /** One HTTPS request to the gateway. Certificate checks are off; the test compares the fingerprint instead, as the app does. */
-export function call(port: number, method: string, path: string, options: { key?: string; body?: unknown } = {}): Promise<Call> {
+export function call(
+  port: number,
+  method: string,
+  path: string,
+  options: { key?: string; body?: unknown; headers?: Record<string, string> } = {},
+): Promise<Call> {
   return new Promise((resolve, reject) => {
     const payload = options.body === undefined ? undefined : Buffer.from(JSON.stringify(options.body));
     const req = request(
@@ -23,6 +28,7 @@ export function call(port: number, method: string, path: string, options: { key?
         rejectUnauthorized: false,
         agent: false,
         headers: {
+          ...(options.headers ?? {}),
           ...(options.key ? { authorization: `Bearer ${options.key}` } : {}),
           ...(payload ? { 'content-type': 'application/json', 'content-length': payload.length } : {}),
         },

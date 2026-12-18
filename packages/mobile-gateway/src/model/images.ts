@@ -10,7 +10,7 @@
  *   uploads: `/uploads/<file>`).
  */
 
-import type { FileItem, ImageItem, MessageBlock } from './protocol.js';
+import type { FileItem, ImageItem, MessageBlock, WorkBlock, WorkMediaKind } from './protocol.js';
 
 /**
  * The words of a message of pictures alone: the host takes no message without words, so the gateway sends
@@ -26,13 +26,15 @@ const UPLOAD = /^\/uploads\/([A-Za-z0-9._-]+)$/;
 const WORKSPACE_RAW = /^\/api\/workspace\/file\/raw\?[^\x00-\x1f\x7f#]+$/;
 /** One version of a published work, its `work:` content ref encoded as the web encodes it. */
 const WORK_MEDIA = /^\/api\/content-publications\/work%3A[0-9a-f]{64}\/media\/[1-9][0-9]{0,15}$/;
-const WORK_REF = /^work:[0-9a-f]{64}$/;
+/** The host's cover image endpoint for a published work version. */
+const WORK_COVER = /^\/api\/works\/cover\/image\?[^\x00-\x1f\x7f#]+$/;
+export const WORK_REF = /^work:[0-9a-f]{64}$/;
 
 /** Whether `GET /v1/media` serves this host path. */
 export function isMediaPath(path: string): boolean {
   const upload = UPLOAD.exec(path);
   if (upload) return upload[1] !== '.' && upload[1] !== '..';
-  return WORKSPACE_RAW.test(path) || WORK_MEDIA.test(path);
+  return WORKSPACE_RAW.test(path) || WORK_MEDIA.test(path) || WORK_COVER.test(path);
 }
 
 /**
@@ -75,16 +77,48 @@ export function galleryImages(b: Readonly<Record<string, unknown>>): MessageBloc
   return images(items, text(b.title));
 }
 
-/** A work card's picture (a picture or video work's file); null for an HTML work or a card that is not one. */
-export function workImages(b: Readonly<Record<string, unknown>>): MessageBlock | null {
-  const meta = b.meta as { kind?: unknown; mediaType?: unknown; reference?: { contentRef?: unknown; ownerRevision?: unknown } | null } | undefined;
-  if (!meta || meta.kind !== 'work_reference' || meta.mediaType === 'text/html') return null;
+export function workMediaKindOf(mime: unknown, fallbackType?: unknown): WorkMediaKind {
+  const m = typeof mime === 'string' ? mime.trim().toLowerCase() : '';
+  if (m === 'text/html' || m.startsWith('text/html;')) return 'html';
+  if (m.startsWith('video/')) return 'video';
+  if (m.startsWith('image/')) return 'image';
+  const t = typeof fallbackType === 'string' ? fallbackType.trim().toLowerCase() : '';
+  if (t === 'widget' || t === 'html') return 'html';
+  if (t === 'video') return 'video';
+  return 'image';
+}
+
+/** A work card (`meta.kind === 'work_reference'`) mapped to a first-class tappable `work` block. */
+export function workBlock(b: Readonly<Record<string, unknown>>): WorkBlock | null {
+  const meta = b.meta as {
+    kind?: unknown;
+    mediaType?: unknown;
+    coverUrl?: unknown;
+    reference?: { contentRef?: unknown; ownerRevision?: unknown } | null;
+  } | undefined;
+  if (!meta || meta.kind !== 'work_reference') return null;
   const ref = meta.reference?.contentRef;
   const revision = meta.reference?.ownerRevision;
   if (typeof ref !== 'string' || !WORK_REF.test(ref) || !Number.isSafeInteger(revision) || (revision as number) < 1) return null;
-  const title = text(b.title);
-  const picture = item(`/api/content-publications/${encodeURIComponent(ref)}/media/${revision}`, title);
-  return picture ? images([picture], title) : null;
+  const mime = text(meta.mediaType);
+  const mediaKind = workMediaKindOf(mime);
+  const title = text(b.title) ?? '作品';
+  let coverSrc: string | undefined;
+  const explicitCover = text(meta.coverUrl) ?? text(b.coverUrl);
+  if (explicitCover && isMediaPath(explicitCover)) {
+    coverSrc = mediaSrc(explicitCover);
+  } else if (mediaKind === 'image') {
+    coverSrc = mediaSrc(`/api/content-publications/${encodeURIComponent(ref)}/media/${revision}`);
+  }
+  return {
+    kind: 'work',
+    contentRef: ref,
+    ownerRevision: revision as number,
+    title,
+    mediaKind,
+    ...(mime ? { mime } : {}),
+    ...(coverSrc ? { coverSrc } : {}),
+  };
 }
 
 /** The pictures attached to a message (`contentBlocks` images), as one block; null when none can be served. */

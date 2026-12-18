@@ -409,8 +409,16 @@ struct MessageContent: View {
                     .padding(.bottom, 6)
             }
             if !message.text.isEmpty { MarkdownView(text: message.text, fontSize: fontSize, onQuote: onQuote) }
+            let authorCat: CatRef? = message.author.catId.map {
+                CatRef(id: $0, name: message.author.name ?? $0, model: message.author.model, avatarUrl: "/v1/avatars/\($0)")
+            }
             ForEach(Array(message.blocks.enumerated()), id: \.offset) { _, block in
-                BlockView(block: block, onLink: onLink)
+                BlockView(
+                    block: block,
+                    conversationId: message.conversationId,
+                    authorCat: authorCat,
+                    onLink: onLink
+                )
             }
         }
     }
@@ -518,6 +526,7 @@ struct OtherCatFold: View {
     private static func blockTitle(_ block: MessageBlock) -> String {
         switch block {
         case .card(let card): card.title
+        case .work(let work): work.title
         case .images(let images): images.title ?? String(localized: "图片")
         case .files(let files): files.items.first?.name ?? String(localized: "文件")
         case .unsupported(let title): title ?? ""
@@ -528,7 +537,10 @@ struct OtherCatFold: View {
 // MARK: - Blocks
 
 struct BlockView: View {
+    @Environment(AppModel.self) private var app
     let block: MessageBlock
+    var conversationId: String? = nil
+    var authorCat: CatRef? = nil
     var onLink: (InAppLink) -> Void
     /// Lead presentation: the card's actions are choices that write the draft.
     var choices: CardView.Choices?
@@ -537,6 +549,19 @@ struct BlockView: View {
         switch block {
         case .card(let card):
             CardView(card: card, onLink: onLink, choices: choices)
+        case .work(let work):
+            WorkCardView(
+                title: work.title,
+                kind: work.mediaKind,
+                revision: work.ownerRevision,
+                coverSrc: work.coverSrc,
+                accessibilityId: "messageWork-\(work.contentRef)"
+            ) {
+                let threadTitle = conversationId.flatMap { id in
+                    app.knownConversation(id)?.title ?? app.store(for: id).conversation?.title
+                }
+                app.openWork(block: work, threadId: conversationId, threadTitle: threadTitle, cat: authorCat)
+            }
         case .images(let images):
             ImagesBlockView(images: images)
         case .files(let files):

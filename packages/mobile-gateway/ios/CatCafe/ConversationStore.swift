@@ -475,7 +475,8 @@ final class ConversationStore {
     /// so the gateway clears that draft.
     /// Sends the composer's text to the cats its line shows (`expectTo`): the gateway sends to exactly
     /// them, or sends nothing when the host would route it elsewhere now.
-    func sendComposer() {
+    @discardableResult
+    func sendComposer() -> Bool {
         let text = draftSync.text
         let outgoingImages = pictures.map(\.image)
         let outgoingFiles = files.map(\.file)
@@ -485,7 +486,7 @@ final class ConversationStore {
               files.count <= ComposerFile.maxCount,
               pictures.count + files.count <= ComposerFile.maxTotalAttachments,
               routingSettled
-        else { return }
+        else { return false }
         var expectTo: [String]?
         if case .ready(let preview)? = routing, routedText == text, !preview.targets.isEmpty {
             expectTo = preview.targets.map(\.catId)
@@ -499,13 +500,13 @@ final class ConversationStore {
             expectTo: expectTo
         ) else {
             toast = String(localized: "这条附件总大小超过单次发送上限（60 MB），先去掉部分附件再发")
-            return
+            return false
         }
         // Into the outbox (on disk) first, then out of the composer: never without a copy kept. When the outbox
         // cannot be written nothing is sent, and the composer keeps it all.
         guard send(text, images: outgoingImages, files: outgoingFiles, quote: outgoingQuote,
                    draftRevision: draftSync.revision, expectTo: expectTo)
-        else { return }
+        else { return false }
         draftSaveTask?.cancel()
         replacedDraft = nil
         _ = draftSync.sent()
@@ -516,6 +517,7 @@ final class ConversationStore {
         persistFiles()
         // Pictures/files/quote alone leave the text as it was, so nothing else clears the line above an empty composer.
         refreshRouting(after: .zero)
+        return true
     }
 
     /// Adopts follow-up draft text and attachments typed while a brand-new conversation was being created,
@@ -860,6 +862,24 @@ final class ConversationStore {
         guard !previous.hasPrefix(reply) else { return } // asked about twice
         let rest = previous.trimmingCharacters(in: .whitespacesAndNewlines)
         draftSync.edit(rest.isEmpty ? reply : reply + rest)
+        replacedDraft = nil
+        persistPendingDraft()
+        draftSaveTask?.cancel()
+        startDraftSave()
+    }
+
+    /// Inserts a selected excerpt from an HTML work into the composer draft (preserving any existing words).
+    func insertWorkQuote(workTitle: String, revision: Int, excerpt: String) {
+        let collapsed = excerpt
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        guard !collapsed.isEmpty else { return }
+        let block = "> 「\(workTitle) · 第 \(revision) 版」\(collapsed)\n\n"
+        let previous = draftSync.text
+        guard !previous.hasPrefix(block) else { return }
+        let rest = previous.trimmingCharacters(in: .whitespacesAndNewlines)
+        draftSync.edit(rest.isEmpty ? block : block + rest)
         replacedDraft = nil
         persistPendingDraft()
         draftSaveTask?.cancel()

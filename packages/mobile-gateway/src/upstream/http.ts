@@ -1,4 +1,4 @@
-import { Agent, request as httpRequest, type IncomingHttpHeaders } from 'node:http';
+import { Agent, request as httpRequest, type IncomingHttpHeaders, type IncomingMessage } from 'node:http';
 
 export interface UpstreamSession {
   /** `name=value` for the Cookie header. */
@@ -216,7 +216,7 @@ export class UpstreamClient {
   }
 
   /** Like json() but returns non-2xx responses instead of throwing (for endpoints whose 409/429 we map). */
-  send(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<{ status: number; body: unknown }> {
+  send(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<{ status: number; body: unknown }> {
     return this.#call(method, path, jsonPayload(body));
   }
 
@@ -232,6 +232,62 @@ export class UpstreamClient {
    */
   fetchFile(path: string, init: { accept: string; maxBytes: number; wantBody?: RawInit['wantBody'] }): Promise<RawResponse> {
     return this.#authed('GET', path, { headers: { accept: init.accept }, maxBytes: init.maxBytes, ...(init.wantBody ? { wantBody: init.wantBody } : {}) });
+  }
+
+  /**
+   * Opens a streaming GET response with the owner session (and one 401 re-session retry before headers
+   * are handed back). Supports optional `Range` forwarding for progressive video/media playback without
+   * buffering whole files in gateway RAM. Caller must pipe or call `close()`.
+   */
+  async openStream(
+    path: string,
+    init: { headers?: Record<string, string>; signal?: AbortSignal } = {},
+    retry = true,
+  ): Promise<{ status: number; headers: IncomingHttpHeaders; stream: IncomingMessage; close: () => void }> {
+    const session = await this.session();
+    const url = new URL(path, this.#base);
+    return new Promise((resolve, reject) => {
+      const req = httpRequest(
+        url,
+        {
+          method: 'GET',
+          agent: this.#agent,
+          headers: { ...(init.headers ?? {}), cookie: session.cookie },
+          timeout: this.#timeoutMs,
+        },
+        (res) => {
+          const status = res.statusCode ?? 0;
+          if (status === 401 && retry) {
+            res.resume();
+            this.session(true)
+              .then(() => this.openStream(path, init, false))
+              .then(resolve, reject);
+            return;
+          }
+          resolve({
+            status,
+            headers: res.headers,
+            stream: res,
+            close: () => {
+              res.destroy();
+              req.destroy();
+            },
+          });
+        },
+      );
+      const onAbort = () => req.destroy(new Error('stream aborted'));
+      if (init.signal) {
+        if (init.signal.aborted) {
+          onAbort();
+          return;
+        }
+        init.signal.addEventListener('abort', onAbort, { once: true });
+        req.on('close', () => init.signal?.removeEventListener('abort', onAbort));
+      }
+      req.on('timeout', () => req.destroy(new Error(`upstream GET ${url.pathname} timed out`)));
+      req.on('error', reject);
+      req.end();
+    });
   }
 }
 
