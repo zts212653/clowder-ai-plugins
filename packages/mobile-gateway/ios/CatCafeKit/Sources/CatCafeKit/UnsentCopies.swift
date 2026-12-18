@@ -123,7 +123,7 @@ public struct UnsentCopies<Message: Codable & Equatable & Sendable>: Sendable {
         guard all != savedOutbox else { return record(.outbox, true) }
         let previousOutbox = savedOutbox
         let key = LocalKeys.outbox(conversationId)
-        let hasPendingNewDraft = HandoffReceipts.hasActivePendingCreations(in: disk)
+        let hasPendingNewDraft = HandoffIndex.exists(in: disk)
         let retiredIds = hasPendingNewDraft ? Self.extractClientIds(from: previousOutbox) : []
         // Record matching retired outbox clientIds BEFORE deleting the outbox file so a crash between
         // the two operations can never lose proof that an already-confirmed first message was delivered.

@@ -1,10 +1,82 @@
 import Foundation
 
+/// Tiny metadata-only index of active `pendingCreations` (request IDs, first-message client IDs,
+/// optional destination conversation IDs, and boolean follow-up presence flags — NEVER draft text or
+/// attachment bytes). Kept on disk ONLY while `pendingCreations` is non-empty so ordinary chats
+/// never read or decode a potentially multi-megabyte `new-conversation-draft` while typing.
+public struct HandoffIndex: Codable, Equatable, Sendable {
+    public struct Entry: Codable, Equatable, Sendable {
+        public var requestId: String
+        public var firstMessageClientId: String
+        public var conversationId: String?
+        public var hasFollowUpText: Bool
+        public var hasFollowUpFiles: Bool
+        public var hasFollowUpPictures: Bool
+
+        public init(
+            requestId: String,
+            firstMessageClientId: String,
+            conversationId: String? = nil,
+            hasFollowUpText: Bool = false,
+            hasFollowUpFiles: Bool = false,
+            hasFollowUpPictures: Bool = false
+        ) {
+            self.requestId = requestId
+            self.firstMessageClientId = firstMessageClientId.lowercased()
+            self.conversationId = conversationId
+            self.hasFollowUpText = hasFollowUpText
+            self.hasFollowUpFiles = hasFollowUpFiles
+            self.hasFollowUpPictures = hasFollowUpPictures
+        }
+    }
+
+    public var entries: [Entry]
+
+    public init(entries: [Entry] = []) {
+        self.entries = entries
+    }
+
+    /// Fast `lstat`-only check (0 bytes read). Returns `false` whenever 0 creations are pending.
+    public static func exists(in disk: DiskStore) -> Bool {
+        disk.presence(key: LocalKeys.handoffIndex) == .present
+    }
+
+    public static func load(in disk: DiskStore) -> HandoffIndex {
+        guard exists(in: disk) else { return HandoffIndex() }
+        return disk.read(HandoffIndex.self, key: LocalKeys.handoffIndex) ?? HandoffIndex()
+    }
+
+    @discardableResult
+    public static func write(from pendingCreations: [NewConversationDraft.PendingCreation], in disk: DiskStore) -> Bool {
+        guard !pendingCreations.isEmpty else {
+            prune(in: disk)
+            return true
+        }
+        let entries = pendingCreations.map { pending in
+            Entry(
+                requestId: pending.requestId,
+                firstMessageClientId: pending.firstMessageClientId,
+                conversationId: pending.createdConversationId,
+                hasFollowUpText: !pending.followUp.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                hasFollowUpFiles: !pending.followUp.files.isEmpty,
+                hasFollowUpPictures: !pending.followUp.pictures.isEmpty
+            )
+        }
+        return disk.write(HandoffIndex(entries: entries), key: LocalKeys.handoffIndex)
+    }
+
+    public static func prune(in disk: DiskStore) {
+        if disk.presence(key: LocalKeys.handoffIndex) != .absent {
+            _ = disk.remove(key: LocalKeys.handoffIndex)
+        }
+    }
+}
+
 /// Minimal monotonic handoff completion receipts stored separately from `new-conversation-draft`
 /// and mutable `outbox-*` / `draft-pending-*` / `files-*` / `pictures-*` files.
 /// Stores ONLY matching creation/message IDs for active `pendingCreations` — NEVER arbitrary
-/// draft text or attachment histories from unrelated conversations, and writes 0 bytes whenever
-/// no creation handoff is pending.
+/// draft text or attachment histories from unrelated conversations, and performs 0 reads of
+/// `new-conversation-draft` whenever no creation handoff targets the edited conversation.
 public struct HandoffReceipts: Codable, Equatable, Sendable {
     /// Stable lowercase `firstMessageClientId` -> destination `conversationId` once enqueued or confirmed.
     public var enqueuedClientIds: [String: String]
@@ -32,33 +104,36 @@ public struct HandoffReceipts: Codable, Equatable, Sendable {
     }
 
     public static func load(in disk: DiskStore) -> HandoffReceipts {
-        disk.read(HandoffReceipts.self, key: LocalKeys.handoffReceipts) ?? HandoffReceipts()
+        guard disk.presence(key: LocalKeys.handoffReceipts) == .present else { return HandoffReceipts() }
+        return disk.read(HandoffReceipts.self, key: LocalKeys.handoffReceipts) ?? HandoffReceipts()
     }
 
-    /// Active `pendingCreations` currently recorded in `new-conversation-draft` (empty when absent or standalone only).
-    private static func activePendingCreations(in disk: DiskStore) -> [NewConversationDraft.PendingCreation] {
-        guard disk.presence(key: LocalKeys.newConversationDraft) == .present,
-              let draft = disk.read(NewConversationDraft.self, key: LocalKeys.newConversationDraft),
-              !draft.pendingCreations.isEmpty
-        else { return [] }
-        return draft.pendingCreations
-    }
-
-    /// True only when `new-conversation-draft` currently holds at least one unfinished `PendingCreation`.
-    public static func hasActivePendingCreations(in disk: DiskStore) -> Bool {
-        !activePendingCreations(in: disk).isEmpty
-    }
-
-    /// Pending creations targeting `conversationId` (either by `createdConversationId` or `enqueuedClientIds`).
-    private static func pendingCreations(targeting conversationId: String, in disk: DiskStore) -> [NewConversationDraft.PendingCreation] {
-        let active = activePendingCreations(in: disk)
-        guard !active.isEmpty else { return [] }
-        let receipts = load(in: disk)
-        return active.filter { pending in
-            if pending.createdConversationId == conversationId { return true }
-            if receipts.enqueuedClientIds[pending.firstMessageClientId.lowercased()] == conversationId { return true }
-            return false
+    /// Lightweight filter using ONLY `HandoffIndex` + `HandoffReceipts` (0 bytes read from `new-conversation-draft`).
+    private static func candidateRequestIds(
+        targeting conversationId: String,
+        in disk: DiskStore,
+        receipts: HandoffReceipts,
+        where predicate: (HandoffIndex.Entry) -> Bool
+    ) -> Set<String> {
+        let index = HandoffIndex.load(in: disk)
+        guard !index.entries.isEmpty else { return [] }
+        var matched = Set<String>()
+        for entry in index.entries where predicate(entry) {
+            guard !receipts.adoptedRequestIds.contains(entry.requestId) else { continue }
+            let targetsChat = entry.conversationId == conversationId
+                || receipts.enqueuedClientIds[entry.firstMessageClientId] == conversationId
+            if targetsChat { matched.insert(entry.requestId) }
         }
+        return matched
+    }
+
+    /// Reads `new-conversation-draft` ONLY for already-matched active handoff request IDs.
+    private static func loadPendingCreations(matching requestIds: Set<String>, in disk: DiskStore) -> [NewConversationDraft.PendingCreation] {
+        guard !requestIds.isEmpty,
+              disk.presence(key: LocalKeys.newConversationDraft) == .present,
+              let draft = disk.read(NewConversationDraft.self, key: LocalKeys.newConversationDraft)
+        else { return [] }
+        return draft.pendingCreations.filter { requestIds.contains($0.requestId) }
     }
 
     /// Records `enqueuedClientIds` directly (used by `NewConversationCopies.markFirstMessageEnqueued`).
@@ -76,12 +151,13 @@ public struct HandoffReceipts: Codable, Equatable, Sendable {
         return disk.write(receipts, key: LocalKeys.handoffReceipts)
     }
 
-    /// Scoped hook for `UnsentCopies.saveOutbox`: writes ONLY clientIds matching an active `PendingCreation`.
-    /// Produces 0 disk writes when no creation is pending or when editing an unrelated conversation.
+    /// Scoped hook for `UnsentCopies.saveOutbox`: checks ONLY lightweight `HandoffIndex` (never reads
+    /// `new-conversation-draft`) and writes ONLY clientIds matching an active `PendingCreation`.
     public static func recordMatchingOutboxClientIds(_ clientIds: [String], conversationId: String, in disk: DiskStore) {
-        let active = activePendingCreations(in: disk)
-        guard !active.isEmpty else { return }
-        let pendingIds = Set(active.map { $0.firstMessageClientId.lowercased() })
+        guard HandoffIndex.exists(in: disk) else { return }
+        let index = HandoffIndex.load(in: disk)
+        guard !index.entries.isEmpty else { return }
+        let pendingIds = Set(index.entries.map(\.firstMessageClientId))
         let matched = clientIds.map { $0.lowercased() }.filter { pendingIds.contains($0) }
         guard !matched.isEmpty else { return }
         _ = recordEnqueuedClientIds(matched, conversationId: conversationId, in: disk)
@@ -95,19 +171,24 @@ public struct HandoffReceipts: Codable, Equatable, Sendable {
         return disk.write(receipts, key: LocalKeys.handoffReceipts)
     }
 
-    /// Scoped hook for `UnsentCopies.saveDraft`: marks `retiredDraftRequestIds` ONLY for a pending creation
-    /// targeting `conversationId` whose follow-up text was previously saved and is now edited/cleared.
-    /// Stores only the creation's `requestId` (never the draft text) and writes 0 bytes for unrelated chats.
+    /// Scoped hook for `UnsentCopies.saveDraft`: fast-paths via `HandoffIndex` (0 bytes read from
+    /// `new-conversation-draft` when 0 creations are pending or when editing any unrelated conversation).
     public static func recordMatchingRetiredDraft(_ previousText: String, conversationId: String, in disk: DiskStore) {
+        guard HandoffIndex.exists(in: disk) else { return }
         let trimmedPrev = previousText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedPrev.isEmpty else { return }
-        let matched = pendingCreations(targeting: conversationId, in: disk).filter { pending in
+        var receipts = load(in: disk)
+        let alreadyRetired = receipts.retiredDraftRequestIds
+        let candidates = candidateRequestIds(targeting: conversationId, in: disk, receipts: receipts) {
+            $0.hasFollowUpText && !alreadyRetired.contains($0.requestId)
+        }
+        guard !candidates.isEmpty else { return }
+        let matched = loadPendingCreations(matching: candidates, in: disk).filter { pending in
             let follow = pending.followUp.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !follow.isEmpty else { return false }
             return previousText == pending.followUp.text || trimmedPrev == follow || previousText.contains(follow)
         }
         guard !matched.isEmpty else { return }
-        var receipts = load(in: disk)
         var changed = false
         for pending in matched {
             if receipts.retiredDraftRequestIds.insert(pending.requestId).inserted { changed = true }
@@ -116,15 +197,20 @@ public struct HandoffReceipts: Codable, Equatable, Sendable {
         _ = disk.write(receipts, key: LocalKeys.handoffReceipts)
     }
 
-    /// Scoped hook for `UnsentCopies.saveFiles`: marks `retiredFilesRequestIds` ONLY for a pending creation
-    /// targeting `conversationId` whose follow-up files were removed. Writes 0 bytes for unrelated chats.
+    /// Scoped hook for `UnsentCopies.saveFiles`: fast-paths via `HandoffIndex` (0 bytes read from
+    /// `new-conversation-draft` for unrelated chats or when 0 creations are pending).
     public static func recordMatchingRetiredFiles(_ removed: [OutgoingFile], conversationId: String, in disk: DiskStore) {
-        guard !removed.isEmpty else { return }
-        let matched = pendingCreations(targeting: conversationId, in: disk).filter { pending in
+        guard !removed.isEmpty, HandoffIndex.exists(in: disk) else { return }
+        var receipts = load(in: disk)
+        let alreadyRetired = receipts.retiredFilesRequestIds
+        let candidates = candidateRequestIds(targeting: conversationId, in: disk, receipts: receipts) {
+            $0.hasFollowUpFiles && !alreadyRetired.contains($0.requestId)
+        }
+        guard !candidates.isEmpty else { return }
+        let matched = loadPendingCreations(matching: candidates, in: disk).filter { pending in
             !pending.followUp.files.isEmpty && pending.followUp.files.contains(where: { removed.contains($0) })
         }
         guard !matched.isEmpty else { return }
-        var receipts = load(in: disk)
         var changed = false
         for pending in matched {
             if receipts.retiredFilesRequestIds.insert(pending.requestId).inserted { changed = true }
@@ -133,15 +219,20 @@ public struct HandoffReceipts: Codable, Equatable, Sendable {
         _ = disk.write(receipts, key: LocalKeys.handoffReceipts)
     }
 
-    /// Scoped hook for `UnsentCopies.savePictures`: marks `retiredPicturesRequestIds` ONLY for a pending creation
-    /// targeting `conversationId` whose follow-up pictures were removed. Writes 0 bytes for unrelated chats.
+    /// Scoped hook for `UnsentCopies.savePictures`: fast-paths via `HandoffIndex` (0 bytes read from
+    /// `new-conversation-draft` for unrelated chats or when 0 creations are pending).
     public static func recordMatchingRetiredPictures(_ removed: [OutgoingImage], conversationId: String, in disk: DiskStore) {
-        guard !removed.isEmpty else { return }
-        let matched = pendingCreations(targeting: conversationId, in: disk).filter { pending in
+        guard !removed.isEmpty, HandoffIndex.exists(in: disk) else { return }
+        var receipts = load(in: disk)
+        let alreadyRetired = receipts.retiredPicturesRequestIds
+        let candidates = candidateRequestIds(targeting: conversationId, in: disk, receipts: receipts) {
+            $0.hasFollowUpPictures && !alreadyRetired.contains($0.requestId)
+        }
+        guard !candidates.isEmpty else { return }
+        let matched = loadPendingCreations(matching: candidates, in: disk).filter { pending in
             !pending.followUp.pictures.isEmpty && pending.followUp.pictures.contains(where: { removed.contains($0) })
         }
         guard !matched.isEmpty else { return }
-        var receipts = load(in: disk)
         var changed = false
         for pending in matched {
             if receipts.retiredPicturesRequestIds.insert(pending.requestId).inserted { changed = true }
@@ -152,7 +243,9 @@ public struct HandoffReceipts: Codable, Equatable, Sendable {
 
     /// Removes the receipt file once `new-conversation-draft` no longer holds any `pendingCreations`.
     public static func prune(in disk: DiskStore) {
-        _ = disk.remove(key: LocalKeys.handoffReceipts)
+        if disk.presence(key: LocalKeys.handoffReceipts) != .absent {
+            _ = disk.remove(key: LocalKeys.handoffReceipts)
+        }
     }
 }
 
@@ -578,7 +671,11 @@ public struct NewConversationCopies: Sendable {
         next.files = picked.files
         next.createClientId = picked.createClientId
         next.firstMessageClientId = picked.firstMessageClientId
-        guard save(next) else { return nil }
+        let before = (screen, failing)
+        guard save(next) else {
+            (screen, failing) = before
+            return nil
+        }
         activeEditorSessionId = newSessionId
         lastEditorSessionId = newSessionId
         return newSessionId
@@ -589,7 +686,12 @@ public struct NewConversationCopies: Sendable {
         guard let index = screen.savedDrafts.firstIndex(where: { $0.id == id }) else { return true }
         var next = screen
         next.savedDrafts.remove(at: index)
-        return save(next)
+        let before = (screen, failing)
+        guard save(next) else {
+            (screen, failing) = before
+            return false
+        }
+        return true
     }
 
     // MARK: Creation & Durable Handoff
@@ -726,18 +828,34 @@ public struct NewConversationCopies: Sendable {
     @discardableResult
     public mutating func save(_ draft: NewConversationDraft) -> Bool {
         let normalized: NewConversationDraft? = draft.isEmpty ? nil : draft
+        let hasPending = !draft.pendingCreations.isEmpty
         screen = draft
         guard !unreadable else {
             failing = normalized != nil
             return !failing
         }
-        guard normalized != saved else {
+        guard normalized != saved || (hasPending && !HandoffIndex.exists(in: disk)) else {
+            if !hasPending {
+                HandoffIndex.prune(in: disk)
+            }
             failing = false
             return true
         }
+        if hasPending {
+            guard HandoffIndex.write(from: draft.pendingCreations, in: disk) else {
+                failing = true
+                return false
+            }
+        }
         let key = LocalKeys.newConversationDraft
         let written = normalized.map { disk.write($0, key: key) } ?? disk.remove(key: key)
-        if written { saved = normalized }
+        if written {
+            saved = normalized
+            if !hasPending {
+                HandoffIndex.prune(in: disk)
+                HandoffReceipts.prune(in: disk)
+            }
+        }
         failing = !written
         return written
     }
@@ -748,6 +866,7 @@ public struct NewConversationCopies: Sendable {
         _ = reconcilePendingHandoffs()
         if failing { _ = save(screen) }
         if !failing && screen.pendingCreations.isEmpty {
+            HandoffIndex.prune(in: disk)
             HandoffReceipts.prune(in: disk)
         }
         return allSaved
@@ -792,7 +911,10 @@ public struct NewConversationCopies: Sendable {
 
     private mutating func reconcileOnLaunch() {
         guard !screen.pendingCreations.isEmpty else {
-            if !unreadable && !failing { HandoffReceipts.prune(in: disk) }
+            if !unreadable && !failing {
+                HandoffIndex.prune(in: disk)
+                HandoffReceipts.prune(in: disk)
+            }
             return
         }
         let receipts = HandoffReceipts.load(in: disk)

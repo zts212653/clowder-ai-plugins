@@ -471,7 +471,7 @@ final class AppModel {
     func discardNewConversationSavedDraft(id: String, originFolder: URL) -> Bool {
         guard isCurrentNewConversationFolder(originFolder) else { return true }
         let ok = newConversationCopies.discardSavedDraft(id: id)
-        newConversationVersion += 1
+        if ok { newConversationVersion += 1 }
         return ok
     }
 

@@ -15,6 +15,10 @@ public enum LocalKeys {
     public static func files(_ conversationId: String) -> String { "files-\(conversationId)" }
     /// Unsent draft, attachments and pending creation state on the New Conversation screen.
     public static let newConversationDraft = "new-conversation-draft"
+    /// Lightweight index of active `pendingCreations` (IDs + target conversation + follow-up flags only;
+    /// zero draft text or attachment bytes). Absent whenever 0 creations are in flight so ordinary chats
+    /// never read or decode `new-conversation-draft` while typing.
+    public static let handoffIndex = "new-conversation-pending-index"
     /// Monotonic handoff completion receipts (outbox enqueue/retire & follow-up adoption/edit), kept
     /// across pairing close (`isUnsent == true`) but omitted from read-only earlier-pairing display.
     public static let handoffReceipts = "new-conversation-receipts"

@@ -214,6 +214,8 @@ struct NewConversationView: View {
                                 sessionId = nextSession
                                 syncFromStore()
                                 refreshRouting(after: .zero)
+                            } else if app.newConversationSavedDrafts.contains(where: { $0.id == item.id }) {
+                                errorToast = "手机存储写不进去，这次没能载入暂存草稿。空出一些空间后再试"
                             }
                         }
                         .font(.system(size: 12.5, weight: .medium))
@@ -224,7 +226,9 @@ struct NewConversationView: View {
                     }
                     Button {
                         guard let folder = originFolder else { return }
-                        _ = app.discardNewConversationSavedDraft(id: item.id, originFolder: folder)
+                        if !app.discardNewConversationSavedDraft(id: item.id, originFolder: folder) {
+                            errorToast = "手机存储写不进去，暂时没能删除这条暂存草稿。空出一些空间后再试"
+                        }
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 11, weight: .semibold))
