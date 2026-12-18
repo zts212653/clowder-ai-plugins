@@ -1,40 +1,67 @@
-import CryptoKit
 import Foundation
 
-/// Immutable / monotonic handoff completion receipts stored separately from `new-conversation-draft`
+/// Minimal monotonic handoff completion receipts stored separately from `new-conversation-draft`
 /// and mutable `outbox-*` / `draft-pending-*` / `files-*` / `pictures-*` files.
-/// Ensures recovery after disk-write or cleanup failures never resurrects or re-sends already-confirmed
-/// first messages and never resurrects follow-up drafts/attachments the owner already edited or removed.
+/// Stores ONLY matching creation/message IDs for active `pendingCreations` — NEVER arbitrary
+/// draft text or attachment histories from unrelated conversations, and writes 0 bytes whenever
+/// no creation handoff is pending.
 public struct HandoffReceipts: Codable, Equatable, Sendable {
     /// Stable lowercase `firstMessageClientId` -> destination `conversationId` once enqueued or confirmed.
     public var enqueuedClientIds: [String: String]
     /// Creation `requestId`s whose follow-up draft was explicitly confirmed adopted into destination.
     public var adoptedRequestIds: Set<String>
-    /// Draft texts previously saved on disk in `conversationId` that were later edited or cleared.
-    public var retiredDrafts: [String: Set<String>]
-    /// Content fingerprints of files previously saved on disk in `conversationId` that were later removed.
-    public var retiredFiles: [String: Set<String>]
-    /// Content fingerprints of pictures previously saved on disk in `conversationId` that were later removed.
-    public var retiredPictures: [String: Set<String>]
+    /// Creation `requestId`s whose adopted follow-up text was subsequently edited or cleared in destination.
+    public var retiredDraftRequestIds: Set<String>
+    /// Creation `requestId`s whose adopted follow-up files were subsequently removed in destination.
+    public var retiredFilesRequestIds: Set<String>
+    /// Creation `requestId`s whose adopted follow-up pictures were subsequently removed in destination.
+    public var retiredPicturesRequestIds: Set<String>
 
     public init(
         enqueuedClientIds: [String: String] = [:],
         adoptedRequestIds: Set<String> = [],
-        retiredDrafts: [String: Set<String>] = [:],
-        retiredFiles: [String: Set<String>] = [:],
-        retiredPictures: [String: Set<String>] = [:]
+        retiredDraftRequestIds: Set<String> = [],
+        retiredFilesRequestIds: Set<String> = [],
+        retiredPicturesRequestIds: Set<String> = []
     ) {
         self.enqueuedClientIds = enqueuedClientIds
         self.adoptedRequestIds = adoptedRequestIds
-        self.retiredDrafts = retiredDrafts
-        self.retiredFiles = retiredFiles
-        self.retiredPictures = retiredPictures
+        self.retiredDraftRequestIds = retiredDraftRequestIds
+        self.retiredFilesRequestIds = retiredFilesRequestIds
+        self.retiredPicturesRequestIds = retiredPicturesRequestIds
     }
 
     public static func load(in disk: DiskStore) -> HandoffReceipts {
         disk.read(HandoffReceipts.self, key: LocalKeys.handoffReceipts) ?? HandoffReceipts()
     }
 
+    /// Active `pendingCreations` currently recorded in `new-conversation-draft` (empty when absent or standalone only).
+    private static func activePendingCreations(in disk: DiskStore) -> [NewConversationDraft.PendingCreation] {
+        guard disk.presence(key: LocalKeys.newConversationDraft) == .present,
+              let draft = disk.read(NewConversationDraft.self, key: LocalKeys.newConversationDraft),
+              !draft.pendingCreations.isEmpty
+        else { return [] }
+        return draft.pendingCreations
+    }
+
+    /// True only when `new-conversation-draft` currently holds at least one unfinished `PendingCreation`.
+    public static func hasActivePendingCreations(in disk: DiskStore) -> Bool {
+        !activePendingCreations(in: disk).isEmpty
+    }
+
+    /// Pending creations targeting `conversationId` (either by `createdConversationId` or `enqueuedClientIds`).
+    private static func pendingCreations(targeting conversationId: String, in disk: DiskStore) -> [NewConversationDraft.PendingCreation] {
+        let active = activePendingCreations(in: disk)
+        guard !active.isEmpty else { return [] }
+        let receipts = load(in: disk)
+        return active.filter { pending in
+            if pending.createdConversationId == conversationId { return true }
+            if receipts.enqueuedClientIds[pending.firstMessageClientId.lowercased()] == conversationId { return true }
+            return false
+        }
+    }
+
+    /// Records `enqueuedClientIds` directly (used by `NewConversationCopies.markFirstMessageEnqueued`).
     @discardableResult
     public static func recordEnqueuedClientIds(_ clientIds: [String], conversationId: String, in disk: DiskStore) -> Bool {
         let normalized = clientIds.map { $0.lowercased() }.filter { !$0.isEmpty }
@@ -49,6 +76,17 @@ public struct HandoffReceipts: Codable, Equatable, Sendable {
         return disk.write(receipts, key: LocalKeys.handoffReceipts)
     }
 
+    /// Scoped hook for `UnsentCopies.saveOutbox`: writes ONLY clientIds matching an active `PendingCreation`.
+    /// Produces 0 disk writes when no creation is pending or when editing an unrelated conversation.
+    public static func recordMatchingOutboxClientIds(_ clientIds: [String], conversationId: String, in disk: DiskStore) {
+        let active = activePendingCreations(in: disk)
+        guard !active.isEmpty else { return }
+        let pendingIds = Set(active.map { $0.firstMessageClientId.lowercased() })
+        let matched = clientIds.map { $0.lowercased() }.filter { pendingIds.contains($0) }
+        guard !matched.isEmpty else { return }
+        _ = recordEnqueuedClientIds(matched, conversationId: conversationId, in: disk)
+    }
+
     @discardableResult
     public static func recordFollowUpAdopted(requestId: String, in disk: DiskStore) -> Bool {
         guard !requestId.isEmpty else { return true }
@@ -57,60 +95,64 @@ public struct HandoffReceipts: Codable, Equatable, Sendable {
         return disk.write(receipts, key: LocalKeys.handoffReceipts)
     }
 
-    @discardableResult
-    public static func recordRetiredDraft(_ text: String, conversationId: String, in disk: DiskStore) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return true }
+    /// Scoped hook for `UnsentCopies.saveDraft`: marks `retiredDraftRequestIds` ONLY for a pending creation
+    /// targeting `conversationId` whose follow-up text was previously saved and is now edited/cleared.
+    /// Stores only the creation's `requestId` (never the draft text) and writes 0 bytes for unrelated chats.
+    public static func recordMatchingRetiredDraft(_ previousText: String, conversationId: String, in disk: DiskStore) {
+        let trimmedPrev = previousText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedPrev.isEmpty else { return }
+        let matched = pendingCreations(targeting: conversationId, in: disk).filter { pending in
+            let follow = pending.followUp.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !follow.isEmpty else { return false }
+            return previousText == pending.followUp.text || trimmedPrev == follow || previousText.contains(follow)
+        }
+        guard !matched.isEmpty else { return }
         var receipts = load(in: disk)
-        var set = receipts.retiredDrafts[conversationId] ?? []
-        let a = set.insert(text).inserted
-        let b = set.insert(trimmed).inserted
-        guard a || b else { return true }
-        receipts.retiredDrafts[conversationId] = set
-        return disk.write(receipts, key: LocalKeys.handoffReceipts)
+        var changed = false
+        for pending in matched {
+            if receipts.retiredDraftRequestIds.insert(pending.requestId).inserted { changed = true }
+        }
+        guard changed else { return }
+        _ = disk.write(receipts, key: LocalKeys.handoffReceipts)
     }
 
-    @discardableResult
-    public static func recordRetiredFiles(_ files: [OutgoingFile], conversationId: String, in disk: DiskStore) -> Bool {
-        guard !files.isEmpty else { return true }
-        var receipts = load(in: disk)
-        var set = receipts.retiredFiles[conversationId] ?? []
-        var changed = false
-        for f in files {
-            if set.insert(fileFingerprint(f)).inserted { changed = true }
+    /// Scoped hook for `UnsentCopies.saveFiles`: marks `retiredFilesRequestIds` ONLY for a pending creation
+    /// targeting `conversationId` whose follow-up files were removed. Writes 0 bytes for unrelated chats.
+    public static func recordMatchingRetiredFiles(_ removed: [OutgoingFile], conversationId: String, in disk: DiskStore) {
+        guard !removed.isEmpty else { return }
+        let matched = pendingCreations(targeting: conversationId, in: disk).filter { pending in
+            !pending.followUp.files.isEmpty && pending.followUp.files.contains(where: { removed.contains($0) })
         }
-        guard changed else { return true }
-        receipts.retiredFiles[conversationId] = set
-        return disk.write(receipts, key: LocalKeys.handoffReceipts)
+        guard !matched.isEmpty else { return }
+        var receipts = load(in: disk)
+        var changed = false
+        for pending in matched {
+            if receipts.retiredFilesRequestIds.insert(pending.requestId).inserted { changed = true }
+        }
+        guard changed else { return }
+        _ = disk.write(receipts, key: LocalKeys.handoffReceipts)
     }
 
-    @discardableResult
-    public static func recordRetiredPictures(_ pictures: [OutgoingImage], conversationId: String, in disk: DiskStore) -> Bool {
-        guard !pictures.isEmpty else { return true }
-        var receipts = load(in: disk)
-        var set = receipts.retiredPictures[conversationId] ?? []
-        var changed = false
-        for p in pictures {
-            if set.insert(pictureFingerprint(p)).inserted { changed = true }
+    /// Scoped hook for `UnsentCopies.savePictures`: marks `retiredPicturesRequestIds` ONLY for a pending creation
+    /// targeting `conversationId` whose follow-up pictures were removed. Writes 0 bytes for unrelated chats.
+    public static func recordMatchingRetiredPictures(_ removed: [OutgoingImage], conversationId: String, in disk: DiskStore) {
+        guard !removed.isEmpty else { return }
+        let matched = pendingCreations(targeting: conversationId, in: disk).filter { pending in
+            !pending.followUp.pictures.isEmpty && pending.followUp.pictures.contains(where: { removed.contains($0) })
         }
-        guard changed else { return true }
-        receipts.retiredPictures[conversationId] = set
-        return disk.write(receipts, key: LocalKeys.handoffReceipts)
+        guard !matched.isEmpty else { return }
+        var receipts = load(in: disk)
+        var changed = false
+        for pending in matched {
+            if receipts.retiredPicturesRequestIds.insert(pending.requestId).inserted { changed = true }
+        }
+        guard changed else { return }
+        _ = disk.write(receipts, key: LocalKeys.handoffReceipts)
     }
 
     /// Removes the receipt file once `new-conversation-draft` no longer holds any `pendingCreations`.
     public static func prune(in disk: DiskStore) {
         _ = disk.remove(key: LocalKeys.handoffReceipts)
-    }
-
-    public static func fileFingerprint(_ file: OutgoingFile) -> String {
-        let digest = SHA256.hash(data: file.data).map { String(format: "%02x", $0) }.joined()
-        return "\(file.name)|\(file.type ?? "")|\(file.data.count)|\(digest)"
-    }
-
-    public static func pictureFingerprint(_ picture: OutgoingImage) -> String {
-        let digest = SHA256.hash(data: picture.data).map { String(format: "%02x", $0) }.joined()
-        return "\(picture.type)|\(picture.data.count)|\(digest)"
     }
 }
 
@@ -191,27 +233,18 @@ public struct NewConversationDraft: Codable, Equatable, Sendable {
     /// session identifiers so a reopened New Conversation screen has independent draft state and
     /// late responses never steal or collide with another screen's edits.
     public struct PendingCreation: Codable, Equatable, Sendable {
-        /// Unique identifier for this creation attempt.
         public var requestId: String
-        /// Idempotency key sent to `POST /v1/conversations`.
         public var createClientId: String
-        /// Stable lowercase clientId for the first message enqueued into the created conversation.
         public var firstMessageClientId: String
-        /// Editor session currently attached to this creation (`nil` once the screen disappears or after restart).
         public var editorSessionId: String?
-        /// Immutable originating editor session id so delayed media callbacks still find this creation.
         public var originSessionId: String?
-        /// Frozen batch 1 payload.
         public var text: String
         public var pictures: [OutgoingImage]
         public var files: [OutgoingFile]
         public var preferredCats: [String]
         public var expectTo: [String]?
-        /// Follow-up edits typed on the SAME editor session while `POST /v1/conversations` was in flight.
         public var followUp: EditorContent
-        /// Durable handoff checkpoint: set once `POST /v1/conversations` returned a conversation id.
         public var createdConversationId: String?
-        /// Durable handoff checkpoint: set once batch 1 is confirmed persisted in the destination outbox.
         public var firstMessageEnqueued: Bool
 
         public init(
@@ -248,14 +281,9 @@ public struct NewConversationDraft: Codable, Equatable, Sendable {
     public var text: String
     public var pictures: [OutgoingImage]
     public var files: [OutgoingFile]
-    /// Reused across retries of the standalone draft; cleared once a creation starts so a subsequent
-    /// creation on a reopened screen always receives a fresh `createClientId`.
     public var createClientId: String?
-    /// Reused across retries of the standalone draft when restored from a single failed/interrupted creation.
     public var firstMessageClientId: String?
-    /// Active creations in flight or waiting for durable destination handoff.
     public var pendingCreations: [PendingCreation]
-    /// Isolated failed / interrupted / delayed-media drafts that must never be merged into an unrelated editor.
     public var savedDrafts: [SavedDraft]
 
     public init(
@@ -362,12 +390,11 @@ public struct NewConversationDraft: Codable, Equatable, Sendable {
 }
 
 /// Disk-backed persistence for `NewConversationDraft` following the same no-loss rules as `UnsentCopies`:
-/// - Standalone draft editing ownership is bound to the active editor session (`activeEditorSessionId`), so
-///   delayed callbacks from departed views never overwrite another screen's draft.
-/// - Unrelated failed/interrupted creations are parked in `savedDrafts` with their own `createClientId`,
-///   `firstMessageClientId`, and recipient intent rather than concatenated into another draft.
-/// - Handoff completion is verified against `HandoffReceipts` (independent of mutable outbox/draft files)
-///   so confirmed first messages never reappear and owner-cleared destination drafts are never resurrected.
+/// - Standalone draft editing ownership is strictly bound to an explicitly claimed `activeEditorSessionId`
+///   so departed views (including post-unpair `onDisappear`) can NEVER auto-claim or overwrite another store.
+/// - Loading a `SavedDraft` rotates the active session token so any still-preparing photo for the outgoing
+///   draft lands strictly on that parked `SavedDraft`, never into the newly loaded draft.
+/// - Handoff completion is verified against minimal ID-only `HandoffReceipts` (0 bytes when no handoff is pending).
 public struct NewConversationCopies: Sendable {
     private let disk: DiskStore
     public private(set) var saved: NewConversationDraft?
@@ -377,8 +404,7 @@ public struct NewConversationCopies: Sendable {
     public private(set) var setAside = false
     /// Session currently mounted on screen for the standalone New Conversation composer.
     public private(set) var activeEditorSessionId: String?
-    /// Most recent session that owned the standalone composer (lets a delayed photo return to the draft
-    /// when nobody else has opened New Conversation since, while isolating it if a new session opened).
+    /// Most recent session that owned the standalone composer.
     private var lastEditorSessionId: String?
 
     public init(disk: DiskStore) {
@@ -396,7 +422,7 @@ public struct NewConversationCopies: Sendable {
 
     // MARK: Session-Scoped Editor Ownership
 
-    /// Claims ownership of the standalone New Conversation composer when a screen appears.
+    /// Explicitly claims ownership of the standalone New Conversation composer when a screen appears.
     public mutating func claimEditor(sessionId: String) {
         activeEditorSessionId = sessionId
         lastEditorSessionId = sessionId
@@ -418,7 +444,8 @@ public struct NewConversationCopies: Sendable {
     }
 
     /// Persists editor mutations for `sessionId` ONLY when `sessionId` owns either an active creation
-    /// or the standalone composer. Rejects stale writes from departed views so they can never clobber a new view.
+    /// or the explicitly claimed standalone composer (`activeEditorSessionId == sessionId`).
+    /// Never auto-claims an unclaimed store (prevents post-unpair `onDisappear` from writing into `unpaired`).
     @discardableResult
     public mutating func saveEditor(
         sessionId: String,
@@ -435,17 +462,8 @@ public struct NewConversationCopies: Sendable {
             )
             return save(next)
         }
-        // Only the active session (or first session when none is claimed yet) may write the standalone draft.
-        if let active = activeEditorSessionId, active != sessionId {
+        guard activeEditorSessionId == sessionId else {
             return true
-        }
-        if activeEditorSessionId == nil, let last = lastEditorSessionId, last != sessionId {
-            // A freshly opened session implicitly claims ownership if it writes before calling `claimEditor`.
-            activeEditorSessionId = sessionId
-            lastEditorSessionId = sessionId
-        } else if activeEditorSessionId == nil {
-            activeEditorSessionId = sessionId
-            lastEditorSessionId = sessionId
         }
         next.text = text
         next.pictures = pictures
@@ -454,13 +472,12 @@ public struct NewConversationCopies: Sendable {
     }
 
     /// Appends a single prepared picture for `sessionId` without overwriting any text or files from view state:
-    /// - If `sessionId` still owns an active creation (or its departed creation is still in flight), appends to
-    ///   that creation's `followUp.pictures`.
-    /// - If `sessionId` is still the active standalone editor (or no other session opened after it departed),
+    /// - If `sessionId` owns an in-flight creation, appends to that creation's `followUp.pictures`.
+    /// - If `sessionId` is still the active standalone editor (or departed with no successor session since),
     ///   appends to standalone `screen.pictures`.
-    /// - If another session has since opened the standalone editor, parks the picture in an isolated `SavedDraft`
-    ///   tagged with `originSessionId` so the new editor's text/files/pictures are completely untouched and the
-    ///   picture is still durably recoverable.
+    /// - If another session or rotated draft took over (e.g. via `loadSavedDraft` or reopening New Conversation),
+    ///   attaches to the matching parked `SavedDraft` (`originSessionId == sessionId`) or creates one, leaving
+    ///   the current standalone composer 100% untouched.
     /// Returns `true` when the picture landed in `sessionId`'s live composer (`false` when parked in background).
     @discardableResult
     public mutating func attachPicture(_ picture: OutgoingImage, fromSession sessionId: String) -> Bool {
@@ -477,7 +494,7 @@ public struct NewConversationCopies: Sendable {
         }
         // 2. Currently active standalone editor, or departed with no successor session yet.
         let ownsStandalone = activeEditorSessionId == sessionId
-            || (activeEditorSessionId == nil && (lastEditorSessionId == nil || lastEditorSessionId == sessionId))
+            || (activeEditorSessionId == nil && lastEditorSessionId == sessionId)
         if ownsStandalone {
             if !next.pictures.contains(picture) {
                 next.pictures.append(picture)
@@ -485,13 +502,14 @@ public struct NewConversationCopies: Sendable {
             _ = save(next)
             return activeEditorSessionId == sessionId
         }
-        // 3. Another session took over the standalone editor: never clobber it; park in an isolated SavedDraft.
+        // 3. Another session or draft took over (e.g. reopened view or loadSavedDraft rotated session):
+        // attach back to the matching parked SavedDraft or create one — NEVER touch the active draft.
         _ = parkPicture(picture, originSessionId: sessionId, reason: "之前选的图片已准备好")
         return false
     }
 
-    /// Parks a delayed picture directly into an isolated `SavedDraft` (e.g. when the pairing changed while
-    /// the photo was preparing) without ever modifying the standalone draft.
+    /// Parks a delayed picture directly into an isolated `SavedDraft` (matching `originSessionId` if present)
+    /// without ever modifying the standalone draft.
     @discardableResult
     public mutating func parkPicture(
         _ picture: OutgoingImage,
@@ -525,16 +543,22 @@ public struct NewConversationCopies: Sendable {
         _ = save(next)
     }
 
-    // MARK: Saved Drafts Management (Isolated Recovery Without Merging)
+    // MARK: Saved Drafts Management (Isolated Recovery + Session Rotation)
 
-    /// Loads an isolated `SavedDraft` into the standalone composer for `sessionId`.
-    /// If the standalone composer currently holds unsent content, parks it as its own `SavedDraft` first
-    /// so nothing is lost and two drafts are never concatenated.
+    /// Loads an isolated `SavedDraft` into the standalone composer, parking any current outgoing composer
+    /// content under `fromSession` (`originSessionId: fromSession`) and rotating ownership to `newSessionId`.
+    /// Returns the new active session token on success (or `nil` if rejected/failed) so any delayed media pick
+    /// started under `fromSession` routes back to the parked outgoing draft instead of the newly loaded draft!
     @discardableResult
-    public mutating func loadSavedDraft(id: String, forSession sessionId: String) -> Bool {
-        guard !hasActiveCreation(for: sessionId),
+    public mutating func loadSavedDraft(
+        id: String,
+        fromSession currentSessionId: String,
+        toSession newSessionId: String = UUID().uuidString.lowercased()
+    ) -> String? {
+        guard !hasActiveCreation(for: currentSessionId),
+              activeEditorSessionId == currentSessionId,
               let index = screen.savedDrafts.firstIndex(where: { $0.id == id })
-        else { return false }
+        else { return nil }
         var next = screen
         let picked = next.savedDrafts.remove(at: index)
         let currentTrimmed = next.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -546,7 +570,7 @@ public struct NewConversationCopies: Sendable {
                 pictures: next.pictures,
                 files: next.files,
                 reason: "暂存的草稿",
-                originSessionId: sessionId
+                originSessionId: currentSessionId
             ))
         }
         next.text = picked.text
@@ -554,9 +578,10 @@ public struct NewConversationCopies: Sendable {
         next.files = picked.files
         next.createClientId = picked.createClientId
         next.firstMessageClientId = picked.firstMessageClientId
-        activeEditorSessionId = sessionId
-        lastEditorSessionId = sessionId
-        return save(next)
+        guard save(next) else { return nil }
+        activeEditorSessionId = newSessionId
+        lastEditorSessionId = newSessionId
+        return newSessionId
     }
 
     @discardableResult
@@ -615,7 +640,6 @@ public struct NewConversationCopies: Sendable {
 
     /// Records the durable handoff checkpoint (in both `HandoffReceipts` and `new-conversation-draft`) once
     /// batch 1 (`firstMessageClientId`) is confirmed written into `conversationId`'s outbox on disk.
-    /// Returns the latest `PendingCreation` (including any follow-up typed on the originating editor session).
     @discardableResult
     public mutating func markFirstMessageEnqueued(
         requestId: String,
@@ -633,15 +657,14 @@ public struct NewConversationCopies: Sendable {
         return updated
     }
 
-    /// Records an immutable receipt confirming that `requestId`'s follow-up edits were durably persisted into
-    /// the destination conversation's composer files, independent of later owner edits/deletions or cleanup failure.
+    /// Records an immutable ID-only receipt confirming that `requestId`'s follow-up was persisted into destination.
     @discardableResult
     public mutating func markFollowUpAdopted(requestId: String) -> Bool {
         HandoffReceipts.recordFollowUpAdopted(requestId: requestId, in: disk)
     }
 
     /// Removes a completed creation from `pendingCreations` and persists the updated draft (or deletes the file
-    /// when nothing else remains). Must ONLY be called after destination persistence succeeded.
+    /// when nothing else remains). Prunes `HandoffReceipts` once no pending creations remain.
     @discardableResult
     public mutating func finishCreation(requestId: String) -> Bool {
         guard let index = screen.pendingCreations.firstIndex(where: { $0.requestId == requestId }) else { return true }
@@ -657,10 +680,8 @@ public struct NewConversationCopies: Sendable {
     /// Handles a creation that failed before batch 1 reached destination outbox:
     /// - If this creation was still attached to the active editor AND the standalone composer is empty, restores
     ///   ONLY this creation + its own follow-up directly into the composer (preserving `createClientId` &
-    ///   `firstMessageClientId` for idempotent retry).
-    /// - Otherwise (the owner left the page or started another draft B), NEVER merges into the active composer:
-    ///   parks this creation + its own follow-up as an isolated `SavedDraft` preserving its own recipient intent
-    ///   and IDs so draft B remains 100% clean.
+    ///   `firstMessageClientId`).
+    /// - Otherwise parks this creation + its own follow-up as an isolated `SavedDraft`, leaving the active draft clean.
     @discardableResult
     public mutating func restoreFailedCreation(requestId: String, reason: String? = nil) -> Bool {
         guard let index = screen.pendingCreations.firstIndex(where: { $0.requestId == requestId }) else { return true }
@@ -693,7 +714,11 @@ public struct NewConversationCopies: Sendable {
                 originSessionId: failed.originSessionId
             ))
         }
-        return save(next)
+        let savedOK = save(next)
+        if savedOK && screen.pendingCreations.isEmpty {
+            HandoffReceipts.prune(in: disk)
+        }
+        return savedOK
     }
 
     // MARK: Persistence & Recovery
@@ -728,9 +753,6 @@ public struct NewConversationCopies: Sendable {
         return allSaved
     }
 
-    /// Completes any creation whose batch 1 was already enqueued (`firstMessageEnqueued == true`) by persisting
-    /// any not-yet-adopted follow-up edits to destination disk, consulting `HandoffReceipts` so owner-edited or
-    /// owner-cleared follow-ups are never resurrected.
     @discardableResult
     public mutating func reconcilePendingHandoffs() -> Bool {
         guard !screen.pendingCreations.isEmpty else { return true }
@@ -748,7 +770,7 @@ public struct NewConversationCopies: Sendable {
                 changed = true
                 continue
             }
-            let filtered = Self.filterRetiredFollowUp(pending.followUp, conversationId: targetCid, receipts: receipts)
+            let filtered = Self.filterRetiredFollowUp(pending.followUp, requestId: pending.requestId, receipts: receipts)
             if filtered.isEmpty || Self.persistFollowUpToDisk(filtered, conversationId: targetCid, in: disk) {
                 _ = HandoffReceipts.recordFollowUpAdopted(requestId: pending.requestId, in: disk)
                 changed = true
@@ -768,19 +790,6 @@ public struct NewConversationCopies: Sendable {
         return allCompleted
     }
 
-    /// Reconciles `pendingCreations` found on disk at app launch:
-    /// 1. Uses `firstMessageEnqueued` checkpoint, `HandoffReceipts.enqueuedClientIds`, OR read-only `outbox-*` scan
-    ///    to detect any creation whose batch 1 already reached destination outbox (even if subsequently acked and
-    ///    removed from `outbox-*`!) — NEVER restoring or re-sending batch 1!
-    /// 2. For already-enqueued creations, consults `HandoffReceipts.adoptedRequestIds` and `retiredDrafts`/`retiredFiles`/
-    ///    `retiredPictures` so follow-ups that were already adopted and later edited/cleared by the owner are NEVER
-    ///    resurrected, while genuinely unpersisted follow-ups (e.g., destination write failure) are cleanly completed.
-    /// 3. For creations interrupted before reaching any outbox:
-    ///    - If there is exactly ONE and standalone draft + `savedDrafts` are empty, restores it into the standalone
-    ///      composer preserving its `createClientId` and `firstMessageClientId`.
-    ///    - If there are MULTIPLE (or standalone draft already holds another conversation), parks EACH as its own
-    ///      isolated `SavedDraft` preserving its own IDs, text, files, and recipient intent — NEVER concatenating
-    ///      two unrelated conversations into one send.
     private mutating func reconcileOnLaunch() {
         guard !screen.pendingCreations.isEmpty else {
             if !unreadable && !failing { HandoffReceipts.prune(in: disk) }
@@ -808,7 +817,7 @@ public struct NewConversationCopies: Sendable {
                 if receipts.adoptedRequestIds.contains(pending.requestId) {
                     continue
                 }
-                let filtered = Self.filterRetiredFollowUp(pending.followUp, conversationId: targetCid, receipts: receipts)
+                let filtered = Self.filterRetiredFollowUp(pending.followUp, requestId: pending.requestId, receipts: receipts)
                 if filtered.isEmpty || Self.persistFollowUpToDisk(filtered, conversationId: targetCid, in: disk) {
                     _ = HandoffReceipts.recordFollowUpAdopted(requestId: pending.requestId, in: disk)
                     continue
@@ -884,7 +893,6 @@ public struct NewConversationCopies: Sendable {
                     merged.createClientId = loaded.createClientId
                     merged.firstMessageClientId = loaded.firstMessageClientId
                 } else if loadedHasOwn && screenHasOwn && (loaded.text != screen.text || loaded.pictures != screen.pictures || loaded.files != screen.files) {
-                    // Preserve unread disk draft as its own isolated SavedDraft rather than concatenating.
                     merged.savedDrafts.append(NewConversationDraft.SavedDraft(
                         createClientId: loaded.createClientId,
                         firstMessageClientId: loaded.firstMessageClientId,
@@ -915,28 +923,20 @@ public struct NewConversationCopies: Sendable {
 
     private static func filterRetiredFollowUp(
         _ followUp: NewConversationDraft.EditorContent,
-        conversationId: String,
+        requestId: String,
         receipts: HandoffReceipts
     ) -> NewConversationDraft.EditorContent {
-        let retiredTexts = receipts.retiredDrafts[conversationId] ?? []
-        let retiredFileSet = receipts.retiredFiles[conversationId] ?? []
-        let retiredPicSet = receipts.retiredPictures[conversationId] ?? []
-
-        let trimmed = followUp.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let keptText = (retiredTexts.contains(followUp.text) || (!trimmed.isEmpty && retiredTexts.contains(trimmed)))
-            ? ""
-            : followUp.text
-        let keptFiles = followUp.files.filter { !retiredFileSet.contains(HandoffReceipts.fileFingerprint($0)) }
-        let keptPictures = followUp.pictures.filter { !retiredPicSet.contains(HandoffReceipts.pictureFingerprint($0)) }
-        return NewConversationDraft.EditorContent(text: keptText, pictures: keptPictures, files: keptFiles)
+        NewConversationDraft.EditorContent(
+            text: receipts.retiredDraftRequestIds.contains(requestId) ? "" : followUp.text,
+            pictures: receipts.retiredPicturesRequestIds.contains(requestId) ? [] : followUp.pictures,
+            files: receipts.retiredFilesRequestIds.contains(requestId) ? [] : followUp.files
+        )
     }
 
     private struct OutboxClientIdEntry: Decodable {
         let clientId: String
     }
 
-    /// Read-only scan of `outbox-*` files in `disk` looking for a message whose `clientId` matches
-    /// `clientId` (case-insensitive). Never modifies or sets aside any outbox file.
     private static func findOutboxConversation(containingClientId clientId: String, in disk: DiskStore) -> String? {
         let target = clientId.lowercased()
         guard !target.isEmpty,
@@ -955,9 +955,6 @@ public struct NewConversationCopies: Sendable {
         return nil
     }
 
-    /// Persists `followUp` directly into `conversationId`'s composer files (`draft-pending-*`, `pictures-*`,
-    /// `files-*`), deduplicating against anything already on disk and never touching `outbox-*`.
-    /// Returns `true` ONLY when every non-empty part of `followUp` is confirmed written on disk.
     public static func persistFollowUpToDisk(
         _ followUp: NewConversationDraft.EditorContent,
         conversationId: String,

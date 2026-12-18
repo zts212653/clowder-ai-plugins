@@ -36,6 +36,8 @@ struct ComposerBar: View {
     var onRemoveFile: ((ComposerFile.ID) -> Void)? = nil
     var onClearQuote: (() -> Void)? = nil
     var onNotice: ((String) -> Void)? = nil
+    /// Reports whether any photo/camera pick is currently preparing asynchronously.
+    var onPreparingChanged: ((Bool) -> Void)? = nil
     var onSend: () -> Void
 
     @State private var picked: [PhotosPickerItem] = []
@@ -149,11 +151,16 @@ struct ComposerBar: View {
         }
         .animation(.easeOut(duration: 0.16), value: activeMention?.options.map(\.id))
         .animation(.easeOut(duration: 0.16), value: quote)
+        .onChange(of: preparing > 0) { _, isPreparing in
+            onPreparingChanged?(isPreparing)
+        }
         .photosPicker(isPresented: $photoPickerOpen, selection: $picked, maxSelectionCount: max(1, pickerRoom),
                       selectionBehavior: .ordered, matching: .images)
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
             picked = []
+            // Freeze the pick callback (and its originating draft/session ownership) BEFORE async prepare starts.
+            let pickCallback = onPick
             preparing += items.count
             Task {
                 for item in items {
@@ -164,7 +171,7 @@ struct ComposerBar: View {
                             try? await Task.sleep(for: .milliseconds(ms))
                         }
                         #endif
-                        onPick?(picture)
+                        pickCallback?(picture)
                     }
                     preparing -= 1
                 }
@@ -174,10 +181,11 @@ struct ComposerBar: View {
             CameraPicker { image in
                 cameraOpen = false
                 guard let data = image.jpegData(compressionQuality: 0.9) else { return }
+                let pickCallback = onPick
                 preparing += 1
                 Task {
                     if let picture = await ComposerPicture.prepare(data) {
-                        onPick?(picture)
+                        pickCallback?(picture)
                     }
                     preparing -= 1
                 }

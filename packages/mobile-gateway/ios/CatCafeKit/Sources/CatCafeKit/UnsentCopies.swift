@@ -71,9 +71,8 @@ public struct UnsentCopies<Message: Codable & Equatable & Sendable>: Sendable {
         let key = LocalKeys.pendingDraft(conversationId)
         let written = buffer.map { disk.write($0, key: key) } ?? disk.remove(key: key)
         if written {
-            if let old = previousText, !old.isEmpty, old != buffer?.text,
-               disk.presence(key: LocalKeys.newConversationDraft) == .present {
-                HandoffReceipts.recordRetiredDraft(old, conversationId: conversationId, in: disk)
+            if let old = previousText, !old.isEmpty, old != buffer?.text {
+                HandoffReceipts.recordMatchingRetiredDraft(old, conversationId: conversationId, in: disk)
             }
             savedDraft = buffer
         }
@@ -89,8 +88,8 @@ public struct UnsentCopies<Message: Codable & Equatable & Sendable>: Sendable {
         let key = LocalKeys.pictures(conversationId)
         let written = pictures.isEmpty ? disk.remove(key: key) : disk.write(pictures, key: key)
         if written {
-            if !removed.isEmpty, disk.presence(key: LocalKeys.newConversationDraft) == .present {
-                HandoffReceipts.recordRetiredPictures(removed, conversationId: conversationId, in: disk)
+            if !removed.isEmpty {
+                HandoffReceipts.recordMatchingRetiredPictures(removed, conversationId: conversationId, in: disk)
             }
             savedPictures = pictures
         }
@@ -106,8 +105,8 @@ public struct UnsentCopies<Message: Codable & Equatable & Sendable>: Sendable {
         let key = LocalKeys.files(conversationId)
         let written = files.isEmpty ? disk.remove(key: key) : disk.write(files, key: key)
         if written {
-            if !removed.isEmpty, disk.presence(key: LocalKeys.newConversationDraft) == .present {
-                HandoffReceipts.recordRetiredFiles(removed, conversationId: conversationId, in: disk)
+            if !removed.isEmpty {
+                HandoffReceipts.recordMatchingRetiredFiles(removed, conversationId: conversationId, in: disk)
             }
             savedFiles = files
         }
@@ -124,19 +123,19 @@ public struct UnsentCopies<Message: Codable & Equatable & Sendable>: Sendable {
         guard all != savedOutbox else { return record(.outbox, true) }
         let previousOutbox = savedOutbox
         let key = LocalKeys.outbox(conversationId)
-        let hasPendingNewDraft = disk.presence(key: LocalKeys.newConversationDraft) == .present
+        let hasPendingNewDraft = HandoffReceipts.hasActivePendingCreations(in: disk)
         let retiredIds = hasPendingNewDraft ? Self.extractClientIds(from: previousOutbox) : []
-        // Record retired outbox clientIds BEFORE deleting the outbox file so a crash between the two
-        // operations can never lose proof that an already-confirmed first message was delivered.
+        // Record matching retired outbox clientIds BEFORE deleting the outbox file so a crash between
+        // the two operations can never lose proof that an already-confirmed first message was delivered.
         if !retiredIds.isEmpty {
-            HandoffReceipts.recordEnqueuedClientIds(retiredIds, conversationId: conversationId, in: disk)
+            HandoffReceipts.recordMatchingOutboxClientIds(retiredIds, conversationId: conversationId, in: disk)
         }
         let written = all.isEmpty ? disk.remove(key: key) : disk.write(all, key: key)
         if written {
             if hasPendingNewDraft {
                 let addedIds = Self.extractClientIds(from: all)
                 if !addedIds.isEmpty {
-                    HandoffReceipts.recordEnqueuedClientIds(addedIds, conversationId: conversationId, in: disk)
+                    HandoffReceipts.recordMatchingOutboxClientIds(addedIds, conversationId: conversationId, in: disk)
                 }
             }
             savedOutbox = all

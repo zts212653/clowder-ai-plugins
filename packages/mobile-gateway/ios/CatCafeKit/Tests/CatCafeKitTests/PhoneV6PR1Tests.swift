@@ -219,11 +219,13 @@ final class PhoneV6PR1Tests: XCTestCase {
 
         // 1. Offline edit persists text, attachments, and survives relaunch.
         var c1 = NewConversationCopies(disk: disk)
+        c1.claimEditor(sessionId: "s1")
         XCTAssertTrue(c1.saveEditor(sessionId: "s1", text: "第一句", pictures: [img], files: [file]))
         XCTAssertTrue(LocalKeys.isUnsent(fileName: LocalKeys.newConversationDraft))
         XCTAssertEqual(LocalKeys.Unsent(fileName: LocalKeys.newConversationDraft), .newConversationDraft)
 
         var c2 = NewConversationCopies(disk: disk)
+        c2.claimEditor(sessionId: "s2")
         XCTAssertEqual(c2.editorContent(for: "s2").text, "第一句")
         XCTAssertEqual(c2.editorContent(for: "s2").pictures, [img])
         XCTAssertEqual(c2.editorContent(for: "s2").files, [file])
@@ -248,6 +250,7 @@ final class PhoneV6PR1Tests: XCTestCase {
 
         // 4. Normal success hands follow-up to the created thread and clears disk only on finishCreation.
         var c3 = NewConversationCopies(disk: disk)
+        c3.claimEditor(sessionId: "s3")
         XCTAssertTrue(c3.save(NewConversationDraft(text: "第一句", pictures: [img])))
         let frozen3 = try XCTUnwrap(c3.beginCreation(editorSessionId: "s3", preferredCats: ["opus55"], expectTo: ["opus55"]))
         XCTAssertTrue(c3.saveEditor(sessionId: "s3", text: "补充说明", pictures: [], files: []))
@@ -260,6 +263,7 @@ final class PhoneV6PR1Tests: XCTestCase {
 
         // 5. Failed creation restores frozen ahead of follow-up and keeps createClientId for idempotent retry.
         var c4 = NewConversationCopies(disk: disk)
+        c4.claimEditor(sessionId: "s4")
         XCTAssertTrue(c4.saveEditor(sessionId: "s4", text: "初始句", pictures: [], files: [file]))
         let frozen4 = try XCTUnwrap(c4.beginCreation(editorSessionId: "s4", preferredCats: [], expectTo: nil))
         XCTAssertTrue(c4.saveEditor(sessionId: "s4", text: "追写一句", pictures: [], files: []))
@@ -401,16 +405,241 @@ final class PhoneV6PR1Tests: XCTestCase {
             XCTAssertNotEqual(reqB.createClientId, reqA.createClientId)
             XCTAssertNotEqual(reqB.firstMessageClientId, reqA.firstMessageClientId)
 
-            // Later, loading A's SavedDraft restores A with its original createClientId & firstMessageClientId!
+            // Later, loading A's SavedDraft rotates the session and restores A with its original IDs!
             XCTAssertTrue(copies.finishCreation(requestId: reqB.requestId))
             copies.detachEditor(sessionId: "v2")
             copies.claimEditor(sessionId: "v3")
-            XCTAssertTrue(copies.loadSavedDraft(id: copies.savedDrafts[0].id, forSession: "v3"))
-            XCTAssertEqual(copies.editorContent(for: "v3").text, "@opus alpha")
-            XCTAssertEqual(copies.editorContent(for: "v3").files, [alphaFile])
-            let retryA = try XCTUnwrap(copies.beginCreation(editorSessionId: "v3", preferredCats: ["opus55"], expectTo: ["opus55"]))
+            let rotated = try XCTUnwrap(copies.loadSavedDraft(id: copies.savedDrafts[0].id, fromSession: "v3"))
+            XCTAssertNotEqual(rotated, "v3")
+            XCTAssertEqual(copies.editorContent(for: rotated).text, "@opus alpha")
+            XCTAssertEqual(copies.editorContent(for: rotated).files, [alphaFile])
+            let retryA = try XCTUnwrap(copies.beginCreation(editorSessionId: rotated, preferredCats: ["opus55"], expectTo: ["opus55"]))
             XCTAssertEqual(retryA.createClientId, reqA.createClientId)
             XCTAssertEqual(retryA.firstMessageClientId, reqA.firstMessageClientId)
+        }
+    }
+
+    /// R4 P1 #1 regression:
+    /// Loading a parked SavedDraft A while draft B has a photo still preparing rotates session ownership so
+    /// B's delayed photo attaches strictly to parked B, NEVER to loaded A; submitting A sends ONLY A's
+    /// text/files with zero B images, while parked B retains its text, files, and photo.
+    func testNewConversationLoadSavedDraftWhilePhotoPreparingIsolatesByDraft() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("catcafe-r4-load-pic-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let alphaFile = OutgoingFile(name: "alpha.txt", type: "text/plain", data: Data("a".utf8))
+        let betaFile = OutgoingFile(name: "beta.txt", type: "text/plain", data: Data("b".utf8))
+        let betaPhoto = OutgoingImage(type: "image/jpeg", data: Data([0xFF, 0xD8, 0xFF, 0xE1, 0x01, 0x02]))
+
+        let disk = DiskStore(directory: dir)
+        var copies = NewConversationCopies(disk: disk)
+
+        // 1. A (for opus) starts creation and leaves; B (for gemini) takes over; A fails late -> parked.
+        copies.claimEditor(sessionId: "sessionA")
+        XCTAssertTrue(copies.saveEditor(sessionId: "sessionA", text: "@opus alpha", pictures: [], files: [alphaFile]))
+        let reqA = try XCTUnwrap(copies.beginCreation(editorSessionId: "sessionA", preferredCats: ["opus55"], expectTo: ["opus55"]))
+        copies.detachEditor(sessionId: "sessionA")
+
+        copies.claimEditor(sessionId: "sessionB")
+        XCTAssertTrue(copies.saveEditor(sessionId: "sessionB", text: "@gemini beta", pictures: [], files: [betaFile]))
+        XCTAssertTrue(copies.restoreFailedCreation(requestId: reqA.requestId, reason: "network error"))
+        XCTAssertEqual(copies.savedDrafts.count, 1)
+        let savedAId = copies.savedDrafts[0].id
+
+        // 2. B starts preparing a photo (capturing `sessionB`), then BEFORE prepare finishes, user loads A.
+        let capturedPickSession = "sessionB"
+        let sessionAfterLoad = try XCTUnwrap(copies.loadSavedDraft(id: savedAId, fromSession: "sessionB"))
+        XCTAssertNotEqual(sessionAfterLoad, capturedPickSession)
+
+        // 3. B's delayed photo finishes preparing and fires its captured callback under `sessionB`.
+        let landedInActive = copies.attachPicture(betaPhoto, fromSession: capturedPickSession)
+        XCTAssertFalse(landedInActive, "B's delayed photo must NEVER land in loaded draft A")
+
+        // 4. Verify active A has 0 photos and parked B has B's text, beta.txt, and betaPhoto.
+        let activeA = copies.editorContent(for: sessionAfterLoad)
+        XCTAssertEqual(activeA.text, "@opus alpha")
+        XCTAssertEqual(activeA.files, [alphaFile])
+        XCTAssertTrue(activeA.pictures.isEmpty)
+
+        XCTAssertEqual(copies.savedDrafts.count, 1)
+        XCTAssertEqual(copies.savedDrafts[0].text, "@gemini beta")
+        XCTAssertEqual(copies.savedDrafts[0].files, [betaFile])
+        XCTAssertEqual(copies.savedDrafts[0].pictures, [betaPhoto])
+
+        // 5. Submitting A sends ONLY A + alpha.txt to opus with ZERO B images; parked B stays intact on disk.
+        let sentA = try XCTUnwrap(copies.beginCreation(editorSessionId: sessionAfterLoad, preferredCats: ["opus55"], expectTo: ["opus55"]))
+        XCTAssertEqual(sentA.text, "@opus alpha")
+        XCTAssertEqual(sentA.files, [alphaFile])
+        XCTAssertEqual(sentA.expectTo, ["opus55"])
+        XCTAssertTrue(sentA.pictures.isEmpty, "B's image must NEVER be sent with A")
+        XCTAssertTrue(copies.finishCreation(requestId: sentA.requestId))
+
+        let reloaded = NewConversationCopies(disk: disk)
+        XCTAssertEqual(reloaded.savedDrafts.count, 1)
+        XCTAssertEqual(reloaded.savedDrafts[0].text, "@gemini beta")
+        XCTAssertEqual(reloaded.savedDrafts[0].files, [betaFile])
+        XCTAssertEqual(reloaded.savedDrafts[0].pictures, [betaPhoto])
+
+        // 6. Control case: photo finishes BEFORE loading another draft -> stays with B when parked.
+        let controlDir = FileManager.default.temporaryDirectory.appendingPathComponent("catcafe-r4-load-ctrl-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: controlDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: controlDir) }
+        var ctrl = NewConversationCopies(disk: DiskStore(directory: controlDir))
+        ctrl.claimEditor(sessionId: "cA")
+        XCTAssertTrue(ctrl.saveEditor(sessionId: "cA", text: "@opus alpha", pictures: [], files: [alphaFile]))
+        let ctrlReqA = try XCTUnwrap(ctrl.beginCreation(editorSessionId: "cA", preferredCats: ["opus55"], expectTo: ["opus55"]))
+        ctrl.detachEditor(sessionId: "cA")
+        ctrl.claimEditor(sessionId: "cB")
+        XCTAssertTrue(ctrl.saveEditor(sessionId: "cB", text: "@gemini beta", pictures: [], files: [betaFile]))
+        XCTAssertTrue(ctrl.restoreFailedCreation(requestId: ctrlReqA.requestId))
+        XCTAssertTrue(ctrl.attachPicture(betaPhoto, fromSession: "cB"))
+        let ctrlLoaded = try XCTUnwrap(ctrl.loadSavedDraft(id: ctrl.savedDrafts[0].id, fromSession: "cB"))
+        XCTAssertTrue(ctrl.editorContent(for: ctrlLoaded).pictures.isEmpty)
+        XCTAssertEqual(ctrl.savedDrafts.first?.pictures, [betaPhoto])
+    }
+
+    /// R4 P1 #2 regression:
+    /// After unpair switches to `unpaired`, a departed NewConversationView's `onDisappear` save/detach/load
+    /// MUST NOT auto-claim the unclaimed `unpaired` store or write any draft into `unpaired`; original pairing
+    /// folder preserves the draft, file, and any delayed picture cleanly.
+    func testNewConversationDepartedEditorAfterUnpairDoesNotWriteUnpairedFolder() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("catcafe-r4-unpair-\(UUID().uuidString)")
+        let pairedDir = root.appendingPathComponent("paired-mac", isDirectory: true)
+        let unpairedDir = root.appendingPathComponent("unpaired", isDirectory: true)
+        try FileManager.default.createDirectory(at: pairedDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: unpairedDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let oldFile = OutgoingFile(name: "old.txt", type: "text/plain", data: Data("keep me".utf8))
+        let delayedPic = OutgoingImage(type: "image/jpeg", data: Data([0xFF, 0xD8, 0xFF, 0xE2]))
+
+        let pairedDisk = DiskStore(directory: pairedDir)
+        let unpairedDisk = DiskStore(directory: unpairedDir)
+
+        var pairedCopies = NewConversationCopies(disk: pairedDisk)
+        pairedCopies.claimEditor(sessionId: "oldView")
+        XCTAssertTrue(pairedCopies.saveEditor(sessionId: "oldView", text: "draft-1", pictures: [], files: [oldFile]))
+
+        // Unpair swaps to fresh unpaired store (unclaimed: activeEditorSessionId == nil).
+        var unpairedCopies = NewConversationCopies(disk: unpairedDisk)
+        XCTAssertNil(unpairedCopies.activeEditorSessionId)
+        XCTAssertEqual(unpairedDisk.presence(key: LocalKeys.newConversationDraft), .absent)
+
+        // Departed view fires `onDisappear` save & detach against the swapped store -> must be a no-op.
+        XCTAssertTrue(unpairedCopies.saveEditor(sessionId: "oldView", text: "draft-1", pictures: [], files: [oldFile]))
+        unpairedCopies.detachEditor(sessionId: "oldView")
+        XCTAssertEqual(unpairedDisk.presence(key: LocalKeys.newConversationDraft), .absent, "unpaired folder must stay absent after departed onDisappear")
+        XCTAssertTrue(unpairedCopies.screen.isEmpty)
+
+        // Delayed photo from old pairing lands in original folder; unpaired folder still has 0 files.
+        var origAgain = NewConversationCopies(disk: pairedDisk)
+        XCTAssertTrue(origAgain.parkPicture(delayedPic, originSessionId: "oldView"))
+        let restoredOrig = NewConversationCopies(disk: pairedDisk)
+        XCTAssertEqual(restoredOrig.screen.text, "draft-1")
+        XCTAssertEqual(restoredOrig.screen.files, [oldFile])
+        XCTAssertEqual(restoredOrig.savedDrafts.first?.pictures, [delayedPic])
+        XCTAssertEqual(unpairedDisk.presence(key: LocalKeys.newConversationDraft), .absent)
+        XCTAssertEqual((try FileManager.default.contentsOfDirectory(atPath: unpairedDir.path)).count, 0)
+    }
+
+    /// R4 P1 #3 regression:
+    /// `HandoffReceipts` stores ONLY minimal IDs for active pending creations targeting that exact conversation:
+    /// - With a standalone offline New Conversation draft (0 pending creations), 128 edits + clear in another
+    ///   conversation produce 0 bytes (receipt file remains absent).
+    /// - With creation A in flight targeting `thread_A`, 128 edits + file/picture/outbox changes + clear in
+    ///   unrelated `thread_B` (even typing A's exact follow-up text) add 0 bytes and 0 entries to receipts.
+    func testHandoffReceiptsZeroBloatForStandaloneDraftAndUnrelatedChatEdits() throws {
+        struct StubPending: Codable, Equatable, Sendable {
+            var clientId: String
+            var text: String
+        }
+        let report = OutgoingFile(name: "report.txt", type: "text/plain", data: Data("item".utf8))
+        let pic = OutgoingImage(type: "image/jpeg", data: Data([0xFF, 0xD8, 0xFF, 0xE3]))
+
+        // Subcase A: Standalone offline New Conversation draft (0 pending creations) + 128 edits & clear in other chat.
+        do {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("catcafe-r4-standalone-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+
+            let disk = DiskStore(directory: dir)
+            var newDraft = NewConversationCopies(disk: disk)
+            newDraft.claimEditor(sessionId: "offline")
+            XCTAssertTrue(newDraft.saveEditor(sessionId: "offline", text: "standalone offline draft", pictures: [], files: []))
+            XCTAssertTrue(newDraft.screen.pendingCreations.isEmpty)
+
+            var otherChat = UnsentCopies<StubPending>(disk: disk, conversationId: "ordinary_chat")
+            for i in 1...128 {
+                let text = "ordinary edit \(i) " + String(repeating: "x", count: i)
+                XCTAssertTrue(otherChat.saveDraft(PendingDraft(text: text, revision: i)))
+                if i == 32 || i == 64 || i == 128 {
+                    XCTAssertEqual(disk.presence(key: LocalKeys.handoffReceipts), .absent, "0 pending creations must write 0 receipt bytes at edit \(i)")
+                }
+            }
+            XCTAssertTrue(otherChat.saveFiles([report]))
+            XCTAssertTrue(otherChat.saveFiles([]))
+            XCTAssertTrue(otherChat.savePictures([pic]))
+            XCTAssertTrue(otherChat.savePictures([]))
+            XCTAssertTrue(otherChat.add(toOutbox: [StubPending(clientId: "other-msg-1", text: "hi")]))
+            XCTAssertTrue(otherChat.saveOutbox([]))
+            XCTAssertTrue(otherChat.saveDraft(nil))
+            XCTAssertEqual(disk.presence(key: LocalKeys.handoffReceipts), .absent, "clearing unrelated chat draft must leave receipts absent (0 bytes)")
+        }
+
+        // Subcase B: Creation A in flight targeting `thread_A` + 128 edits in unrelated `thread_B`.
+        do {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("catcafe-r4-unrelated-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+
+            let disk = DiskStore(directory: dir)
+            var src = NewConversationCopies(disk: disk)
+            src.claimEditor(sessionId: "sA")
+            XCTAssertTrue(src.saveEditor(sessionId: "sA", text: "first-A", pictures: [], files: []))
+            let pA = try XCTUnwrap(src.beginCreation(editorSessionId: "sA", preferredCats: ["opus55"], expectTo: ["opus55"]))
+            XCTAssertTrue(src.saveEditor(sessionId: "sA", text: "followup-A", pictures: [pic], files: [report]))
+
+            // Before A even reaches destination outbox, editing unrelated thread_B writes 0 receipt bytes.
+            var chatB = UnsentCopies<StubPending>(disk: disk, conversationId: "thread_B")
+            XCTAssertTrue(chatB.saveDraft(PendingDraft(text: "followup-A", revision: 1)))
+            XCTAssertTrue(chatB.saveDraft(nil))
+            XCTAssertEqual(disk.presence(key: LocalKeys.handoffReceipts), .absent)
+
+            // Now enqueue A into `thread_A` -> receipts holds ONLY A's minimal clientId mapping.
+            var chatA = UnsentCopies<StubPending>(disk: disk, conversationId: "thread_A")
+            XCTAssertTrue(chatA.add(toOutbox: [StubPending(clientId: pA.firstMessageClientId, text: "first-A")]))
+            _ = try XCTUnwrap(src.markFirstMessageEnqueued(requestId: pA.requestId, conversationId: "thread_A"))
+            let receiptBeforeB = try XCTUnwrap(disk.read(key: LocalKeys.handoffReceipts))
+            let decodedBeforeB = HandoffReceipts.load(in: disk)
+
+            // 128 edits + identical text + file/pic removals + outbox send/ack in unrelated `thread_B`.
+            for i in 1...128 {
+                let text = i == 50 ? "followup-A" : "unrelated B edit \(i) secret-text-\(i)"
+                XCTAssertTrue(chatB.saveDraft(PendingDraft(text: text, revision: i)))
+            }
+            XCTAssertTrue(chatB.saveDraft(nil))
+            XCTAssertTrue(chatB.saveFiles([report]))
+            XCTAssertTrue(chatB.saveFiles([]))
+            XCTAssertTrue(chatB.savePictures([pic]))
+            XCTAssertTrue(chatB.savePictures([]))
+            XCTAssertTrue(chatB.add(toOutbox: [StubPending(clientId: "b-msg-1", text: "b")]))
+            XCTAssertTrue(chatB.saveOutbox([]))
+
+            let receiptAfterB = try XCTUnwrap(disk.read(key: LocalKeys.handoffReceipts))
+            XCTAssertEqual(receiptAfterB, receiptBeforeB, "unrelated thread_B edits must add 0 bytes to HandoffReceipts")
+            let decodedAfterB = HandoffReceipts.load(in: disk)
+            XCTAssertEqual(decodedAfterB, decodedBeforeB)
+            XCTAssertTrue(decodedAfterB.retiredDraftRequestIds.isEmpty)
+            XCTAssertTrue(decodedAfterB.retiredFilesRequestIds.isEmpty)
+            XCTAssertTrue(decodedAfterB.retiredPicturesRequestIds.isEmpty)
+            let rawText = String(decoding: receiptAfterB, as: UTF8.self)
+            XCTAssertFalse(rawText.contains("secret-text"), "receipts must NEVER store conversation text")
+            XCTAssertFalse(rawText.contains("b-msg-1"), "receipts must NEVER store unrelated outbox clientIds")
+
+            // Finishing A prunes the receipt file completely (0 bytes).
+            XCTAssertTrue(src.finishCreation(requestId: pA.requestId))
+            XCTAssertEqual(disk.presence(key: LocalKeys.handoffReceipts), .absent)
         }
     }
 

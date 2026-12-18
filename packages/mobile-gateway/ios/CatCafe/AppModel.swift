@@ -368,7 +368,13 @@ final class AppModel {
         return newConversationCopies.savedDrafts
     }
 
-    func claimNewConversationEditor(sessionId: String) {
+    private func isCurrentNewConversationFolder(_ originFolder: URL) -> Bool {
+        guard case .paired = phase else { return false }
+        return originFolder.standardizedFileURL.path == disk.directory.standardizedFileURL.path
+    }
+
+    func claimNewConversationEditor(sessionId: String, originFolder: URL) {
+        guard isCurrentNewConversationFolder(originFolder) else { return }
         newConversationCopies.claimEditor(sessionId: sessionId)
         newConversationVersion += 1
     }
@@ -386,10 +392,12 @@ final class AppModel {
     @discardableResult
     func saveNewConversationEditor(
         sessionId: String,
+        originFolder: URL,
         text: String,
         pictures: [OutgoingImage],
         files: [OutgoingFile]
     ) -> Bool {
+        guard isCurrentNewConversationFolder(originFolder) else { return true }
         let saved = newConversationCopies.saveEditor(
             sessionId: sessionId,
             text: text,
@@ -425,6 +433,7 @@ final class AppModel {
             refreshEarlier()
             return false
         }
+        guard case .paired = phase else { return false }
         if let createdCid = newConversationSessionTargets[sessionId] {
             store(for: createdCid).attach(picture)
             return false
@@ -438,20 +447,29 @@ final class AppModel {
         newConversationSessionTargets[sessionId] = conversationId
     }
 
-    func detachNewConversationEditor(sessionId: String) {
+    func detachNewConversationEditor(sessionId: String, originFolder: URL) {
+        guard isCurrentNewConversationFolder(originFolder) else { return }
         newConversationCopies.detachEditor(sessionId: sessionId)
         newConversationVersion += 1
     }
 
+    /// Loads `id` into the active New Conversation composer and returns the rotated session token on success.
+    /// Any in-flight media prepare started under `fromSession` will therefore route to the parked outgoing draft.
     @discardableResult
-    func loadNewConversationSavedDraft(id: String, forSession sessionId: String) -> Bool {
-        let ok = newConversationCopies.loadSavedDraft(id: id, forSession: sessionId)
-        newConversationVersion += 1
-        return ok
+    func loadNewConversationSavedDraft(
+        id: String,
+        fromSession sessionId: String,
+        originFolder: URL
+    ) -> String? {
+        guard isCurrentNewConversationFolder(originFolder) else { return nil }
+        let nextSession = newConversationCopies.loadSavedDraft(id: id, fromSession: sessionId)
+        if nextSession != nil { newConversationVersion += 1 }
+        return nextSession
     }
 
     @discardableResult
-    func discardNewConversationSavedDraft(id: String) -> Bool {
+    func discardNewConversationSavedDraft(id: String, originFolder: URL) -> Bool {
+        guard isCurrentNewConversationFolder(originFolder) else { return true }
         let ok = newConversationCopies.discardSavedDraft(id: id)
         newConversationVersion += 1
         return ok
@@ -459,9 +477,11 @@ final class AppModel {
 
     func beginNewConversationCreation(
         editorSessionId: String,
+        originFolder: URL,
         preferredCats: [String],
         expectTo: [String]?
     ) -> NewConversationDraft.PendingCreation? {
+        guard isCurrentNewConversationFolder(originFolder) else { return nil }
         let pending = newConversationCopies.beginCreation(
             editorSessionId: editorSessionId,
             preferredCats: preferredCats,

@@ -16,6 +16,7 @@ struct NewConversationView: View {
     @State private var files: [ComposerFile] = []
     @State private var isOnScreen = false
     @State private var completedAndLeaving = false
+    @State private var preparingMedia = false
     @State private var errorToast: String?
     @State private var routing: ConversationStore.RoutingLine?
     @State private var routedText: String?
@@ -78,6 +79,10 @@ struct NewConversationView: View {
         }
         .background(Palette.surface1.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
+            // Freeze the current draft session & pairing folder by value so an in-flight photo/camera
+            // prepare routes back to the originating draft even if `sessionId` rotates via 「载入」.
+            let capturedSessionId = sessionId
+            let capturedFolder = originFolder ?? app.disk.directory
             ComposerBar(
                 text: Binding(
                     get: { text },
@@ -99,7 +104,7 @@ struct NewConversationView: View {
                 inThreadCatIds: [],
                 includeThreadGroup: false,
                 onPick: { picture in
-                    handlePickedPicture(picture)
+                    handlePickedPicture(picture, forSession: capturedSessionId, originFolder: capturedFolder)
                 },
                 onRemovePicture: { id in
                     guard isOnScreen else { return }
@@ -140,7 +145,8 @@ struct NewConversationView: View {
                     persistCurrentDraft()
                     refreshRouting(after: .zero)
                 },
-                onNotice: { errorToast = $0 }
+                onNotice: { errorToast = $0 },
+                onPreparingChanged: { preparingMedia = $0 }
             ) {
                 Task { await createAndSend() }
             }
@@ -152,9 +158,11 @@ struct NewConversationView: View {
         .toolbarBackground(.visible, for: .navigationBar)
         .toast($errorToast)
         .onAppear {
+            guard case .paired = app.phase else { return }
             if originFolder == nil { originFolder = app.disk.directory }
+            guard let folder = originFolder else { return }
             isOnScreen = true
-            app.claimNewConversationEditor(sessionId: sessionId)
+            app.claimNewConversationEditor(sessionId: sessionId, originFolder: folder)
             syncFromStore()
             composerFocused = true
             if app.mentionCats.isEmpty { Task { await app.refreshCats() } }
@@ -163,10 +171,11 @@ struct NewConversationView: View {
         .onDisappear {
             isOnScreen = false
             routingTask?.cancel()
+            guard let folder = originFolder else { return }
             if !completedAndLeaving {
                 persistCurrentDraft()
             }
-            app.detachNewConversationEditor(sessionId: sessionId)
+            app.detachNewConversationEditor(sessionId: sessionId, originFolder: folder)
         }
         .onChange(of: text) { _, _ in refreshRouting() }
         .onChange(of: preferredCats) { _, _ in refreshRouting(after: .zero) }
@@ -196,17 +205,26 @@ struct NewConversationView: View {
                     Spacer(minLength: 4)
                     if !isCreating {
                         Button("载入") {
-                            _ = app.loadNewConversationSavedDraft(id: item.id, forSession: sessionId)
-                            syncFromStore()
-                            refreshRouting(after: .zero)
+                            guard !preparingMedia, let folder = originFolder else { return }
+                            if let nextSession = app.loadNewConversationSavedDraft(
+                                id: item.id,
+                                fromSession: sessionId,
+                                originFolder: folder
+                            ) {
+                                sessionId = nextSession
+                                syncFromStore()
+                                refreshRouting(after: .zero)
+                            }
                         }
                         .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(Palette.primaryActive)
+                        .foregroundStyle(preparingMedia ? Palette.muted : Palette.primaryActive)
                         .buttonStyle(.plain)
+                        .disabled(preparingMedia)
                         .accessibilityIdentifier("loadSavedNewDraft")
                     }
                     Button {
-                        _ = app.discardNewConversationSavedDraft(id: item.id)
+                        guard let folder = originFolder else { return }
+                        _ = app.discardNewConversationSavedDraft(id: item.id, originFolder: folder)
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 11, weight: .semibold))
@@ -237,14 +255,17 @@ struct NewConversationView: View {
         return parts.joined(separator: " · ")
     }
 
-    private func handlePickedPicture(_ picture: ComposerPicture) {
-        let folder = originFolder ?? app.disk.directory
+    private func handlePickedPicture(
+        _ picture: ComposerPicture,
+        forSession pickSessionId: String,
+        originFolder pickFolder: URL
+    ) {
         let landedInSelf = app.attachNewConversationPicture(
             picture,
-            fromSession: sessionId,
-            originFolder: folder
+            fromSession: pickSessionId,
+            originFolder: pickFolder
         )
-        if landedInSelf && isOnScreen {
+        if landedInSelf && isOnScreen && pickSessionId == sessionId {
             syncFromStore()
             refreshRouting(after: .zero)
         }
@@ -262,8 +283,10 @@ struct NewConversationView: View {
     }
 
     private func persistCurrentDraft() {
+        guard let folder = originFolder else { return }
         let saved = app.saveNewConversationEditor(
             sessionId: sessionId,
+            originFolder: folder,
             text: text,
             pictures: pictures.map(\.image),
             files: files.map(\.file)
@@ -302,7 +325,8 @@ struct NewConversationView: View {
     }
 
     private func createAndSend() async {
-        guard !isCreating, let startedClient = app.client else { return }
+        guard !isCreating, !preparingMedia, let folder = originFolder, let startedClient = app.client else { return }
+        let submitSessionId = sessionId
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let outgoingImages = pictures.map(\.image)
         let outgoingFiles = files.map(\.file)
@@ -337,7 +361,8 @@ struct NewConversationView: View {
         // and clear the active editor so follow-up edits typed on THIS screen bind to this creation alone.
         persistCurrentDraft()
         guard let pending = app.beginNewConversationCreation(
-            editorSessionId: sessionId,
+            editorSessionId: submitSessionId,
+            originFolder: folder,
             preferredCats: currentPref,
             expectTo: expectTo
         ) else {
@@ -385,7 +410,7 @@ struct NewConversationView: View {
             }
 
             // Record completed target for this editor session so delayed media callbacks land in the new thread.
-            app.recordNewConversationSessionTarget(sessionId: sessionId, conversationId: created.id)
+            app.recordNewConversationSessionTarget(sessionId: submitSessionId, conversationId: created.id)
 
             // Durable checkpoint 1: batch 1 is confirmed in destination outbox; capture latest follow-up.
             let checkpoint = app.markNewConversationFirstMessageEnqueued(
