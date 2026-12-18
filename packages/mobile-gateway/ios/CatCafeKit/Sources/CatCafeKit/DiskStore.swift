@@ -5,16 +5,25 @@ import Foundation
 /// each opened conversation, unsent drafts and the outbox.
 public struct DiskStore: Sendable {
     public let directory: URL
+    private let onRead: (@Sendable (String, Int) -> Void)?
 
     public init(folder: String = "CatCafe") {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         directory = base.appendingPathComponent(folder, isDirectory: true)
+        onRead = nil
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
     public init(directory: URL) {
         self.directory = directory
+        self.onRead = nil
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    internal init(directory: URL, onRead: (@Sendable (String, Int) -> Void)?) {
+        self.directory = directory
+        self.onRead = onRead
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
@@ -30,7 +39,9 @@ public struct DiskStore: Sendable {
     }
 
     public func read(key: String) -> Data? {
-        try? Data(contentsOf: url(for: key))
+        let data = try? Data(contentsOf: url(for: key))
+        onRead?(key, data?.count ?? 0)
+        return data
     }
 
     /// Returns whether nothing is left under `key` (also when nothing was there).

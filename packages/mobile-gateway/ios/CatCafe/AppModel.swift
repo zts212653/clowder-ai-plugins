@@ -4,9 +4,16 @@ import Observation
 import SwiftUI
 import UIKit
 
+enum AppTab: Hashable {
+    case home
+    case works
+    case general
+}
+
 enum Route: Hashable {
     case conversation(id: String, focusMessageId: String?)
     case group(id: String, name: String)
+    case newConversation
 }
 
 enum ConnectionState: Equatable {
@@ -40,8 +47,35 @@ final class AppModel {
     private(set) var serverSkewMs: EpochMs = 0
     private(set) var homeError: String?
     private(set) var connection: ConnectionState = .connecting
-    var path: [Route] = []
-    /// A short notice on home and the corner list (固定到首页, 先不看).
+    var path: [Route] = [] {
+        didSet { updateFocus() }
+    }
+    var selectedTab: AppTab = .home {
+        didSet {
+            if oldValue != selectedTab {
+                if oldValue == .general, let genId = home?.generalConversationId {
+                    stores[genId]?.leftEnd()
+                }
+                updateFocus()
+            }
+        }
+    }
+    var drawerOpen = false {
+        didSet {
+            if drawerOpen {
+                for store in stores.values { store.leftEnd() }
+            }
+            updateFocus()
+        }
+    }
+    var showMore = false { didSet { updateSheetFlag() } }
+    var showSettings = false { didSet { updateSheetFlag() } }
+    var showStale = false { didSet { updateSheetFlag() } }
+    var showQuiet = false { didSet { updateSheetFlag() } }
+    private(set) var sheetShown = false
+    /// Routable cats in desktop catalog order (`GET /v1/cats`), for the `@` mention picker.
+    private(set) var mentionCats: [MentionCat] = []
+    /// A short notice on home and the drawer/sheets.
     var toast: String?
     /// 忽略 reasons whose dismissal failed, by waiting item id: the item's card opens with its reason again.
     var ignoreReasons: [String: String] = [:]
@@ -55,6 +89,13 @@ final class AppModel {
     /// One folder per pairing (`PairingFolders`): `disk` is the folder of the Mac paired now.
     @ObservationIgnored private let folders = PairingFolders()
     @ObservationIgnored private(set) var disk: DiskStore = PairingFolders().unpairedStore
+    /// Per-pairing persisted draft and in-flight creation key for the New Conversation screen.
+    @ObservationIgnored private(set) var newConversationCopies: NewConversationCopies = NewConversationCopies(disk: PairingFolders().unpairedStore)
+    @ObservationIgnored private var heldNewConversation: [String: NewConversationCopies] = [:]
+    /// Completed New Conversation editor sessions -> their created conversation id (for delayed media picks).
+    @ObservationIgnored private var newConversationSessionTargets: [String: String] = [:]
+    /// Monotonic counter bumped whenever `newConversationCopies` changes so `NewConversationView` stays in sync.
+    private(set) var newConversationVersion = 0
     @ObservationIgnored let avatars = AvatarCache()
     @ObservationIgnored let pictures = PictureCache()
     @ObservationIgnored private let pairingStore = PairingStore()
@@ -99,11 +140,14 @@ final class AppModel {
     @ObservationIgnored private var pinWrites: [String: Task<Bool, Never>] = [:]
     /// Corrections of an @ on their way, per item: one write at a time, in the order asked.
     @ObservationIgnored private var verdictWrites: [String: Task<Bool, Never>] = [:]
+    /// Serialized 「总」 label switch.
+    @ObservationIgnored private var generalWrite: Task<Bool, Never>?
 
     init() {
         let saved = pairingStore.load()
         // The saved pairing's folder (on the first launch of per-pairing folders, the old single store becomes it).
         disk = folders.atLaunch(saved: saved?.gateway.endpoint.fingerprint)
+        newConversationCopies = NewConversationCopies(disk: disk)
         if let saved {
             paired = saved.gateway
             client = GatewayClient(endpoint: saved.gateway.endpoint, deviceKey: saved.deviceKey)
@@ -149,6 +193,7 @@ final class AppModel {
         dropStores()
         focusSync.reset()
         disk = folder
+        loadNewConversationCopies(for: folder)
         refreshEarlier()
         home = nil
         ledger = HomeLedger()
@@ -160,6 +205,9 @@ final class AppModel {
         pictures.client = client
         pictures.clear()
         path = []
+        selectedTab = .home
+        drawerOpen = false
+        mentionCats = []
         phase = .paired
         start()
     }
@@ -179,8 +227,9 @@ final class AppModel {
     @discardableResult
     func disconnect() -> Bool {
         let saved = stores.values.map { $0.saveAll() }
-        guard saved.allSatisfy({ $0 }) else {
-            toast = String(localized: "手机存储写不进去，还有没存下的字或图，这次没断开。空出一些空间后再断开")
+        let newSaved = newConversationCopies.retry()
+        guard saved.allSatisfy({ $0 }) && newSaved else {
+            toast = String(localized: "手机存储写不进去，还有没存下的字、图或文件，这次没断开。空出一些空间后再断开")
             return false
         }
         unpair()
@@ -195,9 +244,10 @@ final class AppModel {
         // phone could not write yet (no room) is kept by the app and written once it can (`dropStores`).
         if let paired {
             for store in stores.values { store.saveAll() }
+            _ = newConversationCopies.retry()
             let names = (try? FileManager.default.contentsOfDirectory(atPath: disk.directory.path)) ?? []
             // Open conversations too: what they could not write yet, or a picture still being prepared, lands later.
-            let ids = Set(names.compactMap { LocalKeys.Unsent(fileName: $0)?.conversationId }).union(stores.keys)
+            let ids = Set(names.compactMap { LocalKeys.Unsent(fileName: $0)?.conversationId }.filter { !$0.isEmpty }).union(stores.keys)
             let titles = Dictionary(uniqueKeysWithValues: ids.compactMap { id in conversationTitle(id).map { (id, $0) } })
             folders.close(disk, fingerprint: paired.endpoint.fingerprint, macName: paired.endpoint.displayName, titles: titles)
         }
@@ -219,9 +269,17 @@ final class AppModel {
         focusedConversationId = nil
         focusSync.reset()
         path = []
+        selectedTab = .home
+        drawerOpen = false
+        showMore = false
+        showSettings = false
+        showStale = false
+        showQuiet = false
+        mentionCats = []
         connection = .connecting
         phase = .pairing(notice: notice)
         disk = folders.unpairedStore
+        loadNewConversationCopies(for: disk)
         refreshEarlier()
     }
 
@@ -252,7 +310,218 @@ final class AppModel {
 
     /// Whether `client` is still the one in use. What comes back after unpairing or pairing to another Mac
     /// belongs to the old one: it is dropped, never shown, kept or acted on (an old 401 must not unpair the new).
-    private func isCurrent(_ client: GatewayClient) -> Bool { self.client === client }
+    func isCurrent(_ client: GatewayClient) -> Bool { self.client === client }
+
+    // MARK: New Conversation Draft Persistence
+
+    private func loadNewConversationCopies(for store: DiskStore) {
+        newConversationSessionTargets = [:]
+        let key = store.directory.standardizedFileURL.path
+        if let kept = heldNewConversation.removeValue(forKey: key) {
+            newConversationCopies = kept
+            _ = newConversationCopies.reread()
+            _ = newConversationCopies.retry()
+        } else {
+            newConversationCopies = NewConversationCopies(disk: store)
+        }
+        newConversationVersion += 1
+    }
+
+    private func holdCurrentNewConversationCopies() {
+        _ = newConversationCopies.retry()
+        if !newConversationCopies.allSaved {
+            let key = newConversationCopies.folder.standardizedFileURL.path
+            heldNewConversation[key] = newConversationCopies
+        }
+    }
+
+    private func retryHeldNewConversationCopies() {
+        for (key, var copies) in heldNewConversation {
+            _ = copies.reread()
+            heldNewConversation[key] = copies.retry() ? nil : copies
+        }
+        _ = newConversationCopies.reread()
+        let receipts = HandoffReceipts.load(in: disk)
+        let pendingHandoffs = newConversationCopies.screen.pendingCreations.filter {
+            $0.firstMessageEnqueued && $0.createdConversationId != nil
+        }
+        for pending in pendingHandoffs {
+            guard let cid = pending.createdConversationId, let store = stores[cid] else { continue }
+            if receipts.adoptedRequestIds.contains(pending.requestId) {
+                _ = finishNewConversationCreation(requestId: pending.requestId)
+                continue
+            }
+            if store.adoptDraft(
+                text: pending.followUp.text,
+                pictures: pending.followUp.pictures,
+                files: pending.followUp.files
+            ) {
+                _ = markNewConversationFollowUpAdopted(requestId: pending.requestId)
+                _ = finishNewConversationCreation(requestId: pending.requestId)
+            }
+        }
+        _ = newConversationCopies.retry()
+    }
+
+    var newConversationSavedDrafts: [NewConversationDraft.SavedDraft] {
+        _ = newConversationVersion
+        return newConversationCopies.savedDrafts
+    }
+
+    private func isCurrentNewConversationFolder(_ originFolder: URL) -> Bool {
+        guard case .paired = phase else { return false }
+        return originFolder.standardizedFileURL.path == disk.directory.standardizedFileURL.path
+    }
+
+    func claimNewConversationEditor(sessionId: String, originFolder: URL) {
+        guard isCurrentNewConversationFolder(originFolder) else { return }
+        newConversationCopies.claimEditor(sessionId: sessionId)
+        newConversationVersion += 1
+    }
+
+    func isCreatingNewConversation(for sessionId: String) -> Bool {
+        _ = newConversationVersion
+        return newConversationCopies.hasActiveCreation(for: sessionId)
+    }
+
+    func newConversationEditorContent(for sessionId: String) -> NewConversationDraft.EditorContent {
+        _ = newConversationVersion
+        return newConversationCopies.editorContent(for: sessionId)
+    }
+
+    @discardableResult
+    func saveNewConversationEditor(
+        sessionId: String,
+        originFolder: URL,
+        text: String,
+        pictures: [OutgoingImage],
+        files: [OutgoingFile]
+    ) -> Bool {
+        guard isCurrentNewConversationFolder(originFolder) else { return true }
+        let saved = newConversationCopies.saveEditor(
+            sessionId: sessionId,
+            text: text,
+            pictures: pictures,
+            files: files
+        )
+        newConversationVersion += 1
+        return saved
+    }
+
+    /// Attaches a newly prepared picture for a New Conversation screen, preserving pairing and session ownership:
+    /// - If the pairing changed while preparing, parks the picture in the original pairing folder's isolated drafts.
+    /// - If the originating session already created a conversation, routes the picture straight to that conversation.
+    /// - Otherwise appends to the session's own creation/draft or parks in an isolated `SavedDraft` without ever
+    ///   overwriting a successor New Conversation screen's text or files.
+    @discardableResult
+    func attachNewConversationPicture(
+        _ picture: ComposerPicture,
+        fromSession sessionId: String,
+        originFolder: URL
+    ) -> Bool {
+        let originPath = originFolder.standardizedFileURL.path
+        let currentPath = disk.directory.standardizedFileURL.path
+        if originPath != currentPath {
+            if var heldCopies = heldNewConversation[originPath] {
+                _ = heldCopies.parkPicture(picture.image, originSessionId: sessionId)
+                heldNewConversation[originPath] = heldCopies.allSaved ? nil : heldCopies
+            } else {
+                var other = NewConversationCopies(disk: DiskStore(directory: originFolder))
+                _ = other.parkPicture(picture.image, originSessionId: sessionId)
+                if !other.allSaved { heldNewConversation[originPath] = other }
+            }
+            refreshEarlier()
+            return false
+        }
+        guard case .paired = phase else { return false }
+        if let createdCid = newConversationSessionTargets[sessionId] {
+            store(for: createdCid).attach(picture)
+            return false
+        }
+        let landedInLiveEditor = newConversationCopies.attachPicture(picture.image, fromSession: sessionId)
+        newConversationVersion += 1
+        return landedInLiveEditor
+    }
+
+    func recordNewConversationSessionTarget(sessionId: String, conversationId: String) {
+        newConversationSessionTargets[sessionId] = conversationId
+    }
+
+    func detachNewConversationEditor(sessionId: String, originFolder: URL) {
+        guard isCurrentNewConversationFolder(originFolder) else { return }
+        newConversationCopies.detachEditor(sessionId: sessionId)
+        newConversationVersion += 1
+    }
+
+    /// Loads `id` into the active New Conversation composer and returns the rotated session token on success.
+    /// Any in-flight media prepare started under `fromSession` will therefore route to the parked outgoing draft.
+    @discardableResult
+    func loadNewConversationSavedDraft(
+        id: String,
+        fromSession sessionId: String,
+        originFolder: URL
+    ) -> String? {
+        guard isCurrentNewConversationFolder(originFolder) else { return nil }
+        let nextSession = newConversationCopies.loadSavedDraft(id: id, fromSession: sessionId)
+        if nextSession != nil { newConversationVersion += 1 }
+        return nextSession
+    }
+
+    @discardableResult
+    func discardNewConversationSavedDraft(id: String, originFolder: URL) -> Bool {
+        guard isCurrentNewConversationFolder(originFolder) else { return true }
+        let ok = newConversationCopies.discardSavedDraft(id: id)
+        if ok { newConversationVersion += 1 }
+        return ok
+    }
+
+    func beginNewConversationCreation(
+        editorSessionId: String,
+        originFolder: URL,
+        preferredCats: [String],
+        expectTo: [String]?
+    ) -> NewConversationDraft.PendingCreation? {
+        guard isCurrentNewConversationFolder(originFolder) else { return nil }
+        let pending = newConversationCopies.beginCreation(
+            editorSessionId: editorSessionId,
+            preferredCats: preferredCats,
+            expectTo: expectTo
+        )
+        newConversationVersion += 1
+        return pending
+    }
+
+    @discardableResult
+    func markNewConversationFirstMessageEnqueued(
+        requestId: String,
+        conversationId: String
+    ) -> NewConversationDraft.PendingCreation? {
+        let updated = newConversationCopies.markFirstMessageEnqueued(
+            requestId: requestId,
+            conversationId: conversationId
+        )
+        newConversationVersion += 1
+        return updated
+    }
+
+    @discardableResult
+    func markNewConversationFollowUpAdopted(requestId: String) -> Bool {
+        newConversationCopies.markFollowUpAdopted(requestId: requestId)
+    }
+
+    @discardableResult
+    func finishNewConversationCreation(requestId: String) -> Bool {
+        let saved = newConversationCopies.finishCreation(requestId: requestId)
+        newConversationVersion += 1
+        return saved
+    }
+
+    @discardableResult
+    func restoreFailedNewConversationCreation(requestId: String, reason: String? = nil) -> Bool {
+        let saved = newConversationCopies.restoreFailedCreation(requestId: requestId, reason: reason)
+        newConversationVersion += 1
+        return saved
+    }
 
     // MARK: Lifecycle
 
@@ -263,11 +532,13 @@ final class AppModel {
         // Conversations let go before all they held was on disk: written now if the phone can (into another
         // pairing's folder, too: 「全部」 lists what is there now).
         held.retry()
+        retryHeldNewConversationCopies()
         refreshEarlier()
         guard client != nil else { return }
         watchLink.offer()
         updateFocus()
         Task { await refreshHome() }
+        Task { await refreshCats() }
         if eventTask == nil { startEvents() }
     }
 
@@ -319,6 +590,20 @@ final class AppModel {
         saveSettled()
     }
 
+    /// Fetches routable cats in the desktop's catalog order for the `@` mention picker.
+    func refreshCats() async {
+        guard let client else { return }
+        do {
+            let list = try await client.cats()
+            guard isCurrent(client) else { return }
+            mentionCats = list
+        } catch _ where !isCurrent(client) {
+            return
+        } catch {
+            // Non-fatal: an older gateway without `/v1/cats` keeps mentionCats empty.
+        }
+    }
+
     /// The shown home is always computed by the ledger from the newest home and the unsettled actions.
     private func show(animated: Bool = false) {
         if animated {
@@ -326,6 +611,7 @@ final class AppModel {
         } else {
             home = ledger.shown
         }
+        updateFocus()
     }
 
     /// The cache keeps the newest home with the actions that went through (PROTOCOL.md).
@@ -369,7 +655,7 @@ final class AppModel {
             ledger.pinFailed(id, action: action)
             show(animated: true)
             saveSettled()
-            toast = (pinned ? String(localized: "没能固定到首页：") : String(localized: "没能取消固定：")) + Self.describe(error)
+            toast = (pinned ? String(localized: "没能置顶：") : String(localized: "没能取消置顶：")) + Self.describe(error)
             return false
         }
         guard isCurrent(client) else { return false }
@@ -377,7 +663,51 @@ final class AppModel {
         show()
         saveSettled()
         stores[id]?.conversation?.homePinned = pinned
-        toast = pinned ? String(localized: "已固定到首页") : String(localized: "已取消固定")
+        toast = pinned ? String(localized: "已置顶") : String(localized: "已取消置顶")
+        return true
+    }
+
+    /// Tags `conversation` with 「总」 (removing 「总」 from any other conversation) so the bottom 「总」 tab opens it.
+    @discardableResult
+    func setGeneral(_ conversation: Conversation) async -> Bool {
+        guard let client else { return false }
+        let id = conversation.id
+        let action = ledger.beginGeneral(id, conversation: conversation)
+        show(animated: true)
+        let previous = generalWrite
+        let write = Task { @MainActor [weak self] in
+            _ = await previous?.value
+            return await self?.writeGeneral(client, id, action: action) ?? false
+        }
+        generalWrite = write
+        let done = await write.value
+        if generalWrite == write { generalWrite = nil }
+        return done
+    }
+
+    private func writeGeneral(_ client: GatewayClient, _ id: String, action: Int) async -> Bool {
+        guard isCurrent(client) else { return false }
+        let answer: SetGeneralResponse
+        do {
+            answer = try await client.setGeneral(id)
+        } catch _ where !isCurrent(client) {
+            return false
+        } catch {
+            handle(error)
+            ledger.generalFailed(action: action)
+            show(animated: true)
+            saveSettled()
+            toast = String(localized: "没能设为「总」：") + Self.describe(error)
+            return false
+        }
+        guard isCurrent(client) else { return false }
+        ledger.generalSucceeded(action: action, run: answer.run, version: answer.version)
+        show()
+        saveSettled()
+        for (storeId, store) in stores {
+            store.conversation?.isGeneral = (storeId == id)
+        }
+        toast = String(localized: "已设为「总」")
         return true
     }
 
@@ -515,9 +845,11 @@ final class AppModel {
         for store in stores.values {
             if let copies = store.letGo() { held.letGo(copies) }
         }
+        holdCurrentNewConversationCopies()
         stores = [:]
         pinWrites = [:]
         verdictWrites = [:]
+        generalWrite = nil
     }
 
     /// A picture he picked in a conversation let go while it was being prepared (he unpaired or paired again, or the
@@ -549,7 +881,14 @@ final class AppModel {
         if store.conversation == nil { store.conversation = conversation }
     }
 
+    func openNewConversation() {
+        drawerOpen = false
+        if path.last == .newConversation { return }
+        path.append(.newConversation)
+    }
+
     func open(_ conversation: Conversation, focusMessageId: String? = nil) {
+        drawerOpen = false
         seed(conversation)
         path.append(.conversation(id: conversation.id, focusMessageId: focusMessageId))
     }
@@ -604,9 +943,19 @@ final class AppModel {
         }.first
     }
 
-    /// Whether `conversationId` is the screen on top with the app active and no app-wide dialog over it.
+    /// Whether `conversationId` is the screen on top with the app active and no drawer, sheet or dialog over it.
     func isForegroundVisible(_ conversationId: String) -> Bool {
-        isActive && !dialogShown && frontConversationId == conversationId
+        isActive && !dialogShown && !drawerOpen && !sheetShown && frontConversationId == conversationId
+    }
+
+    private func updateSheetFlag() {
+        let next = showMore || showSettings || showStale || showQuiet
+        guard next != sheetShown else { return }
+        sheetShown = next
+        if next {
+            for store in stores.values { store.leftEnd() }
+        }
+        updateFocus()
     }
 
     func didOpen(_ id: String) {
@@ -623,9 +972,19 @@ final class AppModel {
         updateFocus()
     }
 
+    private var embeddedGeneralId: String? {
+        guard selectedTab == .general, path.isEmpty, !drawerOpen, !sheetShown, !dialogShown else { return nil }
+        return home?.generalConversationId
+    }
+
     private func updateFocus(inBackground: Bool = false) {
-        let top = openScreens.last
-        if frontConversationId != top { frontConversationId = top }
+        let top = openScreens.last ?? embeddedGeneralId
+        if frontConversationId != top {
+            if let prev = frontConversationId, prev != top {
+                stores[prev]?.leftEnd()
+            }
+            frontConversationId = top
+        }
         let next = isActive ? top : nil
         focusedConversationId = next
         guard client != nil else { return }
@@ -741,6 +1100,7 @@ final class AppModel {
 
     private func refreshAfterReconnect() async {
         await refreshHome()
+        await refreshCats()
         if let id = focusedConversationId { await stores[id]?.refresh() }
     }
 

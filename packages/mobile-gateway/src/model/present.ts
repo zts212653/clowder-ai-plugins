@@ -2,7 +2,7 @@ import { ALL_PAGE } from '../constants.js';
 import type { GatewayStore } from '../state/store.js';
 import { catHandle } from './cat-handle.js';
 import { foldedOf, listedStars, type HomeStar, type HomeWaitingItem } from './home-data.js';
-import type { CatRef, Conversation, ConversationStatus, GroupSlot, Home, StaleItem, Star, TalkingSlot, WaitingItem, WorkingItem } from './protocol.js';
+import type { CatRef, Conversation, ConversationStatus, GroupSlot, Home, MentionCat, StaleItem, Star, TalkingSlot, WaitingItem, WorkingItem } from './protocol.js';
 import { buildQuietView, descendantsOf, indexThreads, leadingCat, type QuietView, type QuietViewInput, type ThreadIndex } from './quiet-view.js';
 import { composeStatus, conversationStatus } from './status.js';
 
@@ -104,7 +104,11 @@ export class Presenter {
   }
 
   leadCatId(threadId: string): string | null {
-    return leadingCat(this.index.byId.get(threadId), this.input.catCounts.get(threadId));
+    return (
+      leadingCat(this.index.byId.get(threadId), this.input.catCounts.get(threadId)) ??
+      this.store.homeData?.stars.find((s) => s.threadId === threadId)?.leadCatId ??
+      null
+    );
   }
 
   runningUnder(threadId: string): number {
@@ -129,7 +133,42 @@ export class Presenter {
       lastHumanAt: this.store.ownerLastAt(threadId),
       presentation: this.store.isLead(threadId) ? 'lead' : 'plain',
       homePinned: this.store.isOnHome(threadId),
+      isGeneral: this.store.isGeneral(threadId),
     };
+  }
+
+  /** Routable cats for the @ mention picker, in the desktop's catalog order. */
+  mentionCats(): MentionCat[] {
+    const all = [...this.store.cats.values()];
+    const out: MentionCat[] = [];
+    for (const cat of all) {
+      if (cat.available === false || cat.mentionPatterns.length === 0) continue;
+      let shortName = cat.nickname || cat.displayName;
+      if (cat.nickname) {
+        const seg = cat.nickname.split(/[·•・(（]/)[0]?.trim();
+        if (seg) shortName = seg;
+      } else if (cat.breedDisplayName && cat.displayName.startsWith(cat.breedDisplayName)) {
+        const rest = cat.displayName.slice(cat.breedDisplayName.length).trim();
+        if (rest) shortName = rest;
+      }
+      const handle = catHandle(cat.id, all) ?? `@${cat.mentionPatterns[0]!.replace(/^@/, '')}`;
+      out.push({
+        id: cat.id,
+        name: shortName,
+        displayName: cat.displayName,
+        ...(cat.nickname ? { nickname: cat.nickname } : {}),
+        model: cat.model,
+        defaultModel: cat.defaultModel,
+        handle,
+        mentionPatterns: [...cat.mentionPatterns],
+        ...(cat.breedId ? { breedId: cat.breedId } : {}),
+        ...(cat.breedDisplayName ? { breedDisplayName: cat.breedDisplayName } : {}),
+        ...(cat.roleDescription ? { roleDescription: cat.roleDescription } : {}),
+        avatarUrl: avatarUrl(cat.id),
+        isLead: cat.isLead,
+      });
+    }
+    return out;
   }
 
   groupName(groupId: string): string {
@@ -252,6 +291,7 @@ export class Presenter {
     const stars = listedStars(data, this.store.threads);
     // The star the owner spoke in last; among equals the host's order decides.
     const target = stars.reduce<HomeStar | null>((best, s) => (s.ownerLastAt !== null && s.ownerLastAt > (best?.ownerLastAt ?? -Infinity) ? s : best), null);
+    const generalId = this.store.generalThreadId();
     return {
       v: 1,
       serverTime: this.input.now,
@@ -264,6 +304,8 @@ export class Presenter {
       quiet: this.quiet(),
       allCount: data?.allCount ?? 0,
       composeTarget: target ? { conversationId: target.threadId, name: this.#starName(target) } : null,
+      generalConversationId: generalId,
+      generalConversation: generalId ? this.conversation(generalId) : null,
       talking: view.talking.map((slot) => this.#slot(slot)),
       working,
     };
@@ -294,12 +336,24 @@ export class Presenter {
     return { conversationId: threadId, total: ids.length, running: ids.filter((id) => this.#running.has(id)).length, conversations };
   }
 
-  /** Second layer "全部": every conversation, most recently active first, paged by offset cursor. */
-  all(cursor: string | undefined): { conversations: Conversation[]; nextCursor: string | null } {
+  /** Second layer "全部": every conversation, most recently active first, optionally filtered by `q` and paged by offset cursor. */
+  all(cursor: string | undefined, query?: string): { conversations: Conversation[]; nextCursor: string | null } {
     const offset = Math.max(0, Number.parseInt(cursor ?? '0', 10) || 0);
-    const ordered = [...this.store.threads.values()].sort((a, b) => b.lastActiveAt - a.lastActiveAt || a.id.localeCompare(b.id));
-    const page = ordered.slice(offset, offset + ALL_PAGE);
+    const trimmed = query?.trim().toLowerCase() ?? '';
+    const starNames = trimmed ? this.#starNames() : null;
+    const ordered = [...this.store.threads.values()]
+      .sort((a, b) => b.lastActiveAt - a.lastActiveAt || a.id.localeCompare(b.id))
+      .map((t) => this.conversation(t.id));
+    const matched = trimmed
+      ? ordered.filter((c) => {
+          const title = c.title.toLowerCase();
+          const starName = starNames?.get(c.id)?.toLowerCase() ?? '';
+          const catName = c.cat?.name.toLowerCase() ?? '';
+          return title.includes(trimmed) || starName.includes(trimmed) || catName.includes(trimmed);
+        })
+      : ordered;
+    const page = matched.slice(offset, offset + ALL_PAGE);
     const next = offset + page.length;
-    return { conversations: page.map((t) => this.conversation(t.id)), nextCursor: next < ordered.length ? String(next) : null };
+    return { conversations: page, nextCursor: next < matched.length ? String(next) : null };
   }
 }

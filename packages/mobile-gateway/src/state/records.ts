@@ -41,20 +41,31 @@ export interface UpstreamCat {
   readonly displayName?: string;
   readonly nickname?: string;
   readonly variantLabel?: string;
+  readonly defaultModel?: string;
+  readonly breedId?: string;
+  readonly breedDisplayName?: string;
+  readonly roleDescription?: string;
   readonly avatar?: string;
   /** The handles the host routes to this cat (`@…`). */
   readonly mentionPatterns?: readonly string[];
-  readonly roster?: { readonly available?: boolean } | null;
+  readonly roster?: { readonly available?: boolean; readonly lead?: boolean } | null;
 }
 
 export interface CatInfo {
   readonly id: string;
   readonly name: string;
+  readonly displayName: string;
+  readonly nickname?: string;
   readonly model: string | null;
+  readonly defaultModel: string | null;
+  readonly breedId?: string;
+  readonly breedDisplayName?: string;
+  readonly roleDescription?: string;
   readonly avatar: string | null;
   readonly mentionPatterns: readonly string[];
   /** The roster's `available`; undefined when the host gave none. */
   readonly available?: boolean;
+  readonly isLead: boolean;
 }
 
 export interface UpstreamGroup {
@@ -103,13 +114,25 @@ export function toThreadRecord(t: UpstreamThread, previous?: ThreadRecord): Thre
 }
 
 export function toCatInfo(c: UpstreamCat): CatInfo {
+  const nickname = c.nickname?.trim() || undefined;
+  const displayName = c.displayName?.trim() || c.name?.trim() || c.id;
+  const breedId = c.breedId?.trim() || undefined;
+  const breedDisplayName = c.breedDisplayName?.trim() || undefined;
+  const roleDescription = c.roleDescription?.trim() || undefined;
   return {
     id: c.id,
-    name: c.nickname?.trim() || c.displayName?.trim() || c.name?.trim() || c.id,
+    name: nickname || displayName,
+    displayName,
+    ...(nickname ? { nickname } : {}),
     model: c.variantLabel?.trim() || null,
+    defaultModel: c.defaultModel?.trim() || null,
+    ...(breedId ? { breedId } : {}),
+    ...(breedDisplayName ? { breedDisplayName } : {}),
+    ...(roleDescription ? { roleDescription } : {}),
     avatar: c.avatar?.trim() || null,
     mentionPatterns: Array.isArray(c.mentionPatterns) ? c.mentionPatterns.filter((p): p is string => typeof p === 'string' && p.length > 0) : [],
     ...(typeof c.roster?.available === 'boolean' ? { available: c.roster.available } : {}),
+    isLead: c.roster?.lead === true,
   };
 }
 

@@ -20,7 +20,8 @@
     "unread": 0,
     "lastHumanAt": 1795959800000,
     "presentation": "lead",
-    "homePinned": true
+    "homePinned": true,
+    "isGeneral": true
   },
   "children": {
     "total": 71,
@@ -163,5 +164,6 @@
     "text": "",
     "revision": 0
   },
-  "phoneFocused": false
+  "phoneFocused": false,
+  "inThreadCatIds": ["opus55"]
 }

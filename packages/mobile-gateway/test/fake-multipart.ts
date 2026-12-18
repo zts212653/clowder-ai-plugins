@@ -43,22 +43,53 @@ export async function readForm(req: IncomingMessage): Promise<{ fields: Record<s
   return { fields, files };
 }
 
-/** The fields as the host's schema reads them: `confirmedTargetCats` always a list. */
+/** The fields as the host's schema reads them: `confirmedTargetCats` always a list, `contextAttachments` parsed from JSON. */
 export function formBody(fields: Record<string, string | string[]>): Record<string, unknown> {
-  const { confirmedTargetCats, ...rest } = fields;
-  return { ...rest, ...(confirmedTargetCats === undefined ? {} : { confirmedTargetCats: [confirmedTargetCats].flat() }) };
+  const { confirmedTargetCats, contextAttachments, ...rest } = fields;
+  let parsedAttachments: unknown = contextAttachments;
+  if (typeof contextAttachments === 'string') {
+    try {
+      parsedAttachments = JSON.parse(contextAttachments);
+    } catch {
+      parsedAttachments = contextAttachments;
+    }
+  }
+  return {
+    ...rest,
+    ...(confirmedTargetCats === undefined ? {} : { confirmedTargetCats: [confirmedTargetCats].flat() }),
+    ...(parsedAttachments === undefined ? {} : { contextAttachments: parsedAttachments }),
+  };
 }
 
 /**
  * As the host stores a multipart send: each image file under `/uploads/<time>-<random>.<ext>` (then served),
- * and the message's content blocks: its text, then one image block per picture.
+ * each non-image file as a `{type: 'file'}` block, plus optional context attachments.
  */
-export function storeUploads(media: Map<string, FakeFile>, content: string, files: readonly FormFile[]): unknown[] {
+export function storeUploads(
+  media: Map<string, FakeFile>,
+  content: string,
+  files: readonly FormFile[],
+  contextAttachments: readonly unknown[] = [],
+): unknown[] {
   const pictures = files.filter((f) => f.type.startsWith('image/'));
+  const others = files.filter((f) => !f.type.startsWith('image/'));
   const urls = pictures.map((f) => {
     const url = `/uploads/${Date.now()}-${randomBytes(4).toString('hex')}.${f.type === 'image/png' ? 'png' : 'jpg'}`;
     media.set(url, { type: f.type, body: f.data });
     return url;
   });
-  return [...(content ? [{ type: 'text', text: content }] : []), ...urls.map((url) => ({ type: 'image', url }))];
+  const fileBlocks = others.map((f) => ({
+    type: 'file',
+    url: `/uploads/${Date.now()}-${randomBytes(4).toString('hex')}-${f.filename}`,
+    name: f.filename,
+    mimeType: f.type,
+    size: f.data.length,
+  }));
+  const attachmentBlocks = contextAttachments.map((attachment) => ({ type: 'context_attachment', attachment }));
+  return [
+    ...(content ? [{ type: 'text', text: content }] : []),
+    ...attachmentBlocks,
+    ...urls.map((url) => ({ type: 'image', url })),
+    ...fileBlocks,
+  ];
 }

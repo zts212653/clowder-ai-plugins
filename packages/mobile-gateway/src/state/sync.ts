@@ -16,14 +16,14 @@ import { ACTIVITY_WINDOW_DAYS, descendantsOf, leadingCat } from '../model/quiet-
 import { applyActivity, KeyedThrottle, sameStatus, type ActivityEvent } from '../model/status.js';
 import type { SseHub } from '../sse/hub.js';
 import { UpstreamError, type UpstreamClient } from '../upstream/http.js';
-import { readCats, readExecutions, readGroups, readMessages, readThreads } from '../upstream/reads.js';
+import { readCatOrder, readCats, readExecutions, readGroups, readMessages, readThreads } from '../upstream/reads.js';
 import { MessageIntake, namedMessages } from './message-intake.js';
 import type { UpstreamEventName } from '../upstream/socket.js';
 import { HomeDataSync } from './home-data-sync.js';
 import type { LabelKeeper } from './label-keeper.js';
 import { Coalescer, guard, KeyedDebounce, restAfter, SingleFlight, type Logger } from './schedule.js';
 import { readThreadInto } from './thread-reads.js';
-import { toCatInfo, type GatewayStore, type UpstreamThread } from './store.js';
+import { type GatewayStore, type UpstreamThread } from './store.js';
 
 // The gateway shares the API process and starts with it, when the host is busiest. Cat replies carry
 // tool events and can be large: at start each recent thread's latest page is read, one thread at a
@@ -191,11 +191,10 @@ export class Sync {
     }
   }
 
-  /** The host's cats as they are now: one it no longer lists is gone (its handle with it). */
+  /** The host's cats as they are now, sorted by desktop `catOrder`: one it no longer lists is gone. */
   async #readCats(): Promise<void> {
-    const cats = (await readCats(this.#o.upstream)).filter((cat) => typeof cat?.id === 'string');
-    this.#o.store.cats.clear();
-    for (const cat of cats) this.#o.store.cats.set(cat.id, toCatInfo(cat));
+    const [cats, catOrder] = await Promise.all([readCats(this.#o.upstream), readCatOrder(this.#o.upstream)]);
+    this.#o.store.setCats(cats, catOrder);
   }
 
   async #readThreads(): Promise<void> {
@@ -450,16 +449,24 @@ export class Sync {
    * the host's form (the same id, its pictures in `blocks`) is read now and published once, in place of the
    * phone's pending bubble; a read that fails is made good by the next sync, which publishes it the same way.
    */
-  ownerSent(threadId: string, messageId: string, clientId: string, text: string, at: number, pictures = false): void {
+  ownerSent(
+    threadId: string,
+    messageId: string,
+    clientId: string,
+    text: string,
+    at: number,
+    attachments = false,
+    quote: Message['quote'] = null,
+  ): void {
     this.#unreadIds.delete(threadId);
-    this.#o.store.noteOwnerSent(threadId, messageId, at, pictures);
-    if (pictures) this.#messages.read(threadId, [messageId]);
-    else this.#echo(threadId, messageId, clientId, text, at);
+    this.#o.store.noteOwnerSent(threadId, messageId, at, attachments);
+    if (attachments) this.#messages.read(threadId, [messageId]);
+    else this.#echo(threadId, messageId, clientId, text, at, quote);
     this.homeData.soon(); // answering a cat may clear what waits, and the owner spoke: the ranking moves
     this.changed();
   }
 
-  #echo(threadId: string, messageId: string, clientId: string, text: string, at: number): void {
+  #echo(threadId: string, messageId: string, clientId: string, text: string, at: number, quote: Message['quote'] = null): void {
     const message: Message = {
       id: messageId,
       clientId,
@@ -467,7 +474,7 @@ export class Sync {
       author: { kind: 'user' },
       text,
       at,
-      quote: null,
+      quote,
       blocks: [],
       earlier: [],
       bubbles: [],
@@ -532,7 +539,8 @@ export class Sync {
         shown.add(slot.latestId);
       }
     }
-    const watched = new Set<string>([...this.#o.store.homeRows(), ...this.#o.focused(), ...shown]);
+    const generalId = this.#o.store.generalThreadId();
+    const watched = new Set<string>([...this.#o.store.homeRows(), ...(generalId ? [generalId] : []), ...this.#o.focused(), ...shown]);
     const running = new Set([...this.#o.store.executions.values()].map((e) => e.threadId));
     const since = this.#now() - ACTIVITY_WINDOW_DAYS * DAY_MS;
     const activeAt = (id: string) => index.byId.get(id)?.lastActiveAt ?? 0;

@@ -149,6 +149,7 @@ test('pictures attached to a message become one images block before its other bl
   );
   assert.deepEqual(m?.blocks, [
     { kind: 'images', items: [{ src: '/v1/media?u=%2Fuploads%2Fdemo-a.png', alt: '示例：图一' }, { src: '/v1/media?u=%2Fuploads%2Fdemo-c.jpg' }] },
+    { kind: 'files', items: [{ name: 'demo.pdf', mimeType: 'application/pdf' }] },
     { kind: 'card', title: '示例：卡片', body: '' },
   ]);
   const unservable = mapMessage(cat({ contentBlocks: [{ type: 'image', url: 'data:image/png;base64,AAAA' }] }), MAIN, cats);

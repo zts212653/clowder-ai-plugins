@@ -15,6 +15,8 @@ export interface FakeState {
   executions: any[];
   groups: any[];
   cats: any[];
+  /** Custom desktop cat order (`GET /api/config/cat-order`). */
+  catOrder?: string[];
   /**
    * The body of `GET /api/home/constellation` (build stars with `hostStar`). Left out: the host's own
    * contract sample (`HOST_SAMPLE`); null: 404, like a host older than the contract. Waiting items
@@ -45,6 +47,8 @@ export interface FakeState {
   holdBeforeThreads?: () => Promise<void> | undefined;
   /** Runs when a thread PATCH arrives, before the host applies it: a promise makes the host apply it later. */
   holdBeforePatch?: (threadId: string) => Promise<void> | undefined;
+  /** Answer a thread PATCH with this status instead (undefined: as usual). */
+  threadPatchStatus?: (threadId: string, body: any) => number | undefined;
   /** Answer a read of this thread with this status instead (undefined: as usual). */
   threadReadStatus?: (threadId: string) => number | undefined;
   /** Avatar images served by the web as `image/png`, by path (`/avatars/opus.png` is always a tiny PNG). */
@@ -108,6 +112,7 @@ export interface FakeUpstream {
   readonly io: SocketServer;
   readonly state: FakeState;
   readonly posts: any[];
+  readonly createdThreads: any[];
   readonly cancels: any[];
   /** Labels created `{body: {name, color}, csrf, via: 'POST' | 'labelByName'}`: by `POST /api/labels` or a pin's `createIfMissing`. */
   readonly labelWrites: any[];
@@ -263,6 +268,8 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   let generation = 1;
   const valid = new Set<string>();
   const posts: any[] = [];
+  const createdThreads: any[] = [];
+  const createdByKey = new Map<string, any>();
   const cancels: any[] = [];
   const labelWrites: any[] = [];
   const threadPatches: any[] = [];
@@ -370,6 +377,8 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       const csrf = req.headers['x-csrf-token'];
       threadPatches.push({ threadId: decodeURIComponent(single[1]!), body, csrf });
       await state.holdBeforePatch?.(decodeURIComponent(single[1]!));
+      const patchStatus = state.threadPatchStatus?.(decodeURIComponent(single[1]!), body);
+      if (patchStatus) return json(res, patchStatus, { error: 'unavailable' });
       const t = state.threads.find((x) => x.id === decodeURIComponent(single[1]!));
       if (!t) return json(res, 404, { error: 'Thread not found' });
       if (body.labels !== undefined) return json(res, 400, { error: 'fake: the gateway must not write a thread\'s whole label set' });
@@ -440,7 +449,32 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       labels().push(label);
       return json(res, 201, label);
     }
+    if (req.method === 'POST' && path === '/api/threads') {
+      const body = await read(req);
+      createdThreads.push({ body, csrf: req.headers['x-csrf-token'] });
+      const key = typeof body.idempotencyKey === 'string' ? body.idempotencyKey : null;
+      if (key && createdByKey.has(key)) {
+        return json(res, 200, createdByKey.get(key));
+      }
+      const now = Date.now();
+      const thread = {
+        id: `thread_demo_created_${createdThreads.length}`,
+        title: typeof body.title === 'string' && body.title.trim() ? body.title.trim() : null,
+        parentThreadId: null,
+        pinned: false,
+        labels: [],
+        participants: [],
+        preferredCats: Array.isArray(body.preferredCats) ? body.preferredCats : [],
+        createdAt: now,
+        lastActiveAt: now,
+        unreadCount: 0,
+      };
+      state.threads.push(thread);
+      if (key) createdByKey.set(key, thread);
+      return json(res, 201, thread);
+    }
     if (path === '/api/cats') return json(res, 200, { cats: state.cats });
+    if (path === '/api/config/cat-order') return json(res, 200, { catOrder: state.catOrder ?? [] });
     if (path.startsWith('/api/concierge/') && req.method !== 'GET') {
       conciergeWrites.push(`${req.method} ${path}`);
       return json(res, 200, { threadId: 'thread_demo_created_by_mistake' });
@@ -594,8 +628,9 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       const form = contentType.startsWith('multipart/form-data') ? await readForm(req) : null;
       const body: any = form ? formBody(form.fields) : await read(req);
       posts.push({ body, csrf: req.headers['x-csrf-token'], contentType, ...(form ? { files: form.files } : {}) });
-      // As the host's schema: a message needs words (content, or a context attachment); pictures are not enough.
-      if (form && !String(body.content ?? '').trim()) return json(res, 400, { error: 'Invalid form fields' });
+      // As the host's schema: a message needs words (content, or a context attachment); pictures/files alone are not enough.
+      const attachments = Array.isArray(body.contextAttachments) ? body.contextAttachments : [];
+      if (form && !String(body.content ?? '').trim() && attachments.length === 0) return json(res, 400, { error: 'Invalid form fields' });
       const refused = state.refuseSend?.(body);
       if (refused) return json(res, refused.status, refused.body);
       await state.holdBeforeSend?.(body);
@@ -604,6 +639,14 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       let message = list.find((m) => m.clientMessageId === body.idempotencyKey);
       if (!message) {
         const at = Date.now();
+        const contentBlocks = form
+          ? storeUploads((state.media ??= new Map()), body.content, form.files, attachments)
+          : attachments.length
+            ? [
+                ...(body.content ? [{ type: 'text', text: body.content }] : []),
+                ...attachments.map((attachment: unknown) => ({ type: 'context_attachment', attachment })),
+              ]
+            : undefined;
         message = {
           id: `${String(at).padStart(16, '0')}-000001-${posts.length.toString(16).padStart(8, '0')}`,
           type: 'user',
@@ -612,7 +655,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
           content: body.content,
           timestamp: at,
           clientMessageId: body.idempotencyKey,
-          ...(form ? { contentBlocks: storeUploads((state.media ??= new Map()), body.content, form.files) } : {}),
+          ...(contentBlocks ? { contentBlocks } : {}),
         };
         list.push(message);
         state.messages.set(body.threadId, list);
@@ -655,6 +698,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     io,
     state,
     posts,
+    createdThreads,
     cancels,
     labelWrites,
     threadPatches,

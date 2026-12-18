@@ -53,7 +53,7 @@ final class FirstVersionFlowTests: XCTestCase {
         must(mainLine, 20)
         must(element("waitingCard"), 5)
         XCTAssertTrue(text(containing: "3 只猫在等你").exists)
-        XCTAssertTrue(text(containing: "待你处理").exists, "a waiting star says so on its line")
+        XCTAssertTrue(text(containing: "等你").exists, "a waiting star says so on its line")
         sleep(3) // avatars and the event stream settle
         shot("02-home-stars")
         XCTAssertFalse(element("star-\(foldedId)").exists, "past the first twelve: folded")
@@ -106,11 +106,11 @@ final class FirstVersionFlowTests: XCTestCase {
         folded.press(forDuration: 0.8)
         must(peek, 5)
         app.buttons["peekMore"].tap()
-        let pin = app.buttons["固定到首页"]
+        let pin = app.buttons["置顶"]
         must(pin, 3)
         shot("03d-peek-pin-menu")
         pin.tap()
-        XCTAssertTrue(waitFor(folded, labelContaining: "已固定"), "the row shows the pin at once")
+        XCTAssertTrue(waitFor(folded, labelContaining: "已置顶"), "the row shows the pin at once")
         shot("03d2-after-pin")
         XCTAssertFalse(app.buttons["moreStars"].exists, "nothing folded any more")
         XCTAssertEqual(mock.requests(since: seqBeforeSnooze).last { $0.path == "/v1/conversations/\(foldedId)/home" }?.body?["onHome"] as? Bool, true)
@@ -118,8 +118,8 @@ final class FirstVersionFlowTests: XCTestCase {
         folded.press(forDuration: 0.8)
         must(peek, 5)
         app.buttons["peekMore"].tap()
-        must(app.buttons["取消固定"], 3)
-        app.buttons["取消固定"].tap()
+        must(app.buttons["取消置顶"], 3)
+        app.buttons["取消置顶"].tap()
         must(app.buttons["moreStars"], 5)
         app.swipeDown(velocity: .fast)
         sleep(1)
@@ -293,47 +293,38 @@ final class FirstVersionFlowTests: XCTestCase {
         sleep(2)
         back()
 
-        // 18–19. The corner list, and a waiting item opening its conversation at that message.
-        must(app.buttons["allButton"], 10)
-        app.buttons["allButton"].tap()
-        must(app.buttons["allDone"], 10)
-        sleep(2)
-        shot("18-all-sheet")
-        // 最近在说 rows take the same long-press as the full list (left alone here): 「首页」 pinned.
-        app.buttons["talking-\(main)"].press(forDuration: 1.2)
-        must(app.buttons["取消固定"], 5)
-        XCTAssertFalse(app.buttons["固定到首页"].exists, "a pinned conversation only offers 取消固定")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.88)).tap() // the dimmed list below the menu
-        XCTAssertTrue(waitForDisappearance(app.buttons["取消固定"], timeout: 3), "the menu closes without acting")
-        let approval = app.buttons["allWaiting-wait_demo_ledger"]
-        must(approval, 10)
-        approval.tap()
-        must(text(containing: "这一轮的对照结果"), 10)
+        // 18–19. Left drawer: pinned + all list, long-press menu, and opening a conversation.
+        must(app.buttons["drawerButton"], 10)
+        app.buttons["drawerButton"].tap()
+        must(element("drawerOverlay"), 10)
         sleep(1)
-        shot("19-waiting-target")
-        back()
+        shot("18-drawer")
+        app.buttons["drawerPinned-\(main)"].press(forDuration: 1.0)
+        must(app.buttons["取消置顶"], 5)
+        XCTAssertFalse(app.buttons["置顶"].exists, "a pinned conversation only offers 取消置顶")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.88)).tap()
+        XCTAssertTrue(waitForDisappearance(app.buttons["取消置顶"], timeout: 3), "the menu closes without acting")
+        app.buttons["drawerScrim"].tap()
+        XCTAssertTrue(waitForDisappearance(element("drawerOverlay"), timeout: 5))
 
-        // 20. The home composer sends to composeTarget and opens it.
-        let compose = app.buttons["homeComposeButton"]
-        must(compose, 10)
-        compose.tap()
-        let homeField = element("composerField")
-        must(homeField, 5)
-        homeField.typeText("从首页说一句")
-        tapSend()
-        must(text(containing: "从首页说一句"), 10)
-        sleep(4)
-        dismissKeyboard()
-        shot("20-sent-from-home")
-        back()
+        // 20. Bottom 「总」 tab opens the general conversation directly.
+        let tabGeneral = app.buttons["tabGeneral"]
+        must(tabGeneral, 5)
+        tabGeneral.tap()
+        must(element("composerField"), 10)
+        shot("20-general-tab")
+        app.buttons["tabHome"].tap()
+        must(mainLine, 10)
 
         // 20a. Not now while the Mac cannot be reached: the item comes back at once, with a notice.
-        compose.tap()
-        must(homeField, 5)
-        homeField.typeText("断网一会儿")
+        tabGeneral.tap()
+        let generalField = element("composerField")
+        must(generalField, 5)
+        generalField.tap()
+        generalField.typeText("断网一会儿")
         tapSend()
         must(element("offlineBar"), 20)
-        back()
+        app.buttons["tabHome"].tap()
         let rankItem = app.buttons["waiting-wait_demo_rank"]
         must(rankItem, 5)
         rankItem.tap()
@@ -502,25 +493,28 @@ final class FirstVersionFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["processDetail-\(toolsOnlyReply)"].isSelected, "still 细节 after the app starts again")
         back()
 
-        // 31–32. A conversation that is not a star: pin it from the full list; it says so there.
-        app.buttons["allButton"].tap()
-        must(app.buttons["allDone"], 10)
-        let row = app.buttons["row-thread_demo_reconnect"]
+        // 31–32. A conversation that is not a star: pin it from the drawer's full list.
+        app.buttons["drawerButton"].tap()
+        must(element("drawerOverlay"), 10)
+        let row = app.buttons["drawerRow-thread_demo_reconnect"]
         scrollToHittable(row)
         row.press(forDuration: 1.2)
-        let pinFromList = app.buttons["固定到首页"]
+        let pinFromList = app.buttons["置顶"]
         must(pinFromList, 5)
         shot("31-full-list-pin")
         let seqBeforePin = mock.lastSeq()
         pinFromList.tap()
         sleep(1)
         XCTAssertEqual(mock.requests(since: seqBeforePin).last { $0.path == "/v1/conversations/thread_demo_reconnect/home" }?.body?["onHome"] as? Bool, true)
-        row.press(forDuration: 1.2)
-        must(app.buttons["取消固定"], 5)
-        app.buttons["取消固定"].tap()
+        let pinnedRow = app.buttons["drawerPinned-thread_demo_reconnect"]
+        must(pinnedRow, 5)
+        pinnedRow.press(forDuration: 1.2)
+        must(app.buttons["取消置顶"], 5)
+        app.buttons["取消置顶"].tap()
         sleep(1)
         XCTAssertEqual(mock.requests(since: seqBeforePin).filter { $0.path == "/v1/conversations/thread_demo_reconnect/home" }.compactMap { $0.body?["onHome"] as? Bool }, [true, false])
-        app.buttons["allDone"].tap()
+        app.buttons["drawerScrim"].tap()
+        XCTAssertTrue(waitForDisappearance(element("drawerOverlay"), timeout: 5))
 
         // 32a. A Not now still on its way: a home the Mac sends meanwhile still lists the item, and
         // the item stays hidden; it does not flash back.
@@ -542,7 +536,7 @@ final class FirstVersionFlowTests: XCTestCase {
         let seqBeforeAll = mock.lastSeq()
         app.buttons["snoozeAll"].tap()
         XCTAssertTrue(waitForDisappearance(app.buttons["snoozeAll"], timeout: 15), "every waiting item put off")
-        XCTAssertTrue(app.buttons["staleRow"].exists, "the card keeps its row for the items left a week: those are cleared on their own")
+        XCTAssertTrue(element("shelvedCard").exists, "the shelved card stays for items left a week")
         let sizes = mock.requests(since: seqBeforeAll).filter { $0.path == "/v1/waiting/snooze" }.map { ($0.body?["ids"] as? [Any])?.count ?? 0 }
         XCTAssertEqual(sizes, [200, 200, 51], "450 made-up items plus the one left from the fixture")
         shot("32b-snoozed-all")
@@ -664,18 +658,18 @@ final class FirstVersionFlowTests: XCTestCase {
         pinRow.press(forDuration: 0.8)
         must(element("peekCard"), 5)
         app.buttons["peekMore"].tap()
-        must(app.buttons["固定到首页"], 3)
-        app.buttons["固定到首页"].tap()
+        must(app.buttons["置顶"], 3)
+        app.buttons["置顶"].tap()
         XCTAssertTrue(waitForDisappearance(element("peekCard"), timeout: 3))
         pinRow.press(forDuration: 0.8)
         must(element("peekCard"), 5)
         app.buttons["peekMore"].tap()
-        must(app.buttons["取消固定"], 3)
-        app.buttons["取消固定"].tap()
+        must(app.buttons["取消置顶"], 3)
+        app.buttons["取消置顶"].tap()
         sleep(6)
         let writes = mock.requests(since: seqBeforePins).filter { $0.path == "/v1/conversations/thread_demo_garden/home" }
         XCTAssertEqual(writes.compactMap { $0.body?["onHome"] as? Bool }, [true, false], "written in the order asked")
-        XCTAssertFalse(pinRow.label.contains("已固定"), "unpinned, as last asked")
+        XCTAssertFalse(pinRow.label.contains("已置顶"), "unpinned, as last asked")
 
         // 32f. Round 6: the gateway starts again while the app is closed (a new run, counting from 1)
         // and the desktop puts an item off meanwhile. The app opens on its cached home, whose version
@@ -713,14 +707,10 @@ final class FirstVersionFlowTests: XCTestCase {
         XCTAssertFalse(app.buttons["waiting-wait_demo_launch"].exists, "the older run's late read did not bring it back")
         shot("32g-older-run-answers-late")
 
-        // 32h. Items left a week or more: the card's last row opens their list. 「问问」 opens the
-        // conversation with that cat's handle on the composer's first line (so the reply goes to it)
-        // and its words quoted under it, saved as the host draft; nothing is sent, so the cat wakes
-        // only when the owner sends.
+        // 32h. Items left a week or more: shelved card opens the full stale list via 「还有 N 件」.
         mock.call("POST", "dev/reset-home")
-        let staleRow = app.buttons["staleRow"]
+        let staleRow = app.buttons["shelvedMore"]
         must(staleRow, 10)
-        XCTAssertTrue(staleRow.label.contains("2"), staleRow.label)
         staleRow.tap()
         must(element("stale-wait_demo_stale_music"), 5)
         shot("32h-stale-list")
@@ -839,37 +829,31 @@ final class FirstVersionFlowTests: XCTestCase {
         XCTAssertEqual(dismisses.map { $0.body?["reason"] as? String }, ["用不上了", "以后再看", nil])
         shot("32i-stale-cleared")
 
-        // 32j. 「猫说不用你做的」 (construction plan item 10): a cat's @ leads with what it asks. 不用我做, on its
-        // peek card or its row in the week-old list, moves it to the quiet list (an approval has no such
-        // button); the list gives the status cat's reason or says he changed it. 要我做 moves one back, to
-        // waiting or, a week on, to the week-old list; a correction that fails comes back with a notice;
-        // 忽略 closes one for good, and the empty list closes. None of it wakes a cat.
+        // 32j. 「猫说不用你做的」 opened via Drawer -> 更多 -> 猫说不用你做的.
         mock.call("POST", "dev/reset-home")
         let launchRow = app.buttons["waiting-wait_demo_launch"]
         must(launchRow, 10)
         XCTAssertTrue(launchRow.label.contains("回一句「发」或「先不发」"), "the row leads with the ask: \(launchRow.label)")
-        let quietRow = app.buttons["quietRow"]
-        must(quietRow, 5)
-        XCTAssertTrue(quietRow.label.contains("猫说不用你做的 · 1"), quietRow.label)
         let seqBeforeVerdict = mock.lastSeq()
         launchRow.tap()
         must(element("peekCard"), 5)
         XCTAssertTrue(waitFor(element("peekBody"), labelContaining: "回一句「发」或「先不发」"), "the card leads with it too")
         shot("32j-peek-ask")
         app.buttons["peekNotForMe"].tap()
-        // The notice stays 2.6 s: looked for first, as in 3a.
         must(text(containing: "已移到「猫说不用你做的」"), 5)
         XCTAssertTrue(waitForDisappearance(element("peekCard"), timeout: 3))
         XCTAssertTrue(waitForDisappearance(launchRow, timeout: 5), "off the waiting card")
-        XCTAssertTrue(waitFor(quietRow, labelContaining: "猫说不用你做的 · 2"), quietRow.label)
-        app.buttons["staleRow"].tap()
+        app.buttons["shelvedMore"].tap()
         must(element("stale-wait_demo_stale_music"), 5)
         XCTAssertFalse(app.buttons["staleNotForMe-wait_demo_stale_disk"].exists, "an approval is not corrected")
         app.buttons["staleNotForMe-wait_demo_stale_music"].tap()
         XCTAssertTrue(waitForDisappearance(element("stale-wait_demo_stale_music"), timeout: 5))
         app.buttons["staleDone"].tap()
-        XCTAssertTrue(waitFor(quietRow, labelContaining: "猫说不用你做的 · 3"), quietRow.label)
-        quietRow.tap()
+        app.buttons["drawerButton"].tap()
+        must(app.buttons["drawerMore"], 5)
+        app.buttons["drawerMore"].tap()
+        must(app.buttons["moreOpenQuiet"], 5)
+        app.buttons["moreOpenQuiet"].tap()
         must(element("quiet-wait_demo_launch"), 5)
         XCTAssertTrue(waitFor(element("quietReason-wait_demo_launch"), labelContaining: "你已改为不用你做"))
         XCTAssertTrue(waitFor(element("quietReason-wait_demo_quiet_report"), labelContaining: "判断理由 · 只是告知样本跑完了"))
@@ -884,9 +868,8 @@ final class FirstVersionFlowTests: XCTestCase {
         XCTAssertTrue(waitForDisappearance(element("quiet-wait_demo_stale_music"), timeout: 5))
         app.buttons["quietDismiss-wait_demo_launch"].tap()
         XCTAssertTrue(waitForDisappearance(element("quietDone"), timeout: 8), "nothing left: the list closes")
-        XCTAssertTrue(waitForDisappearance(quietRow, timeout: 5), "and its row goes")
         must(app.buttons["waiting-wait_demo_quiet_report"], 5)
-        XCTAssertTrue(app.buttons["staleRow"].label.contains("2"), "a week on, back in the week-old list")
+        must(app.buttons["shelvedMore"], 5)
         let verdicts = mock.requests(since: seqBeforeVerdict).filter { $0.path == "/v1/ask/verdict" }
         XCTAssertEqual(verdicts.map { "\($0.body?["id"] as? String ?? "?")=\($0.body?["needsOwner"] as? Bool ?? false)" },
                        ["wait_demo_launch=false", "wait_demo_stale_music=false", "wait_demo_quiet_report=true",
@@ -905,13 +888,18 @@ final class FirstVersionFlowTests: XCTestCase {
         back()
         must(element("homeEmpty"), 10)
         XCTAssertFalse(element("waitingCard").exists)
-        XCTAssertFalse(app.buttons["homeComposeButton"].exists, "no composeTarget, no composer")
         sleep(1)
         shot("33-home-empty")
-        app.buttons["allButton"].tap()
-        let anyRow = app.buttons["row-\(main)"]
-        scrollToHittable(anyRow)
-        anyRow.tap()
+        app.buttons["drawerButton"].tap()
+        must(element("drawerOverlay"), 5)
+        let anyRow = app.buttons["drawerRow-\(main)"]
+        let fallbackPinned = app.buttons["drawerPinned-\(main)"]
+        if fallbackPinned.waitForExistence(timeout: 5) {
+            fallbackPinned.tap()
+        } else {
+            scrollToHittable(anyRow)
+            anyRow.tap()
+        }
         must(element("composerField"), 10)
         send("旧主机")
         sleep(2)

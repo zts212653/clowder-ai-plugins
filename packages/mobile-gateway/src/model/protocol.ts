@@ -7,6 +7,25 @@ export interface CatRef {
   readonly avatarUrl: string;
 }
 
+/** One routable cat for the @ mention picker, in the desktop's catalog order (`GET /v1/cats`). */
+export interface MentionCat {
+  readonly id: string;
+  /** Short name shown on the row (nickname's first segment, else displayName). */
+  readonly name: string;
+  readonly displayName: string;
+  readonly nickname?: string;
+  readonly model: string | null;
+  readonly defaultModel: string | null;
+  /** The `@handle` inserted when picked (from the cat's first mention pattern / unique handle). */
+  readonly handle: string;
+  readonly mentionPatterns: readonly string[];
+  readonly breedId?: string;
+  readonly breedDisplayName?: string;
+  readonly roleDescription?: string;
+  readonly avatarUrl: string;
+  readonly isLead: boolean;
+}
+
 export type StatusKind = 'idle' | 'thinking' | 'working' | 'replying' | 'replied' | 'error';
 
 export interface ConversationStatus {
@@ -41,6 +60,8 @@ export interface Conversation {
   readonly presentation: Presentation;
   /** Carries the 「首页」 label: pinned to home, it never folds. */
   readonly homePinned: boolean;
+  /** Carries the 「总」 label: the conversation opened by the bottom 「总」 tab. */
+  readonly isGeneral?: boolean;
 }
 
 export type ConversationSlot = { readonly kind: 'conversation' } & Conversation;
@@ -154,6 +175,10 @@ export interface Home {
   readonly allCount: number;
   /** The star the owner spoke in last (its `name`; the app words the button in its own language); null when there is none. */
   readonly composeTarget: { readonly conversationId: string; readonly name: string } | null;
+  /** The conversation carrying the 「总」 label (newest active when more than one); null when none is tagged. */
+  readonly generalConversationId: string | null;
+  /** Summary of the 「总」 conversation when tagged; null otherwise. */
+  readonly generalConversation: Conversation | null;
   readonly talking: readonly TalkingSlot[];
   readonly working: readonly WorkingItem[];
 }
@@ -181,7 +206,15 @@ export type MessageBlock =
       readonly actions?: ReadonlyArray<{ readonly label: string }>;
     }
   | { readonly kind: 'images'; readonly title?: string; readonly items: readonly ImageItem[] }
+  | { readonly kind: 'files'; readonly items: readonly FileItem[] }
   | { readonly kind: 'unsupported'; readonly title: string };
+
+/** One file attached to a message (`contentBlocks` file upload). */
+export interface FileItem {
+  readonly name: string;
+  readonly mimeType?: string;
+  readonly size?: number;
+}
 
 /** One picture of an `images` block; `src` is the gateway's own path (`/v1/media?u=…`). */
 export interface ImageItem {

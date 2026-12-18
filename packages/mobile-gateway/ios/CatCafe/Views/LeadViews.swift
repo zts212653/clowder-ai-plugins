@@ -1,5 +1,6 @@
 import CatCafeKit
 import SwiftUI
+import UIKit
 
 // The lead presentation (PROTOCOL.md "What the app shows"): each cat reply reads like text
 // messages, its process folded into one card above the bubbles, and its choices writing the
@@ -15,6 +16,7 @@ struct LeadReplyView: View {
     let store: ConversationStore
     var highlighted = false
     var onLink: (InAppLink) -> Void
+    var onQuote: ((String) -> Void)? = nil
     var onChoose: (MessageBlock.Card, MessageBlock.Action) -> Void
 
     var body: some View {
@@ -26,7 +28,7 @@ struct LeadReplyView: View {
             } else if !message.earlier.isEmpty {
                 EarlierFold(message: message)
             }
-            BubbleStack(bubbles: message.leadBubbles)
+            BubbleStack(bubbles: message.leadBubbles, onQuote: onQuote)
             ForEach(Array(message.blocks.enumerated()), id: \.offset) { _, block in
                 BlockView(block: block, onLink: onLink, choices: CardView.Choices(
                     chosen: { card, action in store.draft == card.draftSentence(for: action) },
@@ -49,6 +51,14 @@ struct LeadReplyView: View {
         }
         .padding(.horizontal, -10)
         .padding(.vertical, -6)
+        .contextMenu {
+            if let onQuote, !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button("引用", systemImage: "quote.opening") { onQuote(message.text) }
+            }
+            if !message.text.isEmpty {
+                Button("拷贝", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
+            }
+        }
     }
 }
 
@@ -88,12 +98,13 @@ struct NamePlate: View {
 /// One rounded bubble per paragraph, each as wide as its text.
 struct BubbleStack: View {
     let bubbles: [String]
+    var onQuote: ((String) -> Void)? = nil
 
     var body: some View {
         if !bubbles.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(bubbles.enumerated()), id: \.offset) { _, text in
-                    MarkdownView(text: text, fill: false).bubble()
+                    MarkdownView(text: text, fill: false, onQuote: onQuote).bubble()
                 }
             }
         }

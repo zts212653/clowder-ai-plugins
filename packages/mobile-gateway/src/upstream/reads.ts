@@ -18,6 +18,28 @@ export async function readCats(upstream: UpstreamClient): Promise<UpstreamCat[]>
   return (await upstream.json<{ cats?: UpstreamCat[] }>('GET', '/api/cats')).cats ?? [];
 }
 
+/** The owner's custom cat display order (`GET /api/config/cat-order`); empty when unset or unsupported. */
+export async function readCatOrder(upstream: UpstreamClient): Promise<string[]> {
+  try {
+    const res = await upstream.json<{ catOrder?: unknown }>('GET', '/api/config/cat-order');
+    return Array.isArray(res?.catOrder) ? res.catOrder.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Create a new conversation on the host (`POST /api/threads`), idempotent when `idempotencyKey` is given. */
+export async function createThread(
+  upstream: UpstreamClient,
+  input: { idempotencyKey?: string; title?: string; preferredCats?: readonly string[] },
+): Promise<UpstreamThread> {
+  const body: Record<string, unknown> = {};
+  if (input.idempotencyKey) body.idempotencyKey = input.idempotencyKey;
+  if (input.title) body.title = input.title;
+  if (input.preferredCats && input.preferredCats.length > 0) body.preferredCats = [...input.preferredCats];
+  return upstream.json<UpstreamThread>('POST', '/api/threads', body);
+}
+
 /** Full thread objects (with parentThreadId and pinned); the sidebar view lacks the parent link. */
 export async function readThreads(upstream: UpstreamClient): Promise<UpstreamThread[]> {
   return (await upstream.json<{ threads?: UpstreamThread[] }>('GET', '/api/threads')).threads ?? [];
@@ -109,9 +131,7 @@ export interface RoutingPreview {
 
 const isIdList = (v: unknown): v is string[] => Array.isArray(v) && v.every((id) => typeof id === 'string' && id.length > 0);
 
-/** Whom the host would send this text to in this thread now (read-only, the desktop composer's own preview). */
-export async function previewRouting(upstream: UpstreamClient, threadId: string, content: string): Promise<RoutingPreview> {
-  const res = await upstream.json<Record<string, unknown> | null>('POST', '/api/routing/preview', { scope: 'thread', threadId, content });
+function parseRoutingPreview(res: Record<string, unknown> | null): RoutingPreview {
   const reason = res?.reason as { kind?: unknown; baseKind?: unknown } | undefined;
   const unavailable = res?.unavailableTargets ?? [];
   if (!isIdList(res?.targetCats) || typeof reason?.kind !== 'string' || !isIdList(unavailable))
@@ -122,6 +142,26 @@ export async function previewRouting(upstream: UpstreamClient, threadId: string,
     unavailableTargets: unavailable,
     requiresConfirmation: res.requiresConfirmation === true,
   };
+}
+
+/** Whom the host would send this text to in this thread now (read-only, the desktop composer's own preview). */
+export async function previewRouting(upstream: UpstreamClient, threadId: string, content: string): Promise<RoutingPreview> {
+  const res = await upstream.json<Record<string, unknown> | null>('POST', '/api/routing/preview', { scope: 'thread', threadId, content });
+  return parseRoutingPreview(res);
+}
+
+/** Whom the host would send this text to in a prospective new thread with `preferredCats` (read-only). */
+export async function previewNewThreadRouting(
+  upstream: UpstreamClient,
+  preferredCats: readonly string[],
+  content: string,
+): Promise<RoutingPreview> {
+  const res = await upstream.json<Record<string, unknown> | null>('POST', '/api/routing/preview', {
+    scope: 'new-thread',
+    preferredCats: [...preferredCats],
+    content,
+  });
+  return parseRoutingPreview(res);
 }
 
 export async function snoozeWaiting(upstream: UpstreamClient, ids: readonly string[], hubOrigin: string): Promise<number> {

@@ -36,7 +36,7 @@ struct CatCafeApp: App {
                 }
                 .onChange(of: relinkOffer != nil) { _, shown in app.dialogShown = shown }
         }
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: scenePhase, initial: true) { _, phase in
             switch phase {
             case .active: app.start()
             case .background: app.enterBackground()
@@ -49,6 +49,8 @@ struct CatCafeApp: App {
 struct RootView: View {
     @Environment(AppModel.self) private var app
     @Binding var incomingLink: String?
+    /// 「问问」 from the stale sheet: asked once the sheet closes.
+    @State private var askAfterStale: WaitingItem?
 
     var body: some View {
         @Bindable var app = app
@@ -56,17 +58,117 @@ struct RootView: View {
         case .pairing(let notice):
             PairingView(notice: notice, incomingLink: $incomingLink)
         case .paired:
-            NavigationStack(path: $app.path) {
-                HomeView()
+            ZStack(alignment: .leading) {
+                NavigationStack(path: $app.path) {
+                    VStack(spacing: 0) {
+                        Group {
+                            switch app.selectedTab {
+                            case .home:
+                                HomeView()
+                            case .works:
+                                WorksTabView()
+                            case .general:
+                                GeneralTabView()
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                        BottomTabBar(selection: $app.selectedTab)
+                    }
+                    .background(Palette.surface1.ignoresSafeArea())
+                    .toolbar(.hidden, for: .navigationBar)
                     .navigationDestination(for: Route.self) { route in
                         switch route {
                         case .conversation(let id, let focus):
                             ConversationView(conversationId: id, focusMessageId: focus)
                         case .group(let id, let name):
                             GroupView(groupId: id, name: name)
+                        case .newConversation:
+                            NewConversationView()
                         }
                     }
+                }
+                .sheet(isPresented: $app.showMore) {
+                    MoreSheet { groupId, name in
+                        app.path.append(.group(id: groupId, name: name))
+                    }
+                }
+                .sheet(isPresented: $app.showSettings) {
+                    SettingsSheet()
+                }
+                .sheet(isPresented: $app.showStale, onDismiss: {
+                    if let item = askAfterStale {
+                        askAfterStale = nil
+                        app.ask(about: item)
+                    }
+                }) {
+                    StaleSheet { item in
+                        askAfterStale = item
+                        app.showStale = false
+                    }
+                }
+                .sheet(isPresented: $app.showQuiet) {
+                    QuietSheet()
+                }
+
+                if app.drawerOpen {
+                    DrawerOverlay()
+                        .zIndex(10)
+                }
+            }
+            .animation(.easeOut(duration: 0.22), value: app.drawerOpen)
+        }
+    }
+}
+
+/// v6 bottom 3-tab bar: 「首页 · 作品 · 总」.
+struct BottomTabBar: View {
+    @Binding var selection: AppTab
+
+    var body: some View {
+        HStack(spacing: 6) {
+            tabButton(.home, title: "首页", id: "tabHome") { active in
+                Image(systemName: active ? "house.fill" : "house")
+                    .font(.system(size: 18, weight: .regular))
+                    .foregroundStyle(active ? Palette.ink : Palette.faint)
+            }
+            tabButton(.works, title: "作品", id: "tabWorks") { active in
+                Image(systemName: active ? "square.grid.2x2.fill" : "square.grid.2x2")
+                    .font(.system(size: 18, weight: .regular))
+                    .foregroundStyle(active ? Palette.ink : Palette.faint)
+            }
+            tabButton(.general, title: "总", id: "tabGeneral") { active in
+                CatTabIcon(active: active)
             }
         }
+        .padding(.horizontal, 22)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
+        .background(Palette.surface1.ignoresSafeArea(edges: .bottom))
+        .overlay(alignment: .top) { Rectangle().fill(Palette.hairline).frame(height: 1) }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("bottomTabBar")
+    }
+
+    private func tabButton<Icon: View>(_ tab: AppTab, title: String, id: String, @ViewBuilder icon: (Bool) -> Icon) -> some View {
+        let active = selection == tab
+        return Button {
+            selection = tab
+        } label: {
+            VStack(spacing: 2) {
+                icon(active)
+                    .frame(height: 22)
+                Text(title)
+                    .font(.system(size: 13, weight: active ? .semibold : .regular))
+                    .foregroundStyle(active ? Palette.ink : Palette.faint)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 5)
+            .background(active ? Palette.surface3 : Color.clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityIdentifier(id)
     }
 }

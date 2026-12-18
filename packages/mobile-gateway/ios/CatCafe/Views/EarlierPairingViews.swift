@@ -4,12 +4,13 @@ import UIKit
 
 /// One thing an earlier pairing's folder holds, read for showing him.
 private struct EarlierItem: Identifiable {
-    enum Kind { case draft, unconfirmed, pictures }
+    enum Kind { case draft, unconfirmed, pictures, files, newConversation }
     let id: String
     let kind: Kind
     let conversationId: String
     let text: String
     let images: [UIImage]
+    let fileNames: [String]
 
     static func read(_ pairing: EarlierPairing) -> [EarlierItem] {
         pairing.fileNames.flatMap { name -> [EarlierItem] in
@@ -18,20 +19,33 @@ private struct EarlierItem: Identifiable {
             let conversation = unsent.conversationId
             switch unsent {
             case .pendingDraft:
-                guard let draft = try? decoder.decode(PendingDraft.self, from: data), !draft.text.isEmpty else { return [] }
-                return [EarlierItem(id: name, kind: .draft, conversationId: conversation, text: draft.text, images: [])]
+                guard let draft = try? decoder.decode(PendingDraft.self, from: data),
+                      !draft.text.isEmpty || draft.quote != nil else { return [] }
+                let text = draft.text.isEmpty ? (draft.quote.map { "引用：\($0.text)" } ?? "") : draft.text
+                return [EarlierItem(id: name, kind: .draft, conversationId: conversation, text: text, images: [], fileNames: [])]
             case .legacyDraft:
                 let text = String(decoding: data, as: UTF8.self)
-                return text.isEmpty ? [] : [EarlierItem(id: name, kind: .draft, conversationId: conversation, text: text, images: [])]
+                return text.isEmpty ? [] : [EarlierItem(id: name, kind: .draft, conversationId: conversation, text: text, images: [], fileNames: [])]
             case .outbox:
                 let pending = (try? decoder.decode([PendingMessage].self, from: data)) ?? []
                 return pending.map {
                     EarlierItem(id: name + $0.clientId, kind: .unconfirmed, conversationId: conversation, text: $0.text,
-                                images: ($0.images ?? []).compactMap { UIImage(data: $0.data) })
+                                images: ($0.images ?? []).compactMap { UIImage(data: $0.data) },
+                                fileNames: ($0.files ?? []).map(\.name))
                 }
             case .pictures:
                 let images = ((try? decoder.decode([OutgoingImage].self, from: data)) ?? []).compactMap { UIImage(data: $0.data) }
-                return images.isEmpty ? [] : [EarlierItem(id: name, kind: .pictures, conversationId: conversation, text: "", images: images)]
+                return images.isEmpty ? [] : [EarlierItem(id: name, kind: .pictures, conversationId: conversation, text: "", images: images, fileNames: [])]
+            case .files:
+                let files = (try? decoder.decode([OutgoingFile].self, from: data)) ?? []
+                return files.isEmpty ? [] : [EarlierItem(id: name, kind: .files, conversationId: conversation, text: "", images: [], fileNames: files.map(\.name))]
+            case .newConversationDraft:
+                guard let draft = try? decoder.decode(NewConversationDraft.self, from: data) else { return [] }
+                let unsent = draft.allUnsentContent
+                let allPictures = unsent.pictures.compactMap { UIImage(data: $0.data) }
+                let allFiles = unsent.files.map(\.name)
+                guard !unsent.text.isEmpty || !allPictures.isEmpty || !allFiles.isEmpty else { return [] }
+                return [EarlierItem(id: name, kind: .newConversation, conversationId: "", text: unsent.text, images: allPictures, fileNames: allFiles)]
             }
         }
     }
@@ -41,6 +55,8 @@ private struct EarlierItem: Identifiable {
         case .draft: String(localized: "草稿")
         case .unconfirmed: String(localized: "没确认送到")
         case .pictures: String(localized: "没发的图")
+        case .files: String(localized: "没发的文件")
+        case .newConversation: String(localized: "新对话草稿")
         }
     }
 }
@@ -71,11 +87,12 @@ struct EarlierPairingSection: View {
 
     private func row(_ pairing: EarlierPairing) -> some View {
         let items = EarlierItem.read(pairing)
-        let words = items.filter { $0.kind != .pictures }.count
+        let words = items.filter { !$0.text.isEmpty }.count
         let pictures = items.reduce(0) { $0 + $1.images.count }
+        let files = items.reduce(0) { $0 + $1.fileNames.count }
         return HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(pairing.name) · \(summary(words: words, pictures: pictures))")
+                Text("\(pairing.name) · \(summary(words: words, pictures: pictures, files: files))")
                     .font(.system(size: 14))
                     .foregroundStyle(Palette.body)
                     .lineLimit(1)
@@ -94,12 +111,12 @@ struct EarlierPairingSection: View {
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.hairline))
     }
 
-    private func summary(words: Int, pictures: Int) -> String {
-        switch (words, pictures) {
-        case (0, let p): String(localized: "\(p) 张图")
-        case (let w, 0): String(localized: "\(w) 段话")
-        case (let w, let p): String(localized: "\(w) 段话、\(p) 张图")
-        }
+    private func summary(words: Int, pictures: Int, files: Int) -> String {
+        var parts: [String] = []
+        if words > 0 { parts.append(String(localized: "\(words) 段话")) }
+        if pictures > 0 { parts.append(String(localized: "\(pictures) 张图")) }
+        if files > 0 { parts.append(String(localized: "\(files) 个文件")) }
+        return parts.isEmpty ? String(localized: "未发内容") : parts.joined(separator: "、")
     }
 }
 
@@ -135,6 +152,15 @@ struct EarlierPairingView: View {
                         }
                         if !item.text.isEmpty {
                             Text(item.text).font(.system(size: 15)).foregroundStyle(Palette.body).textSelection(.enabled)
+                        }
+                        if !item.fileNames.isEmpty {
+                            HStack(spacing: 6) {
+                                Image(systemName: "doc").font(.system(size: 12)).foregroundStyle(Palette.muted)
+                                Text(item.fileNames.joined(separator: "、"))
+                                    .font(Fonts.meta)
+                                    .foregroundStyle(Palette.body)
+                                    .lineLimit(2)
+                            }
                         }
                         if !item.images.isEmpty {
                             ScrollView(.horizontal, showsIndicators: false) {

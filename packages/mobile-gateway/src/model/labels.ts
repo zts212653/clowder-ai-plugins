@@ -18,6 +18,9 @@ export const HOME_LABEL_NAME = '首页';
 /** Color the host gives 「首页」 when a pin creates it (`#RRGGBB` only). */
 export const HOME_LABEL_COLOR = '#E8A33D';
 export const LEAD_LABEL_NAME = '「指挥」';
+export const GENERAL_LABEL_NAME = '「总」';
+/** Color the host gives 「总」 when picking the general conversation creates it (`#RRGGBB` only). */
+export const GENERAL_LABEL_COLOR = '#B05F45';
 
 /** One entry of `GET /api/labels` (cat-cafe revision 04099914), the fields the gateway reads. */
 export interface OwnerLabel {

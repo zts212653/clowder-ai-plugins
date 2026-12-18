@@ -53,6 +53,23 @@ export function createHomeRoutes(s: RouteServices, guards: HomeRouteGuards) {
     sendJson(res, 200, { conversationId: threadId, onHome: body.onHome, run: s.store.run, version });
   }
 
+  /** `PUT /v1/conversations/:id/general`: tag this conversation as 「总」 and remove 「总」 from any others. */
+  async function setGeneral(threadId: string, device: DeviceRecord, req: IncomingMessage, res: ServerResponse): Promise<void> {
+    await readJson(req);
+    guards.requireNotRevoked(device);
+    await guards.requireConversation(threadId);
+    let found: boolean;
+    try {
+      found = await s.labels.setGeneral(threadId);
+    } catch (error) {
+      throw upstreamFailure(error);
+    }
+    if (!found) throw new HttpError(404, 'conversation_not_found', 'No such conversation');
+    const version = s.store.nextHomeVersion();
+    s.sync.homeData.soon();
+    sendJson(res, 200, { conversationId: threadId, run: s.store.run, version });
+  }
+
   /**
    * `POST /v1/waiting/snooze` `{"ids"}`: Not now for three days, kept by the host (the desktop hides them
    * too). A thin pass-through within the host's limits, in one host call; repeats are merged, as the host
@@ -119,5 +136,5 @@ export function createHomeRoutes(s: RouteServices, guards: HomeRouteGuards) {
     sendJson(res, 200, { id, needsOwner: body.needsOwner, run: s.store.run, version: s.store.nextHomeVersion() }); // it moved in the copy
   }
 
-  return { setHome, snooze, dismiss, verdict };
+  return { setHome, setGeneral, snooze, dismiss, verdict };
 }

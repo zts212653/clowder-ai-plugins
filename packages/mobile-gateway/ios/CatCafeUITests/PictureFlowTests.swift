@@ -260,9 +260,7 @@ final class PictureFlowTests: XCTestCase {
         waitCount(composerPictures, 0)
         shot("o00-not-on-the-other-mac")
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        let all = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "全部")).firstMatch
-        must(all, 10)
-        all.tap()
+        openSettings()
         let earlier = app.buttons["earlierPairing"]
         for _ in 0..<6 where !(earlier.exists && earlier.isHittable) { app.swipeUp() }
         must(earlier, 5)
@@ -270,8 +268,8 @@ final class PictureFlowTests: XCTestCase {
         must(text(containing: "· 手表语音"), 10)
         shot("o01-listed-on-the-other-mac")
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        must(app.buttons["allDone"], 10)
-        app.buttons["allDone"].tap()
+        must(app.buttons["settingsDone"], 10)
+        app.buttons["settingsDone"].tap()
         // Back to the first Mac (this also leaves the app on it for the tests after this one).
         pairAgain(link)
         open(watch)
@@ -366,9 +364,7 @@ final class PictureFlowTests: XCTestCase {
         XCTAssertFalse(text(containing: "续证前还没确认的一句").exists)
 
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        let all = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "全部")).firstMatch
-        must(all, 10)
-        all.tap()
+        openSettings()
         let earlier = app.buttons["earlierPairing"]
         for _ in 0..<6 where !(earlier.exists && earlier.isHittable) { app.swipeUp() }
         must(earlier, 5)
@@ -381,8 +377,8 @@ final class PictureFlowTests: XCTestCase {
         XCTAssertFalse(app.buttons["bringBack"].exists, "read-only: nothing is brought into another Mac's store")
         shot("n03-read-only")
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        must(app.buttons["allDone"], 10)
-        app.buttons["allDone"].tap()
+        must(app.buttons["settingsDone"], 10)
+        app.buttons["settingsDone"].tap()
 
         // Back to the first Mac: its folder, as he left it. This also leaves the app on the first mock for the
         // tests after this one.
@@ -418,7 +414,7 @@ final class PictureFlowTests: XCTestCase {
         must(text(containing: "这次没断开"), 5)
         shot("w00-unpair-refused")
         XCTAssertFalse(element("pairLinkField").exists, "still paired")
-        app.buttons["allDone"].tap()
+        app.buttons["settingsDone"].tap()
 
         phoneCanWrite(true)
         pairAgain(link)
@@ -572,14 +568,23 @@ final class PictureFlowTests: XCTestCase {
         pairIfAsked(link)
     }
 
-    /// Back home (from a conversation, or already there), 全部 → 重新配对 → 断开并重新配对.
+    /// Opens the drawer and taps the bottom-right Settings gear button.
+    private func openSettings() {
+        let drawer = app.buttons["drawerButton"]
+        must(drawer, 10)
+        drawer.tap()
+        let gear = app.buttons["drawerSettings"]
+        must(gear, 5)
+        gear.tap()
+        must(app.buttons["settingsDone"], 10)
+    }
+
+    /// Back home (from a conversation, or already there), Drawer → 设置 → 重新配对 → 断开并重新配对.
     private func askToUnpair() {
         let back = app.navigationBars.buttons.element(boundBy: 0)
         if back.exists { back.tap() }
-        let all = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "全部")).firstMatch
-        must(all, 10)
-        all.tap()
-        let again = app.buttons["重新配对"]
+        openSettings()
+        let again = app.buttons["macRepair"].exists ? app.buttons["macRepair"] : app.buttons["重新配对"]
         for _ in 0..<6 where !(again.exists && again.isHittable) { app.swipeUp() }
         must(again, 5)
         again.tap()
@@ -594,18 +599,37 @@ final class PictureFlowTests: XCTestCase {
         XCTAssertEqual(answer?["writable"] as? Bool, writable, "start the mock with --sim <simulator udid>")
     }
 
-    /// Opens Photos from the composer, taps `count` photos and confirms. The picker's cells change while it loads,
-    /// so it taps where the grid is: photos whether or not its privacy note shows.
+    /// Opens Photos from the composer `+` menu, waits until the photo grid has finished loading
+    /// (avoiding cold-start "Loading…" taps), selects `count` photos and confirms.
     private func pickPhotos(_ count: Int, shotName: String? = nil) {
-        app.buttons["composerPhotos"].tap()
-        must(app.images.firstMatch, 15)
-        sleep(2)
+        app.buttons["composerPlus"].tap()
+        let photos = app.buttons["相册"]
+        must(photos, 5)
+        photos.tap()
+        // Wait for the PhotosPicker sheet to finish loading real photo cells rather than tapping "Loading…".
+        let loading = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS[c] 'Loading' OR label CONTAINS '正在载入' OR label CONTAINS '加载中'")
+        ).firstMatch
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline {
+            let hasPhotoCell = app.cells.count > 0 || app.scrollViews.images.count > 0
+            if hasPhotoCell && !loading.exists { break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        }
+        must(app.images.firstMatch, 10)
+        sleep(1)
         if let shotName { shot(shotName) }
-        for x in [0.17, 0.5, 0.83].prefix(count) {
-            app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.45)).tap()
+        let photoCells = app.scrollViews.images
+        for i in 0..<count {
+            if photoCells.count > i, photoCells.element(boundBy: i).isHittable {
+                photoCells.element(boundBy: i).tap()
+            } else {
+                let xs = [0.17, 0.5, 0.83]
+                app.coordinate(withNormalizedOffset: CGVector(dx: xs[min(i, xs.count - 1)], dy: 0.45)).tap()
+            }
         }
         let confirm = app.buttons.matching(NSPredicate(format: "label IN %@", ["Add", "添加", "完成", "Done"])).firstMatch
-        if confirm.waitForExistence(timeout: 3) {
+        if confirm.waitForExistence(timeout: 5) {
             confirm.tap()
         } else {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.905, dy: 0.165)).tap()

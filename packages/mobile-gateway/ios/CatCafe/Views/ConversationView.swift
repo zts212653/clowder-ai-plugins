@@ -14,10 +14,14 @@ struct ConversationView: View {
     }
 }
 
-private struct ConversationScreen: View {
+struct ConversationScreen: View {
     @Environment(AppModel.self) private var app
     @Bindable var store: ConversationStore
     let focusMessageId: String?
+    /// True when embedded inside the bottom 「总」 tab (Screen 3): uses the v6 Screen-3 top bar
+    /// (`[☰] [🐱 总 · <cat>] [✎]`), keeps the bottom tab bar visible, and relies on `AppModel.embeddedGeneralId`
+    /// for foreground focus rather than pushing into `openScreens`.
+    var embeddedAsGeneral: Bool = false
 
     @State private var showChildren = false
     /// "看原对话": a lead conversation shown in the plain presentation on this screen.
@@ -41,7 +45,11 @@ private struct ConversationScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             OfflineBar()
-            titleStrip
+            if embeddedAsGeneral {
+                generalTopBar
+            } else {
+                titleStrip
+            }
             childrenRow
             messages
         }
@@ -65,9 +73,18 @@ private struct ConversationScreen: View {
                     offline: app.connection.isOffline,
                     focused: $composerFocused,
                     routing: store.routing,
+                    quote: store.draftQuote,
                     pictures: store.pictures,
+                    files: store.files,
+                    mentionCats: app.mentionCats,
+                    inThreadCatIds: store.inThreadCatIds,
+                    includeThreadGroup: true,
                     onPick: store.attach,
-                    onRemovePicture: store.detach
+                    onRemovePicture: store.detach,
+                    onPickFile: store.attachFile,
+                    onRemoveFile: store.detachFile,
+                    onClearQuote: { store.setQuote(nil) },
+                    onNotice: { store.toast = $0 }
                 ) {
                     store.sendComposer()
                 }
@@ -89,12 +106,18 @@ private struct ConversationScreen: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbarRole(.editor)
+        .toolbar(embeddedAsGeneral ? .hidden : .visible, for: .navigationBar)
         .toolbarBackground(Palette.surface1, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .principal) { header }
-            if let status = store.conversation?.status, status.stoppableRun != nil {
-                ToolbarItem(placement: .topBarTrailing) { stopButton }
+            if !embeddedAsGeneral {
+                ToolbarItem(placement: .principal) { header }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if let status = store.conversation?.status, status.stoppableRun != nil {
+                        stopButton
+                    }
+                    moreMenuButton
+                }
             }
         }
         .toast($store.toast)
@@ -117,11 +140,16 @@ private struct ConversationScreen: View {
         .onAppear {
             // Before focus is sent and live messages merge: what the latest page must reach.
             store.willAppear()
-            app.didOpen(store.id)
+            if !embeddedAsGeneral {
+                app.didOpen(store.id)
+            }
+            if app.mentionCats.isEmpty { Task { await app.refreshCats() } }
         }
         .onDisappear {
             store.leftEnd()
-            app.didClose(store.id)
+            if !embeddedAsGeneral {
+                app.didClose(store.id)
+            }
         }
         // Read is what he has open in the foreground: this conversation on top with no sheet or dialog
         // over it and the app active. Scrolling up through older history still counts incoming messages
@@ -151,8 +179,114 @@ private struct ConversationScreen: View {
     }
 
     private var composerPlaceholder: String {
+        if embeddedAsGeneral { return "跟总说…" }
         if let name = store.conversation?.cat?.name { return "跟\(name)说话…" }
         return "说点什么…"
+    }
+
+    // MARK: v6 Screen 3 top bar (embedded 「总」 tab) & `⋯` menu
+
+    private var generalTopBar: some View {
+        HStack(spacing: 12) {
+            HeaderCircleButton(systemName: "line.3.horizontal", accessibilityLabel: "打开抽屉", identifier: "drawerButton") {
+                composerFocused = false
+                withAnimation(.easeOut(duration: 0.22)) { app.drawerOpen = true }
+            }
+
+            Spacer(minLength: 4)
+
+            Menu {
+                if let status = store.conversation?.status, status.stoppableRun != nil {
+                    Button("停止这一轮", systemImage: "stop.fill") { Task { await store.stop() } }
+                }
+                if isLead {
+                    Button(showOriginal ? "回到气泡和过程卡" : "看原对话", systemImage: "text.alignleft") {
+                        withAnimation(.easeOut(duration: 0.2)) { showOriginal.toggle() }
+                    }
+                }
+                if let children = store.children, children.total > 0 {
+                    Button("它开出去的（\(children.total)）", systemImage: "arrow.turn.down.right") {
+                        showChildren = true
+                    }
+                }
+                let pinned = store.conversation?.homePinned ?? false
+                Button(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.slash" : "pin") {
+                    Task { await app.setHomePinned(store.id, !pinned) }
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    if let cat = store.conversation?.cat {
+                        AvatarView(cat: cat, size: 26, ring: false, spinning: store.conversation?.status.kind.isActive ?? false)
+                    }
+                    Text(generalHeaderTitle)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(1)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("generalHeaderTitle")
+
+            Spacer(minLength: 4)
+
+            HeaderCircleButton(systemName: "square.and.pencil", accessibilityLabel: "新对话", identifier: "newConversationButton") {
+                composerFocused = false
+                app.openNewConversation()
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 6)
+        .padding(.bottom, 10)
+        .background(Palette.surface1)
+        .overlay(alignment: .bottom) { Rectangle().fill(Palette.hairline).frame(height: 1) }
+    }
+
+    private var generalHeaderTitle: String {
+        if let name = store.conversation?.cat?.name, !name.isEmpty {
+            return "总 · \(name)"
+        }
+        return "总"
+    }
+
+    private var moreMenuButton: some View {
+        Menu {
+            let pinned = store.conversation?.homePinned ?? false
+            Button(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.slash" : "pin") {
+                Task { await app.setHomePinned(store.id, !pinned) }
+            }
+            let isGeneral = store.conversation?.isGeneral ?? (app.home?.generalConversationId == store.id)
+            if isGeneral {
+                Button("当前已是「总」", systemImage: "checkmark") {}
+                    .disabled(true)
+            } else {
+                Button("设为「总」", systemImage: "star") {
+                    let conv = store.conversation ?? Conversation(
+                        id: store.id,
+                        title: headerTitle,
+                        cat: nil,
+                        status: ConversationStatus(kind: .idle, text: "")
+                    )
+                    Task { await app.setGeneral(conv) }
+                }
+            }
+            if let children = store.children, children.total > 0 {
+                Button("它开出去的（\(children.total)）", systemImage: "arrow.turn.down.right") {
+                    showChildren = true
+                }
+            }
+            if isLead {
+                Button(showOriginal ? "回到气泡和过程卡" : "看原对话", systemImage: "text.alignleft") {
+                    withAnimation(.easeOut(duration: 0.2)) { showOriginal.toggle() }
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Palette.ink)
+        }
+        .accessibilityLabel("更多操作")
+        .accessibilityIdentifier("conversationMore")
     }
 
     // MARK: Header
@@ -300,9 +434,9 @@ private struct ConversationScreen: View {
     private var messageList: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                // A plain VStack: with LazyVStack, the bottom anchor plus prepending older
-                // pages made the "older" row appear and load at the wrong moments.
-                VStack(alignment: .leading, spacing: 16) {
+                // LazyVStack keeps 200-300 message threads smooth with read-only UITextView cells;
+                // older paging is gated by ScrollEdges geometry (distanceFromTop < 240 + pagingReady).
+                LazyVStack(alignment: .leading, spacing: 16) {
                     if store.hasMore { olderRow(proxy) }
                     let rows = store.rows
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
@@ -443,8 +577,12 @@ private struct ConversationScreen: View {
         case .message(let message):
             messageView(message, previous: previous)
         case .pending(let pending):
-            OwnerBubble(text: pending.text, quote: nil, meta: pendingMeta(pending), fill: ownerFill,
-                        localPictures: pending.images?.map(\.data) ?? []) {
+            let pendingQuote = pending.quote.map { Quote(text: $0.text, sourceMessageId: $0.messageId) }
+            let pendingBlocks: [MessageBlock] = pending.files.map { items in
+                items.isEmpty ? [] : [.files(.init(items: items.map { .init(name: $0.name, mimeType: $0.type, size: $0.data.count) }))]
+            } ?? []
+            OwnerBubble(text: pending.text, quote: pendingQuote, meta: pendingMeta(pending), fill: ownerFill,
+                        blocks: pendingBlocks, localPictures: pending.images?.map(\.data) ?? []) {
                 store.retry(pending.clientId)
             }
         case .stream(let stream):
@@ -457,22 +595,26 @@ private struct ConversationScreen: View {
 
     @ViewBuilder private func messageView(_ message: Message, previous: ConversationRow?) -> some View {
         let highlighted = highlightId == message.id
+        let quoteHandler: (String) -> Void = { excerpt in
+            store.quoteMessage(message, excerpt: excerpt)
+            composerFocused = true
+        }
         switch message.author.kind {
         case .user:
             OwnerBubble(text: message.text, quote: message.quote, meta: ownerMeta(message), highlighted: highlighted, fill: ownerFill,
-                        blocks: message.blocks)
+                        blocks: message.blocks, onQuote: quoteHandler)
         case .cat:
             if presentation == .lead, let cat = Self.catRef(message.author) {
                 // Every cat's replies as bubbles, its name plate at the start of each run.
                 LeadReplyView(message: message, cat: cat, startsRun: !Self.sameCat(previous, as: cat.id), store: store,
-                              highlighted: highlighted, onLink: app.open) { card, action in
+                              highlighted: highlighted, onLink: app.open, onQuote: quoteHandler) { card, action in
                     store.choose(action, on: card)
                     composerFocused = true
                 }
             } else if let cat = Self.catRef(message.author), let lead = store.leadCatId, cat.id != lead {
-                OtherCatFold(message: message, cat: cat, highlighted: highlighted, onLink: app.open)
+                OtherCatFold(message: message, cat: cat, highlighted: highlighted, onLink: app.open, onQuote: quoteHandler)
             } else {
-                CatMessageView(message: message, highlighted: highlighted, onLink: app.open)
+                CatMessageView(message: message, highlighted: highlighted, onLink: app.open, onQuote: quoteHandler)
             }
         case .other, .unknown:
             SystemNotice(text: message.text)

@@ -17,12 +17,13 @@ import Foundation
 /// A new send goes into the outbox file first (`add`); when that cannot be written nothing is sent and the composer
 /// keeps it. Words given back to the composer stay in the outbox file until the composer holds them on disk (`gaveBack`).
 public struct UnsentCopies<Message: Codable & Equatable & Sendable>: Sendable {
-    public enum Part: Hashable, Sendable { case draft, pictures, outbox }
+    public enum Part: Hashable, Sendable { case draft, pictures, files, outbox }
 
     /// What `reread` read in parts that could not be read before (nil: not read now). It has joined the screen's copy.
     public struct Found: Sendable {
         public var draft: PendingDraft?
         public var pictures: [OutgoingImage]?
+        public var files: [OutgoingFile]?
         public var outbox: [Message]?
     }
 
@@ -31,6 +32,7 @@ public struct UnsentCopies<Message: Codable & Equatable & Sendable>: Sendable {
     /// What each part holds on disk, as read or as last written.
     public private(set) var savedDraft: PendingDraft?
     public private(set) var savedPictures: [OutgoingImage] = []
+    public private(set) var savedFiles: [OutgoingFile] = []
     public private(set) var savedOutbox: [Message] = []
     public private(set) var unreadable: Set<Part> = []
     public private(set) var failing: Set<Part> = []
@@ -39,6 +41,7 @@ public struct UnsentCopies<Message: Codable & Equatable & Sendable>: Sendable {
     /// What the screen holds: written by `retry`, and what a screen opened from these copies shows.
     public private(set) var screenDraft: PendingDraft?
     public private(set) var screenPictures: [OutgoingImage] = []
+    public private(set) var screenFiles: [OutgoingFile] = []
     public private(set) var screenOutbox: [Message] = []
     /// Given back to the composer while the composer could not be written: kept in the outbox file meanwhile.
     private var heldForComposer: [Message] = []
@@ -46,7 +49,7 @@ public struct UnsentCopies<Message: Codable & Equatable & Sendable>: Sendable {
     public init(disk: DiskStore, conversationId: String) {
         self.disk = disk
         self.conversationId = conversationId
-        unreadable = [.draft, .pictures, .outbox]
+        unreadable = [.draft, .pictures, .files, .outbox]
         _ = reread()
     }
 
@@ -54,7 +57,7 @@ public struct UnsentCopies<Message: Codable & Equatable & Sendable>: Sendable {
     public var folder: URL { disk.directory }
 
     /// Whether what the composer shows is on disk.
-    public var composerSaved: Bool { failing.isDisjoint(with: [.draft, .pictures]) }
+    public var composerSaved: Bool { failing.isDisjoint(with: [.draft, .pictures, .files]) }
 
     /// Whether everything the screen holds is on disk.
     public var allSaved: Bool { failing.isEmpty && heldForComposer.isEmpty }
@@ -64,9 +67,15 @@ public struct UnsentCopies<Message: Codable & Equatable & Sendable>: Sendable {
         screenDraft = buffer
         guard !unreadable.contains(.draft) else { return record(.draft, buffer == nil) }
         guard buffer != savedDraft else { return record(.draft, true) }
+        let previousText = savedDraft?.text
         let key = LocalKeys.pendingDraft(conversationId)
         let written = buffer.map { disk.write($0, key: key) } ?? disk.remove(key: key)
-        if written { savedDraft = buffer }
+        if written {
+            if let old = previousText, !old.isEmpty, old != buffer?.text {
+                HandoffReceipts.recordMatchingRetiredDraft(old, conversationId: conversationId, in: disk)
+            }
+            savedDraft = buffer
+        }
         return record(.draft, written)
     }
 
@@ -75,10 +84,33 @@ public struct UnsentCopies<Message: Codable & Equatable & Sendable>: Sendable {
         screenPictures = pictures
         guard !unreadable.contains(.pictures) else { return record(.pictures, pictures.isEmpty) }
         guard pictures != savedPictures else { return record(.pictures, true) }
+        let removed = savedPictures.filter { !pictures.contains($0) }
         let key = LocalKeys.pictures(conversationId)
         let written = pictures.isEmpty ? disk.remove(key: key) : disk.write(pictures, key: key)
-        if written { savedPictures = pictures }
+        if written {
+            if !removed.isEmpty {
+                HandoffReceipts.recordMatchingRetiredPictures(removed, conversationId: conversationId, in: disk)
+            }
+            savedPictures = pictures
+        }
         return record(.pictures, written)
+    }
+
+    @discardableResult
+    public mutating func saveFiles(_ files: [OutgoingFile]) -> Bool {
+        screenFiles = files
+        guard !unreadable.contains(.files) else { return record(.files, files.isEmpty) }
+        guard files != savedFiles else { return record(.files, true) }
+        let removed = savedFiles.filter { !files.contains($0) }
+        let key = LocalKeys.files(conversationId)
+        let written = files.isEmpty ? disk.remove(key: key) : disk.write(files, key: key)
+        if written {
+            if !removed.isEmpty {
+                HandoffReceipts.recordMatchingRetiredFiles(removed, conversationId: conversationId, in: disk)
+            }
+            savedFiles = files
+        }
+        return record(.files, written)
     }
 
     /// The sends not confirmed, as the screen has them. Words given back to a composer not yet on disk stay in the file.
@@ -89,10 +121,36 @@ public struct UnsentCopies<Message: Codable & Equatable & Sendable>: Sendable {
         let all = messages + heldForComposer.filter { !messages.contains($0) }
         guard !unreadable.contains(.outbox) else { return record(.outbox, all.isEmpty) }
         guard all != savedOutbox else { return record(.outbox, true) }
+        let previousOutbox = savedOutbox
         let key = LocalKeys.outbox(conversationId)
+        let hasPendingNewDraft = HandoffIndex.exists(in: disk)
+        let retiredIds = hasPendingNewDraft ? Self.extractClientIds(from: previousOutbox) : []
+        // Record matching retired outbox clientIds BEFORE deleting the outbox file so a crash between
+        // the two operations can never lose proof that an already-confirmed first message was delivered.
+        if !retiredIds.isEmpty {
+            HandoffReceipts.recordMatchingOutboxClientIds(retiredIds, conversationId: conversationId, in: disk)
+        }
         let written = all.isEmpty ? disk.remove(key: key) : disk.write(all, key: key)
-        if written { savedOutbox = all }
+        if written {
+            if hasPendingNewDraft {
+                let addedIds = Self.extractClientIds(from: all)
+                if !addedIds.isEmpty {
+                    HandoffReceipts.recordMatchingOutboxClientIds(addedIds, conversationId: conversationId, in: disk)
+                }
+            }
+            savedOutbox = all
+        }
         return record(.outbox, written)
+    }
+
+    private struct ClientIdProbe: Decodable {
+        let clientId: String
+    }
+
+    private static func extractClientIds(from messages: [Message]) -> [String] {
+        guard !messages.isEmpty, let data = try? JSONEncoder().encode(messages) else { return [] }
+        guard let probes = try? JSONDecoder().decode([ClientIdProbe].self, from: data) else { return [] }
+        return Array(Set(probes.map { $0.clientId.lowercased() }.filter { !$0.isEmpty }))
     }
 
     /// A new send, `messages` being the outbox with it: written, or else nothing changes (false: the caller does not
@@ -125,6 +183,7 @@ public struct UnsentCopies<Message: Codable & Equatable & Sendable>: Sendable {
     public mutating func retry() -> Bool {
         if failing.contains(.draft) { saveDraft(screenDraft) }
         if failing.contains(.pictures) { savePictures(screenPictures) }
+        if failing.contains(.files) { saveFiles(screenFiles) }
         if failing.contains(.outbox) || !heldForComposer.isEmpty { saveOutbox(screenOutbox) }
         return allSaved
     }
@@ -139,8 +198,11 @@ public struct UnsentCopies<Message: Codable & Equatable & Sendable>: Sendable {
             savedDraft = draft
             found.draft = draft
             if let screen = screenDraft {
+                let mergedQuote = screen.quote ?? draft.quote
                 if let joined = PendingDraft.joining(screen.text, draft.text) {
-                    screenDraft = PendingDraft(text: joined, revision: screen.revision, savedText: screen.savedText)
+                    screenDraft = PendingDraft(text: joined, revision: screen.revision, savedText: screen.savedText, quote: mergedQuote)
+                } else if screen.quote == nil, let quote = draft.quote {
+                    screenDraft = PendingDraft(text: screen.text, revision: screen.revision, savedText: screen.savedText, quote: quote)
                 }
             } else {
                 screenDraft = draft
@@ -150,6 +212,11 @@ public struct UnsentCopies<Message: Codable & Equatable & Sendable>: Sendable {
             savedPictures = pictures
             found.pictures = pictures
             screenPictures = pictures.filter { !screenPictures.contains($0) } + screenPictures
+        }
+        if unreadable.contains(.files), let files = take([OutgoingFile].self, .files, LocalKeys.files(conversationId)) {
+            savedFiles = files
+            found.files = files
+            screenFiles = files.filter { !screenFiles.contains($0) } + screenFiles
         }
         if unreadable.contains(.outbox), let outbox = take([Message].self, .outbox, LocalKeys.outbox(conversationId)) {
             savedOutbox = outbox
@@ -165,6 +232,7 @@ public struct UnsentCopies<Message: Codable & Equatable & Sendable>: Sendable {
         switch part {
         case .draft: screenDraft != savedDraft
         case .pictures: screenPictures != savedPictures
+        case .files: screenFiles != savedFiles
         case .outbox: screenOutbox != savedOutbox
         }
     }

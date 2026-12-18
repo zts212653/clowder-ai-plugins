@@ -260,6 +260,33 @@ final class GatewayClientTests: XCTestCase {
         XCTAssertEqual(secondBody?["clientId"] as? String, "c9")
         XCTAssertEqual(secondBody?["expectTo"] as? [String], ["opus55"])
     }
+
+    func testSendUsesUnescapedSlashesForBothInitialAndRetryPayloads() async throws {
+        let dualEndpoint = GatewayEndpoint(host: "mac.local", ip: "127.0.0.1", port: 8743, fingerprint: String(repeating: "ab", count: 32))
+        let dualClient = GatewayClient(endpoint: dualEndpoint, deviceKey: "mgk_demo_key", protocolClasses: [StubProtocol.self])
+        StubProtocol.fail(URLError(.timedOut))
+        StubProtocol.answer(status: 202, body: #"{"clientId":"c10","messageId":"m10","draftRevision":null}"#)
+
+        // 0xFF bytes encode in base64 as "////" — must NOT be escaped as "\/\/\/\/" on either initial or fallback retry.
+        let slashFile = OutgoingFile(name: "white.pgm", type: "application/octet-stream", data: Data(repeating: 0xFF, count: 12))
+        _ = try await dualClient.send("thread_demo", clientId: "c10", text: "scans", files: [slashFile], expectTo: ["opus55"])
+
+        let sent = StubProtocol.recorded
+        XCTAssertEqual(sent.count, 2, "first attempt timed out and second fell back with retry=true")
+        for (idx, attempt) in sent.enumerated() {
+            let raw = String(decoding: attempt.body, as: UTF8.self)
+            XCTAssertTrue(raw.contains("\"////////////////\""), "attempt \(idx) must keep unescaped base64 slashes")
+            XCTAssertFalse(raw.contains("\\/"), "attempt \(idx) must not escape slashes in JSON wire payload")
+            let expected = try XCTUnwrap(SendLimits.encodedRequestBodyBytes(
+                text: "scans",
+                files: [slashFile],
+                expectTo: ["opus55"],
+                retry: idx == 1
+            ))
+            // Difference is only clientId length ("c10" vs 36-char UUID placeholder in SendLimits).
+            XCTAssertLessThanOrEqual(attempt.body.count, expected, "wire bytes must never exceed SendLimits measurement")
+        }
+    }
 }
 
 /// Answers every request with the queued status and body, and records what was sent.
