@@ -130,10 +130,16 @@ public final class GatewayClient: @unchecked Sendable {
         let pictures = images?.isEmpty == false ? images : nil
         let body = try encoder.encode(SendMessageRequest(clientId: clientId, text: text, draftRevision: draftRevision, expectTo: expectTo,
                                                          retry: retry ? true : nil, images: pictures))
+        // If an earlier address timed out or dropped after the request may have reached the gateway,
+        // subsequent candidate addresses must treat it as a retry so the host receipt settles it.
+        let retryBody: (() throws -> Data)? = retry ? nil : { [encoder] in
+            try encoder.encode(SendMessageRequest(clientId: clientId, text: text, draftRevision: draftRevision, expectTo: expectTo,
+                                                  retry: true, images: pictures))
+        }
         // Pictures are megabytes over home Wi-Fi; the host also has to store them before it answers. Not 60: that is
         // URLRequest's default, which URLSession takes as unset and replaces with the session's 10 seconds.
         let (data, _) = try await perform("POST", path: ["v1", "conversations", id, "messages"], body: body,
-                                          timeout: pictures == nil ? 10 : 90)
+                                          retryBody: retryBody, timeout: pictures == nil ? 10 : 90)
         return try decode(SendMessageResponse.self, data)
     }
 
@@ -357,12 +363,17 @@ public final class GatewayClient: @unchecked Sendable {
     }
 
     /// `passing`: non-2xx statuses returned to the caller instead of thrown (it reads their body).
+    /// `retryBody`: optional body encoded lazily when falling back to another address after an `unreachable`
+    /// failure whose request may already have reached the gateway.
     private func perform(_ method: String, path: [String], query: [URLQueryItem] = [], body: Data? = nil,
+                         retryBody: (() throws -> Data)? = nil,
                          authorized: Bool = true, timeout: TimeInterval = 10, passing: Set<Int> = []) async throws -> (Data, HTTPURLResponse) {
         if authorized, deviceKey == nil { throw GatewayError.notPaired }
         var lastError: Error = GatewayError.unreachable("no address")
+        var mayHaveReached = false
         for base in orderedBases() {
-            let request = makeRequest(method, base: base, path: path, query: query, body: body, authorized: authorized, timeout: timeout)
+            let attemptBody = mayHaveReached ? (try retryBody?() ?? body) : body
+            let request = makeRequest(method, base: base, path: path, query: query, body: attemptBody, authorized: authorized, timeout: timeout)
             do {
                 let (data, response) = try await session.data(for: request)
                 guard let http = response as? HTTPURLResponse else { throw GatewayError.unreachable("not HTTP") }
@@ -376,6 +387,7 @@ public final class GatewayClient: @unchecked Sendable {
             } catch {
                 let mapped = map(error, host: base.host() ?? "")
                 guard Self.shouldTryNextAddress(mapped) else { throw mapped }
+                if case GatewayError.unreachable = mapped { mayHaveReached = true }
                 lastError = mapped
             }
         }

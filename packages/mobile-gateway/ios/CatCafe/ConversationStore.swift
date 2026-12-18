@@ -486,11 +486,17 @@ final class ConversationStore {
             setPending(clientId, .failed("没有配对"))
             return
         }
-        // Marked before it goes, so a launch after a crash mid-send retries it as one.
+        // Marked on disk before it goes, so a launch after a crash mid-send retries it as one.
+        // If the phone cannot write the outbox, nothing goes to the network and the send stays unsent.
         let retry = message.transmitted ?? true
         if !retry, let index = pending.firstIndex(where: { $0.clientId == clientId }) {
-            pending[index].transmitted = true
-            persistOutbox()
+            var updated = pending
+            updated[index].transmitted = true
+            guard app != nil, copies?.commitOutbox(updated) == true else {
+                setPending(clientId, .failed(String(localized: "手机存储写不进去，这条没发出去。空出一些空间后再点重试")))
+                return
+            }
+            pending = updated
         }
         do {
             let response = try await client.send(id, clientId: clientId, text: message.text, images: message.images,
@@ -604,7 +610,8 @@ final class ConversationStore {
         persistOutbox()
     }
 
-    private func persistOutbox() {
+    @discardableResult
+    private func persistOutbox() -> Bool {
         save { $0.saveOutbox(pending) }
     }
 

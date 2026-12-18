@@ -98,6 +98,12 @@ public struct UnsentCopies<Message: Codable & Equatable & Sendable>: Sendable {
     /// A new send, `messages` being the outbox with it: written, or else nothing changes (false: the caller does not
     /// send, and the composer keeps it).
     public mutating func add(toOutbox messages: [Message]) -> Bool {
+        commitOutbox(messages)
+    }
+
+    /// Writes `messages` to the outbox atomically before an external action (such as marking a send transmitted before
+    /// putting it on the wire): when the disk cannot be written, memory and failing state roll back and false is returned.
+    public mutating func commitOutbox(_ messages: [Message]) -> Bool {
         let before = (screenOutbox, failing)
         if saveOutbox(messages) { return true }
         (screenOutbox, failing) = before
