@@ -3,12 +3,14 @@ import SwiftUI
 
 /// v6 Screen 4: New Conversation — empty chat screen backed by per-pairing disk persistence
 /// (`AppModel.newConversationCopies`), live host new-thread routing preview, shared composer
-/// (`+` attachment menu and `@` cat picker), session-scoped in-flight creation ownership so
-/// reopened screens never collide with earlier creations, and durable destination-first handoff.
+/// (`+` attachment menu and `@` cat picker), session-scoped editing & creation ownership so
+/// departed screens and delayed media callbacks never clobber another draft, isolated recovery
+/// for failed/interrupted creations, and durable destination-first handoff with monotonic receipts.
 struct NewConversationView: View {
     @Environment(AppModel.self) private var app
 
     @State private var sessionId = UUID().uuidString.lowercased()
+    @State private var originFolder: URL?
     @State private var text = ""
     @State private var pictures: [ComposerPicture] = []
     @State private var files: [ComposerFile] = []
@@ -57,6 +59,9 @@ struct NewConversationView: View {
     var body: some View {
         VStack(spacing: 0) {
             OfflineBar()
+            if !app.newConversationSavedDrafts.isEmpty {
+                savedDraftsStrip
+            }
             Spacer(minLength: 0)
             VStack(spacing: 12) {
                 CatAvatarOrBlank(cat: defaultCat, size: 46)
@@ -77,6 +82,7 @@ struct NewConversationView: View {
                 text: Binding(
                     get: { text },
                     set: { newValue in
+                        guard isOnScreen else { return }
                         text = newValue
                         persistCurrentDraft()
                     }
@@ -93,16 +99,16 @@ struct NewConversationView: View {
                 inThreadCatIds: [],
                 includeThreadGroup: false,
                 onPick: { picture in
-                    pictures.append(picture)
-                    persistCurrentDraft()
-                    refreshRouting(after: .zero)
+                    handlePickedPicture(picture)
                 },
                 onRemovePicture: { id in
+                    guard isOnScreen else { return }
                     pictures.removeAll { $0.id == id }
                     persistCurrentDraft()
                     refreshRouting(after: .zero)
                 },
                 onPickFile: { file in
+                    guard isOnScreen else { return }
                     guard file.data.count <= ComposerFile.maxBytes else {
                         errorToast = "单个文件不能超过 10 MB"
                         return
@@ -129,6 +135,7 @@ struct NewConversationView: View {
                     refreshRouting(after: .zero)
                 },
                 onRemoveFile: { id in
+                    guard isOnScreen else { return }
                     files.removeAll { $0.id == id }
                     persistCurrentDraft()
                     refreshRouting(after: .zero)
@@ -145,7 +152,9 @@ struct NewConversationView: View {
         .toolbarBackground(.visible, for: .navigationBar)
         .toast($errorToast)
         .onAppear {
+            if originFolder == nil { originFolder = app.disk.directory }
             isOnScreen = true
+            app.claimNewConversationEditor(sessionId: sessionId)
             syncFromStore()
             composerFocused = true
             if app.mentionCats.isEmpty { Task { await app.refreshCats() } }
@@ -169,6 +178,76 @@ struct NewConversationView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("newConversationView")
+    }
+
+    private var savedDraftsStrip: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(app.newConversationSavedDrafts) { item in
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.reason ?? "未发出的新对话")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(Palette.warningText)
+                        Text(savedDraftPreview(item))
+                            .font(.system(size: 13))
+                            .foregroundStyle(Palette.ink)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    if !isCreating {
+                        Button("载入") {
+                            _ = app.loadNewConversationSavedDraft(id: item.id, forSession: sessionId)
+                            syncFromStore()
+                            refreshRouting(after: .zero)
+                        }
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(Palette.primaryActive)
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("loadSavedNewDraft")
+                    }
+                    Button {
+                        _ = app.discardNewConversationSavedDraft(id: item.id)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Palette.muted)
+                            .frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("删除暂存草稿")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Palette.warningSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.warningBorder))
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("savedNewDraftsStrip")
+    }
+
+    private func savedDraftPreview(_ item: NewConversationDraft.SavedDraft) -> String {
+        var parts: [String] = []
+        let trimmed = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { parts.append(trimmed) }
+        if !item.pictures.isEmpty { parts.append("\(item.pictures.count) 张图") }
+        if !item.files.isEmpty { parts.append(item.files.map(\.name).joined(separator: "、")) }
+        return parts.joined(separator: " · ")
+    }
+
+    private func handlePickedPicture(_ picture: ComposerPicture) {
+        let folder = originFolder ?? app.disk.directory
+        let landedInSelf = app.attachNewConversationPicture(
+            picture,
+            fromSession: sessionId,
+            originFolder: folder
+        )
+        if landedInSelf && isOnScreen {
+            syncFromStore()
+            refreshRouting(after: .zero)
+        }
     }
 
     private func syncFromStore() {
@@ -293,9 +372,9 @@ struct NewConversationView: View {
                 clientId: pending.firstMessageClientId
             )
             guard sent else {
-                _ = app.restoreFailedNewConversationCreation(requestId: pending.requestId)
                 let msg = store.toast ?? "手机存储写不进去，这条没发出去"
                 store.toast = nil
+                _ = app.restoreFailedNewConversationCreation(requestId: pending.requestId, reason: msg)
                 if isOnScreen {
                     syncFromStore()
                     errorToast = msg
@@ -305,20 +384,24 @@ struct NewConversationView: View {
                 return
             }
 
+            // Record completed target for this editor session so delayed media callbacks land in the new thread.
+            app.recordNewConversationSessionTarget(sessionId: sessionId, conversationId: created.id)
+
             // Durable checkpoint 1: batch 1 is confirmed in destination outbox; capture latest follow-up.
             let checkpoint = app.markNewConversationFirstMessageEnqueued(
                 requestId: pending.requestId,
                 conversationId: created.id
             ) ?? pending
 
-            // Durable handoff: persist follow-up in destination FIRST; consume source ONLY after destination
-            // confirms every composer part (`draft`, `pictures`, `files`) is safely on disk.
+            // Durable handoff: persist follow-up in destination FIRST, record immutable adoption receipt,
+            // and consume source ONLY after destination confirms every composer part is safely on disk.
             let adoptedOK = store.adoptDraft(
                 text: checkpoint.followUp.text,
                 pictures: checkpoint.followUp.pictures,
                 files: checkpoint.followUp.files
             )
             if adoptedOK {
+                _ = app.markNewConversationFollowUpAdopted(requestId: pending.requestId)
                 _ = app.finishNewConversationCreation(requestId: pending.requestId)
             } else {
                 store.toast = "手机存储写不进去：追写的内容已暂留在新对话草稿里，空出空间后会自动补存"
@@ -338,8 +421,8 @@ struct NewConversationView: View {
             app.handle(error)
             guard app.isCurrent(startedClient) else { return }
             if isOnScreen { persistCurrentDraft() }
-            _ = app.restoreFailedNewConversationCreation(requestId: pending.requestId)
             let message = "没能建起新对话：\(AppModel.describe(error))"
+            _ = app.restoreFailedNewConversationCreation(requestId: pending.requestId, reason: message)
             if isOnScreen {
                 syncFromStore()
                 refreshRouting(after: .zero)

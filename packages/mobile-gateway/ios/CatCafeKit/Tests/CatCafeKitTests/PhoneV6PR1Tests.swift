@@ -269,175 +269,289 @@ final class PhoneV6PR1Tests: XCTestCase {
         XCTAssertEqual(c4.screen.files, [file])
     }
 
-    /// P0 #1 regression: leaving a New Conversation screen while POST /v1/conversations is in flight and
-    /// opening another New Conversation screen isolates drafts, createClientIds, late completions, and crashes.
+    /// R3 P0 + P1 regression:
+    /// - Delayed media callback / stale write from departed View A must NEVER overwrite View B's draft; delayed photo
+    ///   is parked in an isolated recoverable SavedDraft (and cross-pairing picks stay in the origin pairing folder).
+    /// - Background failure of A after B opened must NOT merge A into B; B's actual send contains ONLY B.
+    /// - Two concurrent creations interrupted on restart recover as two separate SavedDrafts with independent IDs
+    ///   and recipient intents, never concatenated into one message.
     func testNewConversationMultiSessionIsolationAndConcurrentCreations() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("catcafe-multisession-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
+        let alphaFile = OutgoingFile(name: "alpha.txt", type: "text/plain", data: Data("a".utf8))
+        let betaFile = OutgoingFile(name: "beta.txt", type: "text/plain", data: Data("b".utf8))
+        let delayedPic = OutgoingImage(type: "image/jpeg", data: Data([0xFF, 0xD8, 0xFF, 0xE0]))
 
-        let disk = DiskStore(directory: dir)
-        var copies = NewConversationCopies(disk: disk)
+        // Case 1 (R3 P0): Delayed picture callback & stale save from departed View A must NOT overwrite View B.
+        do {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("catcafe-delayed-pic-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
 
-        // Case A: View 1 starts "A", disappears; View 2 opens and types "B"; late completion of View 1 must NOT steal "B".
-        XCTAssertTrue(copies.saveEditor(sessionId: "view1", text: "A", pictures: [], files: []))
-        let reqA = try XCTUnwrap(copies.beginCreation(editorSessionId: "view1", preferredCats: ["opus55"], expectTo: ["opus55"]))
-        XCTAssertTrue(copies.hasActiveCreation(for: "view1"))
-        XCTAssertNil(copies.beginCreation(editorSessionId: "view1", preferredCats: ["opus55"], expectTo: nil), "same session cannot double-submit")
+            var copies = NewConversationCopies(disk: DiskStore(directory: dir))
+            copies.claimEditor(sessionId: "viewA")
+            XCTAssertTrue(copies.saveEditor(sessionId: "viewA", text: "@opus alpha", pictures: [], files: [alphaFile]))
+            copies.detachEditor(sessionId: "viewA")
 
-        copies.detachEditor(sessionId: "view1")
-        XCTAssertFalse(copies.hasActiveCreation(for: "view1"))
-        XCTAssertEqual(copies.editorContent(for: "view2").text, "")
-        XCTAssertTrue(copies.saveEditor(sessionId: "view2", text: "B", pictures: [], files: []))
+            copies.claimEditor(sessionId: "viewB")
+            XCTAssertTrue(copies.saveEditor(sessionId: "viewB", text: "@gemini beta", pictures: [], files: [betaFile]))
 
-        let doneA = try XCTUnwrap(copies.markFirstMessageEnqueued(requestId: reqA.requestId, conversationId: "thread_A"))
-        XCTAssertTrue(doneA.followUp.isEmpty, "late completion of View 1 must NOT steal View 2's draft B")
-        XCTAssertTrue(copies.finishCreation(requestId: reqA.requestId))
-        XCTAssertEqual(copies.editorContent(for: "view2").text, "B", "View 2 draft B remains intact after View 1 finishes")
+            // Stale View A saveEditor AND delayed View A onPick arrive after View B took over.
+            _ = copies.saveEditor(sessionId: "viewA", text: "@opus alpha", pictures: [delayedPic], files: [alphaFile])
+            let landedInA = copies.attachPicture(delayedPic, fromSession: "viewA")
+            XCTAssertFalse(landedInA)
 
-        // Case B: View 2 ALSO submits while another View 3 is in flight -> distinct createClientIds & both survive crash!
-        let reqB = try XCTUnwrap(copies.beginCreation(editorSessionId: "view2", preferredCats: ["opus55"], expectTo: ["opus55"]))
-        XCTAssertNotEqual(reqA.createClientId, reqB.createClientId)
-        copies.detachEditor(sessionId: "view2")
-        XCTAssertTrue(copies.saveEditor(sessionId: "view3", text: "C", pictures: [], files: []))
-        let reqC = try XCTUnwrap(copies.beginCreation(editorSessionId: "view3", preferredCats: ["gemini-neon"], expectTo: ["gemini-neon"]))
-        XCTAssertNotEqual(reqB.createClientId, reqC.createClientId, "two distinct creations must never share createClientId")
-        XCTAssertNotEqual(reqB.firstMessageClientId, reqC.firstMessageClientId)
+            // View B's draft is 100% untouched; delayed picture is preserved on disk in an isolated SavedDraft.
+            let bContent = copies.editorContent(for: "viewB")
+            XCTAssertEqual(bContent.text, "@gemini beta")
+            XCTAssertEqual(bContent.files, [betaFile])
+            XCTAssertTrue(bContent.pictures.isEmpty)
+            XCTAssertEqual(copies.savedDrafts.count, 1)
+            XCTAssertEqual(copies.savedDrafts[0].pictures, [delayedPic])
+            XCTAssertEqual(copies.savedDrafts[0].originSessionId, "viewA")
 
-        // Mid-flight restart before either hits any outbox recovers BOTH "B" and "C" without dropping either.
-        let reloaded = NewConversationCopies(disk: DiskStore(directory: dir))
-        XCTAssertTrue(reloaded.screen.text.contains("B"), "mid-flight restart must keep B; saw '\(reloaded.screen.text)'")
-        XCTAssertTrue(reloaded.screen.text.contains("C"), "mid-flight restart must keep C; saw '\(reloaded.screen.text)'")
+            // Reloading from disk preserves both B and the parked delayed picture cleanly.
+            let reloaded = NewConversationCopies(disk: DiskStore(directory: dir))
+            XCTAssertEqual(reloaded.screen.text, "@gemini beta")
+            XCTAssertEqual(reloaded.screen.files, [betaFile])
+            XCTAssertEqual(reloaded.savedDrafts.first?.pictures, [delayedPic])
+        }
 
-        // Case C: If View 1's late creation fails while View 2 already typed "D", failure merges without losing "D".
-        let dir2 = FileManager.default.temporaryDirectory.appendingPathComponent("catcafe-multifail-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir2, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir2) }
-        var copies2 = NewConversationCopies(disk: DiskStore(directory: dir2))
-        XCTAssertTrue(copies2.saveEditor(sessionId: "v1", text: "A", pictures: [], files: []))
-        let failReq = try XCTUnwrap(copies2.beginCreation(editorSessionId: "v1", preferredCats: [], expectTo: nil))
-        copies2.detachEditor(sessionId: "v1")
-        XCTAssertTrue(copies2.saveEditor(sessionId: "v2", text: "D", pictures: [], files: []))
-        XCTAssertTrue(copies2.restoreFailedCreation(requestId: failReq.requestId))
-        XCTAssertEqual(copies2.editorContent(for: "v2").text, "A\n\nD")
+        // Case 2: Reopen & type B, late success of A leaves B intact; reopen & send B gives distinct IDs,
+        // and mid-flight restart recovers A and B as TWO separate SavedDrafts (never concatenated!).
+        do {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("catcafe-multisession-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+
+            let disk = DiskStore(directory: dir)
+            var copies = NewConversationCopies(disk: disk)
+
+            copies.claimEditor(sessionId: "view1")
+            XCTAssertTrue(copies.saveEditor(sessionId: "view1", text: "@opus alpha", pictures: [], files: [alphaFile]))
+            let reqA = try XCTUnwrap(copies.beginCreation(editorSessionId: "view1", preferredCats: ["opus55"], expectTo: ["opus55"]))
+            XCTAssertTrue(copies.hasActiveCreation(for: "view1"))
+            XCTAssertNil(copies.beginCreation(editorSessionId: "view1", preferredCats: ["opus55"], expectTo: nil))
+
+            copies.detachEditor(sessionId: "view1")
+            copies.claimEditor(sessionId: "view2")
+            XCTAssertEqual(copies.editorContent(for: "view2").text, "")
+            XCTAssertTrue(copies.saveEditor(sessionId: "view2", text: "@gemini beta", pictures: [], files: [betaFile]))
+
+            // Late success of A must NOT steal B.
+            let doneA = try XCTUnwrap(copies.markFirstMessageEnqueued(requestId: reqA.requestId, conversationId: "thread_A"))
+            XCTAssertTrue(doneA.followUp.isEmpty)
+            XCTAssertTrue(copies.finishCreation(requestId: reqA.requestId))
+            XCTAssertEqual(copies.editorContent(for: "view2").text, "@gemini beta")
+            XCTAssertEqual(copies.editorContent(for: "view2").files, [betaFile])
+
+            // Two concurrent creations in flight (B and C) get distinct createClientIds & firstMessageClientIds.
+            let reqB = try XCTUnwrap(copies.beginCreation(editorSessionId: "view2", preferredCats: ["opus55"], expectTo: ["opus55"]))
+            copies.detachEditor(sessionId: "view2")
+            copies.claimEditor(sessionId: "view3")
+            XCTAssertTrue(copies.saveEditor(sessionId: "view3", text: "@gemini gamma", pictures: [], files: [alphaFile]))
+            let reqC = try XCTUnwrap(copies.beginCreation(editorSessionId: "view3", preferredCats: ["gemini-neon"], expectTo: ["gemini-neon"]))
+            XCTAssertNotEqual(reqB.createClientId, reqC.createClientId)
+            XCTAssertNotEqual(reqB.firstMessageClientId, reqC.firstMessageClientId)
+
+            // Mid-flight restart must NOT merge B and C into one draft; each becomes its own SavedDraft!
+            let reloaded = NewConversationCopies(disk: DiskStore(directory: dir))
+            XCTAssertEqual(reloaded.screen.text, "", "unrelated in-flight creations must never concatenate into active composer")
+            XCTAssertTrue(reloaded.screen.files.isEmpty)
+            XCTAssertEqual(reloaded.savedDrafts.count, 2)
+            XCTAssertEqual(reloaded.savedDrafts[0].text, "@gemini beta")
+            XCTAssertEqual(reloaded.savedDrafts[0].files, [betaFile])
+            XCTAssertEqual(reloaded.savedDrafts[0].createClientId, reqB.createClientId)
+            XCTAssertEqual(reloaded.savedDrafts[0].firstMessageClientId, reqB.firstMessageClientId)
+            XCTAssertEqual(reloaded.savedDrafts[0].preferredCats, ["opus55"])
+            XCTAssertEqual(reloaded.savedDrafts[1].text, "@gemini gamma")
+            XCTAssertEqual(reloaded.savedDrafts[1].files, [alphaFile])
+            XCTAssertEqual(reloaded.savedDrafts[1].createClientId, reqC.createClientId)
+            XCTAssertEqual(reloaded.savedDrafts[1].firstMessageClientId, reqC.firstMessageClientId)
+            XCTAssertEqual(reloaded.savedDrafts[1].preferredCats, ["gemini-neon"])
+        }
+
+        // Case 3 (R3 P1): A fails after B opened -> A parks in savedDrafts; B sends ONLY B (never A+B)!
+        do {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("catcafe-multifail-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+
+            var copies = NewConversationCopies(disk: DiskStore(directory: dir))
+            copies.claimEditor(sessionId: "v1")
+            XCTAssertTrue(copies.saveEditor(sessionId: "v1", text: "@opus alpha", pictures: [], files: [alphaFile]))
+            let reqA = try XCTUnwrap(copies.beginCreation(editorSessionId: "v1", preferredCats: ["opus55"], expectTo: ["opus55"]))
+            copies.detachEditor(sessionId: "v1")
+
+            copies.claimEditor(sessionId: "v2")
+            XCTAssertTrue(copies.saveEditor(sessionId: "v2", text: "@gemini beta", pictures: [], files: [betaFile]))
+
+            // A fails late -> A goes to isolated savedDrafts, B stays untouched!
+            XCTAssertTrue(copies.restoreFailedCreation(requestId: reqA.requestId, reason: "network error"))
+            XCTAssertEqual(copies.editorContent(for: "v2").text, "@gemini beta")
+            XCTAssertEqual(copies.editorContent(for: "v2").files, [betaFile])
+            XCTAssertEqual(copies.savedDrafts.count, 1)
+            XCTAssertEqual(copies.savedDrafts[0].text, "@opus alpha")
+            XCTAssertEqual(copies.savedDrafts[0].files, [alphaFile])
+            XCTAssertEqual(copies.savedDrafts[0].createClientId, reqA.createClientId)
+            XCTAssertEqual(copies.savedDrafts[0].firstMessageClientId, reqA.firstMessageClientId)
+
+            // Submitting B sends ONLY B (zero contamination from A)!
+            let reqB = try XCTUnwrap(copies.beginCreation(editorSessionId: "v2", preferredCats: ["gemini-neon"], expectTo: ["gemini-neon"]))
+            XCTAssertEqual(reqB.text, "@gemini beta")
+            XCTAssertEqual(reqB.files, [betaFile])
+            XCTAssertNotEqual(reqB.createClientId, reqA.createClientId)
+            XCTAssertNotEqual(reqB.firstMessageClientId, reqA.firstMessageClientId)
+
+            // Later, loading A's SavedDraft restores A with its original createClientId & firstMessageClientId!
+            XCTAssertTrue(copies.finishCreation(requestId: reqB.requestId))
+            copies.detachEditor(sessionId: "v2")
+            copies.claimEditor(sessionId: "v3")
+            XCTAssertTrue(copies.loadSavedDraft(id: copies.savedDrafts[0].id, forSession: "v3"))
+            XCTAssertEqual(copies.editorContent(for: "v3").text, "@opus alpha")
+            XCTAssertEqual(copies.editorContent(for: "v3").files, [alphaFile])
+            let retryA = try XCTUnwrap(copies.beginCreation(editorSessionId: "v3", preferredCats: ["opus55"], expectTo: ["opus55"]))
+            XCTAssertEqual(retryA.createClientId, reqA.createClientId)
+            XCTAssertEqual(retryA.firstMessageClientId, reqA.firstMessageClientId)
+        }
     }
 
-    /// P0 #2 regression: destination-first handoff under both destination-write failure and source-delete failure
-    /// preserves follow-up edits without ever restoring or re-sending an already-enqueued batch 1.
+    /// R3 P1 regression: durable handoff receipts independent of mutable outbox & draft files across all 6 failure
+    /// and ack/edit sequences (`dest blocked`, `unmarked + outbox retained`, `unmarked then acked`, `cleanup blocked`,
+    /// `cleanup blocked then acked and edited`, and explicit adoption receipt + owner edit).
     func testNewConversationDurableDestinationFirstHandoffAcrossDiskFailures() throws {
         struct StubPending: Codable, Equatable, Sendable {
-            let clientId: String
-            let text: String
+            var clientId: String
+            var text: String
+            var transmitted: Bool
         }
         let report = OutgoingFile(name: "report.txt", type: "text/plain", data: Data("item".utf8))
 
-        // Mode 1: writeFails AFTER markFirstMessageEnqueued checkpoint -> destination fails write, source is NOT cleared,
-        // and restart completes adopting follow-up into destination without putting batch 1 back into New Conversation.
-        do {
-            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("catcafe-handoff-wf-\(UUID().uuidString)")
+        func runMode(_ mode: String, hasFollowUp: Bool = true) throws -> (
+            newText: String,
+            newSavedCount: Int,
+            restartedBegin: NewConversationDraft.PendingCreation?,
+            original: NewConversationDraft.PendingCreation,
+            destDraft: String?,
+            destFiles: [OutgoingFile],
+            destOutboxCount: Int
+        ) {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("catcafe-ack-\(mode)-\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             defer {
                 try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
                 try? FileManager.default.removeItem(at: dir)
             }
             let disk = DiskStore(directory: dir)
-            var source = NewConversationCopies(disk: disk)
-            XCTAssertTrue(source.saveEditor(sessionId: "s1", text: "first", pictures: [], files: []))
-            let pending = try XCTUnwrap(source.beginCreation(editorSessionId: "s1", preferredCats: ["demo"], expectTo: ["demo"]))
-            XCTAssertTrue(source.saveEditor(sessionId: "s1", text: "followup", pictures: [], files: [report]))
+            var src = NewConversationCopies(disk: disk)
+            var dst = UnsentCopies<StubPending>(disk: disk, conversationId: "demo")
 
-            var dest = UnsentCopies<StubPending>(disk: disk, conversationId: "demo")
-            XCTAssertTrue(dest.add(toOutbox: [StubPending(clientId: pending.firstMessageClientId, text: pending.text)]))
-            let checkpoint = try XCTUnwrap(source.markFirstMessageEnqueued(requestId: pending.requestId, conversationId: "demo"))
-
-            // Lock folder before destination composer writes -> destination fails, so source MUST NOT finishCreation.
-            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dir.path)
-            XCTAssertFalse(dest.saveFiles(checkpoint.followUp.files))
-            XCTAssertFalse(dest.saveDraft(PendingDraft(text: checkpoint.followUp.text, revision: 0)))
-            XCTAssertFalse(dest.composerSaved)
-            // Unlock & simulate app restart.
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
-
-            let recovered = NewConversationCopies(disk: disk)
-            let reentered = UnsentCopies<StubPending>(disk: disk, conversationId: "demo")
-            XCTAssertEqual(recovered.screen.text, "", "batch 1 already in outbox must not return to New Conversation")
-            XCTAssertTrue(recovered.screen.files.isEmpty)
-            XCTAssertEqual(reentered.screenDraft?.text, "followup", "follow-up text recovered into destination")
-            XCTAssertEqual(reentered.screenFiles, [report], "follow-up report.txt recovered into destination")
-            XCTAssertEqual(reentered.screenOutbox, [StubPending(clientId: pending.firstMessageClientId, text: "first")])
-        }
-
-        // Mode 2: writeFails IMMEDIATELY after outbox write (even BEFORE markFirstMessageEnqueued could write disk!) ->
-        // restart discovers firstMessageClientId in outbox-demo and completes handoff without re-queuing batch 1.
-        do {
-            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("catcafe-handoff-early-\(UUID().uuidString)")
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            defer {
-                try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
-                try? FileManager.default.removeItem(at: dir)
+            src.claimEditor(sessionId: "s1")
+            XCTAssertTrue(src.saveEditor(sessionId: "s1", text: "first", pictures: [], files: []))
+            let p = try XCTUnwrap(src.beginCreation(editorSessionId: "s1", preferredCats: ["demo"], expectTo: ["demo"]))
+            if hasFollowUp {
+                XCTAssertTrue(src.saveEditor(sessionId: "s1", text: "followup", pictures: [], files: [report]))
             }
-            let disk = DiskStore(directory: dir)
-            var source = NewConversationCopies(disk: disk)
-            XCTAssertTrue(source.saveEditor(sessionId: "s1", text: "first", pictures: [], files: []))
-            let pending = try XCTUnwrap(source.beginCreation(editorSessionId: "s1", preferredCats: ["demo"], expectTo: ["demo"]))
-            XCTAssertTrue(source.saveEditor(sessionId: "s1", text: "followup", pictures: [], files: [report]))
+            var pending = StubPending(clientId: p.firstMessageClientId, text: p.text, transmitted: false)
+            XCTAssertTrue(dst.add(toOutbox: [pending]))
 
-            var dest = UnsentCopies<StubPending>(disk: disk, conversationId: "demo")
-            XCTAssertTrue(dest.add(toOutbox: [StubPending(clientId: pending.firstMessageClientId, text: pending.text)]))
-
-            // Lock immediately BEFORE checkpoint write and destination follow-up writes!
-            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dir.path)
-            let checkpoint = try XCTUnwrap(source.markFirstMessageEnqueued(requestId: pending.requestId, conversationId: "demo"))
-            XCTAssertFalse(dest.saveFiles(checkpoint.followUp.files))
-            XCTAssertFalse(dest.saveDraft(PendingDraft(text: checkpoint.followUp.text, revision: 0)))
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
-
-            let recovered = NewConversationCopies(disk: disk)
-            let reentered = UnsentCopies<StubPending>(disk: disk, conversationId: "demo")
-            XCTAssertEqual(recovered.screen.text, "")
-            XCTAssertEqual(reentered.screenDraft?.text, "followup")
-            XCTAssertEqual(reentered.screenFiles, [report])
-            XCTAssertEqual(reentered.screenOutbox.count, 1)
-        }
-
-        // Mode 3: cannotRemove -> destination wrote both outbox & follow-up, only clearing new-conversation-draft failed;
-        // restart must NOT bring batch 1 back to New Conversation and must NOT duplicate follow-up in destination.
-        do {
-            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("catcafe-handoff-cr-\(UUID().uuidString)")
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            defer {
-                try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
-                try? FileManager.default.removeItem(at: dir)
+            if mode.contains("unmarked") {
+                try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dir.path)
             }
-            let disk = DiskStore(directory: dir)
-            var source = NewConversationCopies(disk: disk)
-            XCTAssertTrue(source.saveEditor(sessionId: "s1", text: "first", pictures: [], files: []))
-            let pending = try XCTUnwrap(source.beginCreation(editorSessionId: "s1", preferredCats: ["demo"], expectTo: ["demo"]))
-            XCTAssertTrue(source.saveEditor(sessionId: "s1", text: "followup", pictures: [], files: [report]))
-
-            var dest = UnsentCopies<StubPending>(disk: disk, conversationId: "demo")
-            XCTAssertTrue(dest.add(toOutbox: [StubPending(clientId: pending.firstMessageClientId, text: pending.text)]))
-            let checkpoint = try XCTUnwrap(source.markFirstMessageEnqueued(requestId: pending.requestId, conversationId: "demo"))
-            XCTAssertTrue(dest.saveFiles(checkpoint.followUp.files))
-            XCTAssertTrue(dest.saveDraft(PendingDraft(text: checkpoint.followUp.text, revision: 0)))
-            XCTAssertTrue(dest.composerSaved)
-
-            // Lock folder right before removing source draft -> source removal fails cleanly.
-            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dir.path)
-            XCTAssertFalse(source.finishCreation(requestId: pending.requestId))
-            XCTAssertTrue(source.failing)
+            let cp = try XCTUnwrap(src.markFirstMessageEnqueued(requestId: p.requestId, conversationId: "demo"))
+            if mode == "dest blocked" {
+                try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dir.path)
+            }
+            if !cp.followUp.isEmpty {
+                _ = dst.saveFiles(cp.followUp.files)
+                _ = dst.saveDraft(PendingDraft(text: cp.followUp.text, revision: 0))
+            }
+            let adopted = cp.followUp.isEmpty || dst.composerSaved
+            if adopted && mode == "explicit-receipt-edited" {
+                XCTAssertTrue(src.markFollowUpAdopted(requestId: p.requestId))
+            }
+            if mode.contains("cleanup") || mode == "explicit-receipt-edited" {
+                try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dir.path)
+            }
+            if adopted {
+                _ = src.finishCreation(requestId: p.requestId)
+            }
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
 
-            // Restart must clean up source without restoring "first" or duplicating "followup"/report.txt!
-            let recovered = NewConversationCopies(disk: disk)
-            let reentered = UnsentCopies<StubPending>(disk: disk, conversationId: "demo")
-            XCTAssertEqual(recovered.screen.text, "", "already-enqueued first message must never reappear in New Conversation")
-            XCTAssertTrue(recovered.screen.files.isEmpty)
-            XCTAssertTrue(recovered.screen.isEmpty)
-            XCTAssertEqual(reentered.screenDraft?.text, "followup", "follow-up text must not be duplicated")
-            XCTAssertEqual(reentered.screenFiles, [report], "follow-up file must not be duplicated")
-            XCTAssertEqual(reentered.screenOutbox, [StubPending(clientId: pending.firstMessageClientId, text: "first")])
+            if mode.contains("acked") || mode == "explicit-receipt-edited" {
+                pending.transmitted = true
+                XCTAssertTrue(dst.commitOutbox([pending]))
+                // Host confirmed firstMessageClientId -> outbox emptied.
+                XCTAssertTrue(dst.saveOutbox([]))
+            }
+            if mode.contains("edited") {
+                if mode == "explicit-receipt-edited" {
+                    XCTAssertTrue(dst.saveDraft(PendingDraft(text: "owner-new-draft", revision: 1)))
+                    XCTAssertTrue(dst.saveFiles([]))
+                } else {
+                    XCTAssertTrue(dst.saveDraft(nil))
+                    XCTAssertTrue(dst.saveFiles([]))
+                }
+            }
+
+            var again = NewConversationCopies(disk: disk)
+            let reopened = UnsentCopies<StubPending>(disk: disk, conversationId: "demo")
+            let next = again.beginCreation(editorSessionId: "s2", preferredCats: ["demo"], expectTo: ["demo"])
+            return (
+                again.screen.text,
+                again.savedDrafts.count,
+                next,
+                p,
+                reopened.screenDraft?.text,
+                reopened.screenFiles,
+                reopened.screenOutbox.count
+            )
         }
+
+        // 1. dest blocked: follow-up recovered into destination, batch 1 does not return.
+        let r1 = try runMode("dest blocked")
+        XCTAssertEqual(r1.newText, "")
+        XCTAssertEqual(r1.newSavedCount, 0)
+        XCTAssertNil(r1.restartedBegin)
+        XCTAssertEqual(r1.destDraft, "followup")
+        XCTAssertEqual(r1.destFiles, [report])
+        XCTAssertEqual(r1.destOutboxCount, 1)
+
+        // 2. unmarked + outbox retained: batch 1 does not return.
+        let r2 = try runMode("unmarked + outbox retained", hasFollowUp: false)
+        XCTAssertEqual(r2.newText, "")
+        XCTAssertNil(r2.restartedBegin)
+        XCTAssertEqual(r2.destOutboxCount, 1)
+
+        // 3. unmarked then acked (outbox emptied after confirmation!):
+        // immutable receipt proves batch 1 was already sent -> NEVER resurrects "first" or mints a new message ID!
+        let r3 = try runMode("unmarked then acked", hasFollowUp: false)
+        XCTAssertEqual(r3.newText, "", "already-acked first message must NOT reappear in New Conversation")
+        XCTAssertEqual(r3.newSavedCount, 0)
+        XCTAssertNil(r3.restartedBegin)
+        XCTAssertEqual(r3.destOutboxCount, 0)
+
+        // 4. cleanup blocked: batch 1 does not return, follow-up stays once (not duplicated).
+        let r4 = try runMode("cleanup blocked")
+        XCTAssertEqual(r4.newText, "")
+        XCTAssertEqual(r4.destDraft, "followup")
+        XCTAssertEqual(r4.destFiles, [report])
+        XCTAssertEqual(r4.destOutboxCount, 1)
+
+        // 5. cleanup blocked then acked and edited (owner cleared follow-up draft & report.txt!):
+        // restart must NOT resurrect owner-cleared draft or attachment!
+        let r5 = try runMode("cleanup blocked then acked and edited")
+        XCTAssertEqual(r5.newText, "")
+        XCTAssertEqual(r5.newSavedCount, 0)
+        XCTAssertNil(r5.restartedBegin)
+        XCTAssertNil(r5.destDraft, "owner-cleared destination draft must NOT be resurrected on restart")
+        XCTAssertTrue(r5.destFiles.isEmpty, "owner-removed destination file must NOT be resurrected on restart")
+        XCTAssertEqual(r5.destOutboxCount, 0)
+
+        // 6. explicit adoption receipt + owner edits destination draft to new text -> preserved cleanly.
+        let r6 = try runMode("explicit-receipt-edited")
+        XCTAssertEqual(r6.newText, "")
+        XCTAssertEqual(r6.destDraft, "owner-new-draft")
+        XCTAssertTrue(r6.destFiles.isEmpty)
+        XCTAssertEqual(r6.destOutboxCount, 0)
     }
 
     func testSendLimitsAlignWithGatewayProtocolAndUTF16QuoteTruncation() throws {

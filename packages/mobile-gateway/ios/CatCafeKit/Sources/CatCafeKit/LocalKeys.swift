@@ -13,8 +13,11 @@ public enum LocalKeys {
     public static func pictures(_ conversationId: String) -> String { "pictures-\(conversationId)" }
     /// Generic files picked into the composer and not sent (`[OutgoingFile]`).
     public static func files(_ conversationId: String) -> String { "files-\(conversationId)" }
-    /// Unsent draft, attachments and pending creation clientId on the New Conversation screen.
+    /// Unsent draft, attachments and pending creation state on the New Conversation screen.
     public static let newConversationDraft = "new-conversation-draft"
+    /// Monotonic handoff completion receipts (outbox enqueue/retire & follow-up adoption/edit), kept
+    /// across pairing close (`isUnsent == true`) but omitted from read-only earlier-pairing display.
+    public static let handoffReceipts = "new-conversation-receipts"
 
     /// One of those files that could not be decoded, moved out of the way (`DiskStore.setAside`): kept like them on
     /// unpairing, never read or listed (`Unsent` does not take it).

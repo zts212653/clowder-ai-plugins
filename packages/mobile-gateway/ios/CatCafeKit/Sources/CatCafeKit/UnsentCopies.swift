@@ -67,9 +67,16 @@ public struct UnsentCopies<Message: Codable & Equatable & Sendable>: Sendable {
         screenDraft = buffer
         guard !unreadable.contains(.draft) else { return record(.draft, buffer == nil) }
         guard buffer != savedDraft else { return record(.draft, true) }
+        let previousText = savedDraft?.text
         let key = LocalKeys.pendingDraft(conversationId)
         let written = buffer.map { disk.write($0, key: key) } ?? disk.remove(key: key)
-        if written { savedDraft = buffer }
+        if written {
+            if let old = previousText, !old.isEmpty, old != buffer?.text,
+               disk.presence(key: LocalKeys.newConversationDraft) == .present {
+                HandoffReceipts.recordRetiredDraft(old, conversationId: conversationId, in: disk)
+            }
+            savedDraft = buffer
+        }
         return record(.draft, written)
     }
 
@@ -78,9 +85,15 @@ public struct UnsentCopies<Message: Codable & Equatable & Sendable>: Sendable {
         screenPictures = pictures
         guard !unreadable.contains(.pictures) else { return record(.pictures, pictures.isEmpty) }
         guard pictures != savedPictures else { return record(.pictures, true) }
+        let removed = savedPictures.filter { !pictures.contains($0) }
         let key = LocalKeys.pictures(conversationId)
         let written = pictures.isEmpty ? disk.remove(key: key) : disk.write(pictures, key: key)
-        if written { savedPictures = pictures }
+        if written {
+            if !removed.isEmpty, disk.presence(key: LocalKeys.newConversationDraft) == .present {
+                HandoffReceipts.recordRetiredPictures(removed, conversationId: conversationId, in: disk)
+            }
+            savedPictures = pictures
+        }
         return record(.pictures, written)
     }
 
@@ -89,9 +102,15 @@ public struct UnsentCopies<Message: Codable & Equatable & Sendable>: Sendable {
         screenFiles = files
         guard !unreadable.contains(.files) else { return record(.files, files.isEmpty) }
         guard files != savedFiles else { return record(.files, true) }
+        let removed = savedFiles.filter { !files.contains($0) }
         let key = LocalKeys.files(conversationId)
         let written = files.isEmpty ? disk.remove(key: key) : disk.write(files, key: key)
-        if written { savedFiles = files }
+        if written {
+            if !removed.isEmpty, disk.presence(key: LocalKeys.newConversationDraft) == .present {
+                HandoffReceipts.recordRetiredFiles(removed, conversationId: conversationId, in: disk)
+            }
+            savedFiles = files
+        }
         return record(.files, written)
     }
 
@@ -103,10 +122,36 @@ public struct UnsentCopies<Message: Codable & Equatable & Sendable>: Sendable {
         let all = messages + heldForComposer.filter { !messages.contains($0) }
         guard !unreadable.contains(.outbox) else { return record(.outbox, all.isEmpty) }
         guard all != savedOutbox else { return record(.outbox, true) }
+        let previousOutbox = savedOutbox
         let key = LocalKeys.outbox(conversationId)
+        let hasPendingNewDraft = disk.presence(key: LocalKeys.newConversationDraft) == .present
+        let retiredIds = hasPendingNewDraft ? Self.extractClientIds(from: previousOutbox) : []
+        // Record retired outbox clientIds BEFORE deleting the outbox file so a crash between the two
+        // operations can never lose proof that an already-confirmed first message was delivered.
+        if !retiredIds.isEmpty {
+            HandoffReceipts.recordEnqueuedClientIds(retiredIds, conversationId: conversationId, in: disk)
+        }
         let written = all.isEmpty ? disk.remove(key: key) : disk.write(all, key: key)
-        if written { savedOutbox = all }
+        if written {
+            if hasPendingNewDraft {
+                let addedIds = Self.extractClientIds(from: all)
+                if !addedIds.isEmpty {
+                    HandoffReceipts.recordEnqueuedClientIds(addedIds, conversationId: conversationId, in: disk)
+                }
+            }
+            savedOutbox = all
+        }
         return record(.outbox, written)
+    }
+
+    private struct ClientIdProbe: Decodable {
+        let clientId: String
+    }
+
+    private static func extractClientIds(from messages: [Message]) -> [String] {
+        guard !messages.isEmpty, let data = try? JSONEncoder().encode(messages) else { return [] }
+        guard let probes = try? JSONDecoder().decode([ClientIdProbe].self, from: data) else { return [] }
+        return Array(Set(probes.map { $0.clientId.lowercased() }.filter { !$0.isEmpty }))
     }
 
     /// A new send, `messages` being the outbox with it: written, or else nothing changes (false: the caller does not

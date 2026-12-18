@@ -92,6 +92,8 @@ final class AppModel {
     /// Per-pairing persisted draft and in-flight creation key for the New Conversation screen.
     @ObservationIgnored private(set) var newConversationCopies: NewConversationCopies = NewConversationCopies(disk: PairingFolders().unpairedStore)
     @ObservationIgnored private var heldNewConversation: [String: NewConversationCopies] = [:]
+    /// Completed New Conversation editor sessions -> their created conversation id (for delayed media picks).
+    @ObservationIgnored private var newConversationSessionTargets: [String: String] = [:]
     /// Monotonic counter bumped whenever `newConversationCopies` changes so `NewConversationView` stays in sync.
     private(set) var newConversationVersion = 0
     @ObservationIgnored let avatars = AvatarCache()
@@ -313,6 +315,7 @@ final class AppModel {
     // MARK: New Conversation Draft Persistence
 
     private func loadNewConversationCopies(for store: DiskStore) {
+        newConversationSessionTargets = [:]
         let key = store.directory.standardizedFileURL.path
         if let kept = heldNewConversation.removeValue(forKey: key) {
             newConversationCopies = kept
@@ -338,22 +341,36 @@ final class AppModel {
             heldNewConversation[key] = copies.retry() ? nil : copies
         }
         _ = newConversationCopies.reread()
-        // If any pending handoff targets an already-open ConversationStore, adopt through the live store first
-        // so its in-memory state and disk stay in sync before clearing the source creation entry.
+        let receipts = HandoffReceipts.load(in: disk)
         let pendingHandoffs = newConversationCopies.screen.pendingCreations.filter {
             $0.firstMessageEnqueued && $0.createdConversationId != nil
         }
         for pending in pendingHandoffs {
             guard let cid = pending.createdConversationId, let store = stores[cid] else { continue }
+            if receipts.adoptedRequestIds.contains(pending.requestId) {
+                _ = finishNewConversationCreation(requestId: pending.requestId)
+                continue
+            }
             if store.adoptDraft(
                 text: pending.followUp.text,
                 pictures: pending.followUp.pictures,
                 files: pending.followUp.files
             ) {
+                _ = markNewConversationFollowUpAdopted(requestId: pending.requestId)
                 _ = finishNewConversationCreation(requestId: pending.requestId)
             }
         }
         _ = newConversationCopies.retry()
+    }
+
+    var newConversationSavedDrafts: [NewConversationDraft.SavedDraft] {
+        _ = newConversationVersion
+        return newConversationCopies.savedDrafts
+    }
+
+    func claimNewConversationEditor(sessionId: String) {
+        newConversationCopies.claimEditor(sessionId: sessionId)
+        newConversationVersion += 1
     }
 
     func isCreatingNewConversation(for sessionId: String) -> Bool {
@@ -383,9 +400,61 @@ final class AppModel {
         return saved
     }
 
+    /// Attaches a newly prepared picture for a New Conversation screen, preserving pairing and session ownership:
+    /// - If the pairing changed while preparing, parks the picture in the original pairing folder's isolated drafts.
+    /// - If the originating session already created a conversation, routes the picture straight to that conversation.
+    /// - Otherwise appends to the session's own creation/draft or parks in an isolated `SavedDraft` without ever
+    ///   overwriting a successor New Conversation screen's text or files.
+    @discardableResult
+    func attachNewConversationPicture(
+        _ picture: ComposerPicture,
+        fromSession sessionId: String,
+        originFolder: URL
+    ) -> Bool {
+        let originPath = originFolder.standardizedFileURL.path
+        let currentPath = disk.directory.standardizedFileURL.path
+        if originPath != currentPath {
+            if var heldCopies = heldNewConversation[originPath] {
+                _ = heldCopies.parkPicture(picture.image, originSessionId: sessionId)
+                heldNewConversation[originPath] = heldCopies.allSaved ? nil : heldCopies
+            } else {
+                var other = NewConversationCopies(disk: DiskStore(directory: originFolder))
+                _ = other.parkPicture(picture.image, originSessionId: sessionId)
+                if !other.allSaved { heldNewConversation[originPath] = other }
+            }
+            refreshEarlier()
+            return false
+        }
+        if let createdCid = newConversationSessionTargets[sessionId] {
+            store(for: createdCid).attach(picture)
+            return false
+        }
+        let landedInLiveEditor = newConversationCopies.attachPicture(picture.image, fromSession: sessionId)
+        newConversationVersion += 1
+        return landedInLiveEditor
+    }
+
+    func recordNewConversationSessionTarget(sessionId: String, conversationId: String) {
+        newConversationSessionTargets[sessionId] = conversationId
+    }
+
     func detachNewConversationEditor(sessionId: String) {
         newConversationCopies.detachEditor(sessionId: sessionId)
         newConversationVersion += 1
+    }
+
+    @discardableResult
+    func loadNewConversationSavedDraft(id: String, forSession sessionId: String) -> Bool {
+        let ok = newConversationCopies.loadSavedDraft(id: id, forSession: sessionId)
+        newConversationVersion += 1
+        return ok
+    }
+
+    @discardableResult
+    func discardNewConversationSavedDraft(id: String) -> Bool {
+        let ok = newConversationCopies.discardSavedDraft(id: id)
+        newConversationVersion += 1
+        return ok
     }
 
     func beginNewConversationCreation(
@@ -416,6 +485,11 @@ final class AppModel {
     }
 
     @discardableResult
+    func markNewConversationFollowUpAdopted(requestId: String) -> Bool {
+        newConversationCopies.markFollowUpAdopted(requestId: requestId)
+    }
+
+    @discardableResult
     func finishNewConversationCreation(requestId: String) -> Bool {
         let saved = newConversationCopies.finishCreation(requestId: requestId)
         newConversationVersion += 1
@@ -423,8 +497,8 @@ final class AppModel {
     }
 
     @discardableResult
-    func restoreFailedNewConversationCreation(requestId: String) -> Bool {
-        let saved = newConversationCopies.restoreFailedCreation(requestId: requestId)
+    func restoreFailedNewConversationCreation(requestId: String, reason: String? = nil) -> Bool {
+        let saved = newConversationCopies.restoreFailedCreation(requestId: requestId, reason: reason)
         newConversationVersion += 1
         return saved
     }
