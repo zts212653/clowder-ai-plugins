@@ -244,7 +244,7 @@ public final class WatchSession {
         case .status(let change):
             keep(change.status, of: change.conversationId, heard: heard)
         case .message(let change):
-            received(change.message)
+            received(change)
         case .reset:
             lastEventId = nil
             Task {
@@ -291,7 +291,7 @@ public final class WatchSession {
             keep(detail.conversation.status, of: conversationId, heard: asking)
             if var line = sent[conversationId] {
                 for message in detail.messages where line.take(message) {
-                    haptic(.notification)
+                    if !detail.phoneFocused { haptic(.notification) }
                     break
                 }
                 put(line)
@@ -303,12 +303,13 @@ public final class WatchSession {
     }
 
     /// A message became final: the conversation's newest cat word, and his line's echo or its reply.
-    private func received(_ message: Message) {
+    private func received(_ event: MessageEvent) {
+        let message = event.message
         if message.author.kind == .cat { keepLatest(message) }
         if var line = sent[message.conversationId] {
             let replied = line.take(message)
             put(line) // also when it was his own echo: that is where replies start
-            if replied { haptic(.notification) }
+            if replied, !event.phoneFocused { haptic(.notification) }
         }
     }
 

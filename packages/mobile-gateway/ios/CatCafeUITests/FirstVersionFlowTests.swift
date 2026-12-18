@@ -979,6 +979,82 @@ final class FirstVersionFlowTests: XCTestCase {
         sleep(1)
     }
 
+    /// Viewing rule regression:
+    /// 1. Scrolling up through older history while viewing a conversation still marks arriving messages read.
+    /// 2. Sending the app to the background clears gateway focus (`conversationId: null`) and stops marking
+    ///    incoming messages read; returning to the foreground restores focus and marks them read.
+    func testViewingReadWhileScrolledUpAndBackgroundClearsFocus() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let link = env["CATCAFE_PAIR_LINK"], !link.isEmpty else {
+            throw XCTSkip("Start DevMock/mock_gateway.py and pass TEST_RUNNER_CATCAFE_PAIR_LINK.")
+        }
+        continueAfterFailure = false
+        mock = try XCTUnwrap(MockGateway(link: link), "the pair link names the mock")
+        app = XCUIApplication()
+        app.launch()
+
+        let field = element("pairLinkField")
+        if field.waitForExistence(timeout: 5) {
+            field.tap()
+            field.typeText(link)
+            app.buttons["pairConnect"].tap()
+        }
+
+        let mainLine = element("star-\(main)")
+        must(mainLine, 20)
+        sleep(1)
+        mainLine.tap()
+        must(text(containing: "目标是单卡 18 ms 以内"), 10)
+        sleep(1)
+
+        // 1. Scroll up away from the bottom, then push a new message: it must still be reported read.
+        app.swipeDown(velocity: .fast)
+        app.swipeDown(velocity: .fast)
+        app.swipeDown(velocity: .fast)
+        sleep(1)
+        let beforeScrollMsg = mock.lastSeq()
+        let scrolledArrived = mock.call("POST", "dev/new-message", body: ["conversationId": main, "text": "示例：往上翻时到达的新消息"]) as? [String: Any]
+        let scrolledId = try XCTUnwrap(scrolledArrived?["id"] as? String)
+        let seenSince = { (seq: Int) in
+            self.mock.requests(since: seq)
+                .filter { $0.path == "/v1/conversations/\(self.main)/read" }
+                .flatMap { $0.body?["seen"] as? [String] ?? [] }
+        }
+        for _ in 0..<10 where !seenSince(beforeScrollMsg).contains(scrolledId) { sleep(1) }
+        XCTAssertTrue(seenSince(beforeScrollMsg).contains(scrolledId),
+                      "incoming message while scrolled up in foreground must be marked read: \(seenSince(beforeScrollMsg))")
+
+        // 2. Enter background: focus must be cleared (`conversationId: null`), and a background message is not read.
+        let beforeBg = mock.lastSeq()
+        XCUIDevice.shared.press(.home)
+        let bgFocusCleared = {
+            self.mock.requests(since: beforeBg).contains {
+                $0.path == "/v1/focus" && ($0.body?["conversationId"] is NSNull)
+            }
+        }
+        for _ in 0..<10 where !bgFocusCleared() { sleep(1) }
+        XCTAssertTrue(bgFocusCleared(), "entering background must send POST /v1/focus {conversationId: null}")
+
+        let beforeBgMsg = mock.lastSeq()
+        let bgArrived = mock.call("POST", "dev/new-message", body: ["conversationId": main, "text": "示例：切后台后到达的消息"]) as? [String: Any]
+        let bgId = try XCTUnwrap(bgArrived?["id"] as? String)
+        sleep(3)
+        XCTAssertFalse(seenSince(beforeBgMsg).contains(bgId), "message arriving while in background must not be marked read")
+
+        // 3. Return to foreground: focus restores to `main` and the message is marked read.
+        let beforeFg = mock.lastSeq()
+        app.activate()
+        let fgFocusRestored = {
+            self.mock.requests(since: beforeFg).contains {
+                $0.path == "/v1/focus" && ($0.body?["conversationId"] as? String) == self.main
+            }
+        }
+        for _ in 0..<10 where !fgFocusRestored() { sleep(1) }
+        XCTAssertTrue(fgFocusRestored(), "returning to foreground must restore POST /v1/focus {conversationId: main}")
+        for _ in 0..<10 where !seenSince(beforeBgMsg).contains(bgId) { sleep(1) }
+        XCTAssertTrue(seenSince(beforeBgMsg).contains(bgId), "returning to foreground must mark the background message read")
+    }
+
     /// Scrolls a conversation back (towards older messages) until the element is on screen.
     private func reveal(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         for _ in 0..<6 where !(element.exists && element.isHittable) {

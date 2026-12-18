@@ -137,9 +137,11 @@ final class ConversationStore {
     @ObservationIgnored private weak var owner: AppModel?
     /// The pairing folder this conversation's copies are in.
     @ObservationIgnored private let folder: URL
-    /// His read position (PROTOCOL `…/read`): what was shown at the end and is still to be said.
+    /// His read position (PROTOCOL `…/read`): what was shown while viewing and is still to be said.
     @ObservationIgnored private var reads = ReadReports()
     @ObservationIgnored private var readSending = false
+    /// Whether this conversation is currently visible in the foreground (no sheet/dialog over it).
+    @ObservationIgnored private var isViewing = false
     /// Process view switches on their way: a fetch landing meanwhile does not undo them.
     @ObservationIgnored private var processViewWrites = 0
     /// The pause after typing before the draft is saved.
@@ -297,13 +299,15 @@ final class ConversationStore {
     /// the Mac goes back in front of the queue and is said again after 2, 5 and 10 s, then with the next
     /// thing shown.
     func showed(_ ids: [String]) {
+        isViewing = true
         reads.showed(ids)
         sendReads()
     }
 
-    /// He no longer sees the end (scrolled up, the app in the background, another screen on top): the visit
-    /// ends. The next one says what it shows again, so a read the Mac could not take then is taken now.
+    /// He no longer views this conversation (the app in the background, another screen, sheet or dialog on top):
+    /// the visit ends. The next one says what it shows again, so a read the Mac could not take then is taken now.
     func leftEnd() {
+        isViewing = false
         reads.leftEnd()
     }
 
@@ -831,6 +835,7 @@ final class ConversationStore {
         merge([event.message])
         reconcilePending()
         version += 1
+        if isViewing { showed([event.message.id]) }
     }
 
     // MARK: Focus target

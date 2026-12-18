@@ -107,6 +107,8 @@ export class MobileGateway {
   #upstream: UpstreamClient | null = null;
   /** deviceId → the conversation that device has open. */
   #focus: Map<string, string | null> | null = null;
+  /** iPhone deviceId → the conversation that phone has open in the foreground. */
+  #phoneFocus: Map<string, string | null> | null = null;
 
   constructor(
     private readonly host: GatewayHost,
@@ -151,7 +153,9 @@ export class MobileGateway {
     }
     const cert = await ensureCertificate(this.host.dataPath, { hostname: macHostname(), ipAddresses: lanAddresses() });
     const focus = new Map<string, string | null>();
+    const phoneFocus = new Map<string, string | null>();
     this.#focus = focus;
+    this.#phoneFocus = phoneFocus;
     const store = new GatewayStore(now, await nextRun(this.host.dataPath));
     const hub = new SseHub({ focusOf: (deviceId) => focus.get(deviceId) ?? null });
     this.#hub = hub;
@@ -165,6 +169,7 @@ export class MobileGateway {
       hub,
       labels,
       focused: () => new Set([...focus.values()].filter((v): v is string => typeof v === 'string')),
+      phoneFocused: () => new Set([...phoneFocus.values()].filter((v): v is string => typeof v === 'string')),
       setRooms: (rooms) => socket?.setRooms(rooms),
       log: this.host.log,
       now,
@@ -178,6 +183,7 @@ export class MobileGateway {
       labels,
       devices: this.devices,
       focus,
+      phoneFocus,
       ownerName: async () => {
         const configured = await this.host.config.get('ownerName').catch(() => undefined);
         if (typeof configured === 'string' && configured.trim()) return configured.trim();
@@ -242,6 +248,7 @@ export class MobileGateway {
   deviceRevoked(deviceId: string): void {
     this.devices.forget(deviceId);
     const hadFocus = this.#focus?.delete(deviceId) ?? false;
+    this.#phoneFocus?.delete(deviceId);
     this.#hub?.closeDevice(deviceId);
     if (hadFocus) this.#sync?.focusChanged();
   }
@@ -268,6 +275,7 @@ export class MobileGateway {
     }
     this.#sockets.clear();
     this.#focus = null;
+    this.#phoneFocus = null;
     this.#upstream?.close();
     this.#upstream = null;
   }

@@ -53,6 +53,8 @@ export interface SyncOptions {
   readonly labels: LabelKeeper;
   /** Conversations some paired device has open right now. */
   readonly focused: () => ReadonlySet<string>;
+  /** Conversations a paired iPhone has open in the foreground right now. */
+  readonly phoneFocused?: () => ReadonlySet<string>;
   readonly setRooms: (rooms: ReadonlySet<string>) => void;
   readonly log: Logger;
   readonly now?: () => number;
@@ -298,8 +300,16 @@ export class Sync {
           `/api/threads/${encodeURIComponent(threadId)}/read`,
           { upToMessageId: messageId },
         );
-        if (res?.advanced === true || res?.caughtUp === true) this.#tookRead(threadId, messageId);
-        else this.#notYetRead(threadId, messageId);
+        if (res?.advanced === true || res?.caughtUp === true) {
+          this.#tookRead(threadId, messageId);
+          if (res.caughtUp === true) {
+            const thread = this.#o.store.threads.get(threadId);
+            if (thread && thread.unread > 0) {
+              thread.unread = 0;
+              this.changed();
+            }
+          }
+        } else this.#notYetRead(threadId, messageId);
         return;
       } catch (error) {
         const final = error instanceof UpstreamError && error.status < 500;
@@ -356,6 +366,7 @@ export class Sync {
   /** Publish newly final messages to the phone, and count them as unread when nobody has it open. */
   #announce(threadId: string, messages: readonly Message[]): void {
     const focusedNow = this.#o.focused().has(threadId);
+    const phoneFocused = this.#o.phoneFocused?.().has(threadId) ?? false;
     const homeRow = this.#o.store.homeRows().includes(threadId);
     const thread = this.#o.store.threads.get(threadId);
     for (const message of messages) {
@@ -368,7 +379,7 @@ export class Sync {
       }
       if (message.author.kind === 'user' && thread) thread.unread = 0;
       // `message` goes out for the open conversation and, always, for the home rows (stars not folded).
-      if (focusedNow || homeRow) this.#o.hub.publish('message', { conversationId: threadId, message, replacesStreamId });
+      if (focusedNow || homeRow) this.#o.hub.publish('message', { conversationId: threadId, message, replacesStreamId, phoneFocused });
     }
     // Anyone spoke in a conversation on home (the owner too, from another device): unread and order move with it.
     if (messages.length && this.#o.store.homeData?.stars.some((star) => star.threadId === threadId)) this.homeData.soon();
@@ -403,7 +414,8 @@ export class Sync {
       bubbles: [],
       process: null,
     };
-    this.#o.hub.publish('message', { conversationId: threadId, message, replacesStreamId: null });
+    const phoneFocused = this.#o.phoneFocused?.().has(threadId) ?? false;
+    this.#o.hub.publish('message', { conversationId: threadId, message, replacesStreamId: null, phoneFocused });
   }
 
   /** Re-read running executions now (the stop route needs the current catId of an execution). */

@@ -915,18 +915,21 @@ public struct ConversationDetail: Codable, Hashable, Sendable {
     public var processView: ProcessView
     /// The host's draft for this conversation; empty at revision 0 when missing.
     public var draft: Draft
+    /// Whether a paired iPhone currently has this conversation open in the foreground; `false` when missing.
+    public var phoneFocused: Bool
 
     public init(conversation: Conversation, children: ChildrenSummary, hasMore: Bool, messages: [Message],
-                processView: ProcessView = .brief, draft: Draft = .empty) {
+                processView: ProcessView = .brief, draft: Draft = .empty, phoneFocused: Bool = false) {
         self.conversation = conversation
         self.children = children
         self.hasMore = hasMore
         self.messages = messages
         self.processView = processView
         self.draft = draft
+        self.phoneFocused = phoneFocused
     }
 
-    enum CodingKeys: String, CodingKey { case conversation, children, hasMore, messages, processView, draft }
+    enum CodingKeys: String, CodingKey { case conversation, children, hasMore, messages, processView, draft, phoneFocused }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -936,6 +939,7 @@ public struct ConversationDetail: Codable, Hashable, Sendable {
         messages = try c.decode([Message].self, forKey: .messages)
         processView = try c.decodeIfPresent(ProcessView.self, forKey: .processView) ?? .brief
         draft = try c.decodeIfPresent(Draft.self, forKey: .draft) ?? .empty
+        phoneFocused = try c.decodeIfPresent(Bool.self, forKey: .phoneFocused) ?? false
     }
 }
 
