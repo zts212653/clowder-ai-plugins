@@ -1195,10 +1195,12 @@ public struct MentionCatsResponse: Codable, Hashable, Sendable {
 public struct CreateConversationRequest: Codable, Hashable, Sendable {
     public var clientId: String?
     public var title: String?
+    public var preferredCats: [String]?
 
-    public init(clientId: String? = nil, title: String? = nil) {
+    public init(clientId: String? = nil, title: String? = nil, preferredCats: [String]? = nil) {
         self.clientId = clientId
         self.title = title
+        self.preferredCats = preferredCats
     }
 }
 
@@ -1261,6 +1263,11 @@ public struct RoutingPreview: Codable, Hashable, Sendable {
 
 struct RoutingPreviewRequest: Encodable {
     var text: String
+}
+
+struct NewConversationRoutingPreviewRequest: Encodable {
+    var text: String
+    var preferredCats: [String]?
 }
 
 public struct SendMessageResponse: Codable, Hashable, Sendable {

@@ -192,7 +192,7 @@ final class UnsentCopiesTests: XCTestCase {
         disk.write(PendingDraft(text: "查不到时的旧稿", revision: 3), key: LocalKeys.pendingDraft(id))
         try lock(folder, 0o600)
         var copies = copies()
-        XCTAssertEqual(copies.unreadable, [.draft, .pictures, .outbox])
+        XCTAssertEqual(copies.unreadable, [.draft, .pictures, .files, .outbox])
         XCTAssertFalse(copies.saveDraft(PendingDraft(text: "这时新写的", revision: 3)))
         XCTAssertFalse(disk.remove(key: LocalKeys.pendingDraft(id)), "nor reported gone when it cannot be told")
 

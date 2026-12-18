@@ -114,10 +114,21 @@ public final class GatewayClient: @unchecked Sendable {
     }
 
     /// Creates a new empty conversation on the host (idempotent by `clientId`).
-    public func createConversation(clientId: String = UUID().uuidString.lowercased(), title: String? = nil) async throws -> Conversation {
-        let body = try encoder.encode(CreateConversationRequest(clientId: clientId, title: title))
+    public func createConversation(
+        clientId: String = UUID().uuidString.lowercased(),
+        title: String? = nil,
+        preferredCats: [String]? = nil
+    ) async throws -> Conversation {
+        let body = try encoder.encode(CreateConversationRequest(clientId: clientId, title: title, preferredCats: preferredCats))
         let (data, _) = try await perform("POST", path: ["v1", "conversations"], body: body)
         return try decode(CreateConversationResponse.self, data).conversation
+    }
+
+    /// Whom the host would send `text` to in a prospective new conversation with `preferredCats` (read-only).
+    public func newConversationRoutingPreview(text: String, preferredCats: [String]? = nil) async throws -> RoutingPreview {
+        let body = try encoder.encode(NewConversationRoutingPreviewRequest(text: text, preferredCats: preferredCats))
+        let (data, _) = try await perform("POST", path: ["v1", "conversations", "routing-preview"], body: body)
+        return try decode(RoutingPreview.self, data)
     }
 
     /// Tags this conversation with 「总」 and removes 「总」 from any other conversation. A `home` event follows.
@@ -258,9 +269,12 @@ public final class GatewayClient: @unchecked Sendable {
         return try decode(GroupDetail.self, data)
     }
 
-    public func allConversations(cursor: String?) async throws -> ConversationList {
+    public func allConversations(cursor: String?, query search: String? = nil) async throws -> ConversationList {
         var query = [URLQueryItem(name: "scope", value: "all")]
         if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
+        if let search = search?.trimmingCharacters(in: .whitespacesAndNewlines), !search.isEmpty {
+            query.append(URLQueryItem(name: "q", value: search))
+        }
         let (data, _) = try await perform("GET", path: ["v1", "conversations"], query: query)
         return try decode(ConversationList.self, data)
     }

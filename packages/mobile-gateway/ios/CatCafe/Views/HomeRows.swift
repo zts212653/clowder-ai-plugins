@@ -25,7 +25,7 @@ struct StarRow: View {
                             .accessibilityLabel("已置顶")
                     }
                     Text(star.name)
-                        .font(.system(size: 15, weight: unread ? .bold : .medium))
+                        .font(.system(size: 15, weight: (unread || star.waiting != nil) ? .bold : .medium))
                         .foregroundStyle(Palette.ink)
                         .lineLimit(1)
                     Spacer(minLength: 4)

@@ -233,7 +233,7 @@ def made_up_steps(msg, shown=5):
 
 XIANXIAN = cat("opus55", "宪宪", "Opus 5.5")
 XIAOTAIYANG = cat("codex61-sol", "小太阳", "GPT-6.1 Sol")
-XIAOXINGXING = cat("codex62-astra", "小星星", "GPT-6.2 Astra")
+XIAOXINGXING = cat("codex63-astra", "小星星", "GPT-6.3 Astra")
 NAIGAI = cat("gemini-neon", "奶盖", "Gemini 4 Neon")
 TANTAN = cat("gemini-carbon", "碳碳", "Gemini 4 Carbon")
 OWNER = {"kind": "user"}
@@ -242,9 +242,9 @@ MENTION_CATS = [
     {"id": "opus55", "name": "宪宪", "nickname": "宪宪", "displayName": "布偶猫 Opus 5.5", "handle": "@opus55",
      "handles": ["@opus55"], "model": "Opus 5.5", "breedId": "ragdoll", "breedName": "布偶猫", "role": "总设计、导演",
      "avatarUrl": "/v1/avatars/opus55", "isLead": True},
-    {"id": "codex62-astra", "name": "小星星", "nickname": "小星星·砚砚", "displayName": "缅因猫 Astra", "handle": "@codex62-astra",
-     "handles": ["@codex62-astra", "@astra"], "model": "GPT-6.2 Astra", "breedId": "maine", "breedName": "缅因猫", "role": "难题与独审",
-     "avatarUrl": "/v1/avatars/codex62-astra", "isLead": False},
+    {"id": "codex63-astra", "name": "小星星", "nickname": "小星星·砚砚", "displayName": "缅因猫 Astra", "handle": "@codex63-astra",
+     "handles": ["@codex63-astra", "@astra"], "model": "GPT-6.3 Astra", "breedId": "maine", "breedName": "缅因猫", "role": "难题与独审",
+     "avatarUrl": "/v1/avatars/codex63-astra", "isLead": False},
     {"id": "gemini-neon", "name": "奶盖", "nickname": "奶盖·烁烁", "displayName": "暹罗猫 Neon", "handle": "@gemini-neon",
      "handles": ["@gemini-neon", "@neon"], "model": "Gemini 4 Neon", "breedId": "siamese", "breedName": "暹罗猫", "role": "全栈攻坚、前端审美",
      "avatarUrl": "/v1/avatars/gemini-neon", "isLead": False},
@@ -257,10 +257,10 @@ MENTION_CATS = [
 ]
 
 
-def route_text(cid, text):
+def route_text(cid, text, preferred_cats=None):
     """Like the host's routing preview: the @s in the text (not on quote lines) to known cats decide it;
-    an @ to a -retired cat cannot run; with no @, the conversation's own cat (who replied last)."""
-    known = {c["id"]: c["name"] for c in (XIANXIAN, XIAOTAIYANG, XIAOXINGXING, NAIGAI)}
+    an @ to a -retired cat cannot run; with no @, the conversation's own cat (or preferredCats for new threads)."""
+    known = {c["id"]: c["name"] for c in (XIANXIAN, XIAOTAIYANG, XIAOXINGXING, NAIGAI, TANTAN)}
     targets, unavailable = [], []
     for line in text.split("\n"):
         if line.lstrip().startswith(">"):
@@ -273,7 +273,17 @@ def route_text(cid, text):
     if targets or unavailable:
         return {"targets": targets, "reason": "current_message_mentions", "unavailable": unavailable,
                 "requiresConfirmation": bool(unavailable)}
-    c = STATE.conversations[cid].get("cat")
+    if cid is None:
+        prefs = preferred_cats if preferred_cats is not None else []
+        for pid in prefs:
+            if pid in known:
+                return {"targets": [{"catId": pid, "name": known[pid]}], "reason": "preferred_cat", "unavailable": [], "requiresConfirmation": False}
+        return {"targets": [{"catId": XIANXIAN["id"], "name": XIANXIAN["name"]}], "reason": "default_cat", "unavailable": [], "requiresConfirmation": False}
+    convo = STATE.conversations[cid]
+    prefs = convo.get("preferredCats") or []
+    c = convo.get("cat")
+    if prefs and prefs[0] in known and not STATE.messages.get(cid):
+        return {"targets": [{"catId": prefs[0], "name": known[prefs[0]]}], "reason": "preferred_cat", "unavailable": [], "requiresConfirmation": False}
     fallback = [{"catId": c["id"], "name": c["name"]}] if c else []
     return {"targets": fallback, "reason": "recent_replier", "unavailable": [], "requiresConfirmation": False}
 
@@ -332,6 +342,7 @@ class State:
         # Host uploads by path (made-up pictures and the ones sent from the phone): (mime, bytes).
         self.media = {}
         self.send_delay_ms = 0
+        self.create_delay_ms = 0
         self.sends_on_way = {}            # clientId -> Event set when that send is answered
         # The gateway counts its starts in its data folder; the mock keeps none, so it starts from the
         # clock in seconds (each mock start orders after the last), then counts up on /dev/restart.
@@ -613,18 +624,27 @@ class State:
         self.emit("home", self.home_body())
         return version
 
-    def create_conversation(self, client_id=None, title=None):
+    def create_conversation(self, client_id=None, title=None, preferred_cats=None):
         with self.lock:
             key = client_id.lower() if isinstance(client_id, str) and client_id else None
             if key and key in self.created_by_client_id:
                 return copy.deepcopy(self.created_by_client_id[key])
             cid = f"thread_demo_new_{secrets.token_hex(4)}"
             now = now_ms()
+            by_id = {c["id"]: c for c in (XIANXIAN, XIAOTAIYANG, XIAOXINGXING, NAIGAI, TANTAN)}
+            prefs = list(preferred_cats) if isinstance(preferred_cats, list) else []
+            if not prefs:
+                gen = self.home.get("generalConversation") or {}
+                gen_cat = (gen.get("cat") or {}).get("id")
+                if gen_cat:
+                    prefs = [gen_cat]
+            lead = next((by_id[p] for p in prefs if p in by_id), XIANXIAN)
             convo = {
                 "id": cid,
                 "title": title or "新对话",
                 "pinned": False,
-                "cat": XIANXIAN,
+                "cat": lead,
+                "preferredCats": prefs,
                 "status": {"kind": "idle", "text": "安静", "at": now, "key": "idle"},
                 "running": 0,
                 "needsYou": 0,
@@ -639,6 +659,29 @@ class State:
             if key:
                 self.created_by_client_id[key] = copy.deepcopy(convo)
             return copy.deepcopy(convo)
+
+    def seed_bulk_threads(self, count=51, target_title="Jasper Secret Finding"):
+        with self.lock:
+            base = now_ms() - 10_000_000
+            for i in range(count):
+                cid = f"thread_demo_bulk_{i + 1:03d}"
+                at = base - i * 60_000
+                convo = {
+                    "id": cid,
+                    "title": target_title if i == count - 1 else f"示例归档对话 {i + 1}",
+                    "pinned": False,
+                    "cat": XIANXIAN,
+                    "status": {"kind": "idle", "text": "安静", "at": at, "key": "idle"},
+                    "running": 0,
+                    "needsYou": 0,
+                    "unread": 0,
+                    "lastHumanAt": at,
+                    "presentation": "plain",
+                    "homePinned": False,
+                    "isGeneral": False,
+                }
+                self.conversations[cid] = convo
+                self.messages.setdefault(cid, [])
 
     def seed_long_thread(self, cid="thread_demo_long", count=250):
         with self.lock:
@@ -952,11 +995,11 @@ class Handler(BaseHTTPRequestHandler):
     # -- routes -----------------------------------------------------------
 
     def do_GET(self):
-        if self.offline():
-            return
         url = urlparse(self.path)
         parts = [unquote(p) for p in url.path.strip("/").split("/")]
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
+        if not (parts and parts[0] == "dev") and self.offline():
+            return
         if parts == ["dev", "requests"]:
             since = int(query.get("since") or 0)
             with STATE.lock:
@@ -1002,10 +1045,10 @@ class Handler(BaseHTTPRequestHandler):
         self.error(404, "bad_request", "没有这个口")
 
     def do_POST(self):
-        if self.offline():
-            return
         path = urlparse(self.path).path
         parts = [unquote(p) for p in path.strip("/").split("/")]
+        if not (parts and parts[0] == "dev") and self.offline():
+            return
         body = self.body()
         if parts == ["dev", "new-message"]:
             # A cat's message arrives in a conversation now (live to a phone that has it open).
@@ -1092,6 +1135,12 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["dev", "long-thread"]:
             convo = STATE.seed_long_thread(body.get("conversationId") or "thread_demo_long", int(body.get("count") or 250))
             return self.send_json(200, {"conversation": convo})
+        if parts == ["dev", "create-delay"]:
+            STATE.create_delay_ms = int(body.get("ms", 0))
+            return self.send_json(200, {})
+        if parts == ["dev", "bulk-threads"]:
+            STATE.seed_bulk_threads(int(body.get("count") or 51), body.get("title") or "Jasper Secret Finding")
+            return self.send_json(200, {"count": len(STATE.conversations)})
         STATE.log_request("POST", path, body)
         if parts == ["v1", "pair"]:
             if not body.get("code"):
@@ -1148,8 +1197,23 @@ class Handler(BaseHTTPRequestHandler):
             until, version = STATE.snooze(set(ids))
             return self.send_json(200, {"snoozedUntil": until, "run": STATE.run, "version": version})
         if parts == ["v1", "conversations"]:
-            convo = STATE.create_conversation(body.get("clientId"), body.get("title"))
+            delay, STATE.create_delay_ms = STATE.create_delay_ms, 0
+            if delay:
+                time.sleep(delay / 1000)
+            convo = STATE.create_conversation(body.get("clientId"), body.get("title"), body.get("preferredCats"))
             return self.send_json(201, {"conversation": convo})
+        if parts == ["v1", "conversations", "routing-preview"]:
+            text = body.get("text")
+            if not isinstance(text, str) or len(text) > 50000:
+                return self.error(400, "bad_request", "text must be a string of at most 50000 characters")
+            if STATE.preview_delay_ms:
+                time.sleep(STATE.preview_delay_ms / 1000)
+            prefs = body.get("preferredCats")
+            if prefs is None:
+                gen = STATE.home.get("generalConversation") or {}
+                gen_cat = (gen.get("cat") or {}).get("id")
+                prefs = [gen_cat] if gen_cat else []
+            return self.send_json(200, route_text(None, text, preferred_cats=prefs))
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "routing-preview":
             return self.routing_preview(parts[2], body)
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "messages":
@@ -1228,6 +1292,15 @@ class Handler(BaseHTTPRequestHandler):
     def all_conversations(self, query):
         everything = list(STATE.conversations.values())
         everything.sort(key=lambda c: -(c.get("lastHumanAt") or (c["status"].get("at") or 0)))
+        q = (query.get("q") or "").strip().lower()
+        if q:
+            star_names = {s["id"]: (s.get("name") or "").lower() for s in STATE.home.get("stars", [])}
+            everything = [
+                c for c in everything
+                if q in (c.get("title") or "").lower()
+                or q in star_names.get(c["id"], "")
+                or q in ((c.get("cat") or {}).get("name") or "").lower()
+            ]
         try:
             offset = int(query.get("cursor") or 0)
         except ValueError:
@@ -1420,19 +1493,24 @@ class Handler(BaseHTTPRequestHandler):
         files = body.get("files")
         if files is not None:
             try:
-                if not isinstance(files, list) or not 1 <= len(files) <= 5:
+                if not isinstance(files, list) or not 1 <= len(files) <= 4:
                     raise ValueError
                 files = [(f["name"], f.get("type") or "application/octet-stream", base64.b64decode(f["data"], validate=True)) for f in files]
-                if any(not n or not d for n, _, d in files):
+                if any(not n or not d or len(d) > 10 * 1024 * 1024 for n, _, d in files):
                     raise ValueError
             except (ValueError, KeyError, TypeError):
                 return self.error(400, "bad_files", "文件不对")
+        if len(images or []) + len(files or []) > 5:
+            return self.error(400, "bad_files", "图片和文件合计最多 5 个")
         quote_raw = body.get("quote")
         quote_obj = None
         if quote_raw is not None:
             if not isinstance(quote_raw, dict) or not isinstance(quote_raw.get("messageId"), str) or not (quote_raw.get("text") or "").strip():
                 return self.error(400, "bad_quote", "引用不对")
-            quote_obj = {"text": quote_raw["text"].strip(), "sourceMessageId": quote_raw["messageId"]}
+            q_text = quote_raw["text"].strip()
+            if len(q_text.encode("utf-16-le")) // 2 > 20000:
+                return self.error(400, "bad_quote", "引用超过 20000 字符上限")
+            quote_obj = {"text": q_text, "sourceMessageId": quote_raw["messageId"]}
         if not client_id or not (text or images or files or quote_obj):
             return self.error(400, "bad_request", "缺 clientId 或 text")
         # Like the gateway: client ids compare and come back in lowercase.
@@ -1461,7 +1539,7 @@ class Handler(BaseHTTPRequestHandler):
             # Like the gateway: the host's routing for this text now must be exactly these cats.
             now = {t["catId"] for t in route_text(cid, text)["targets"]}
             if rerouted:
-                now = {"codex62-astra"}
+                now = {"codex63-astra"}
             if not isinstance(expect, list) or set(expect) != now:
                 return self.send_json(409, {"code": "recipients_changed", "message": "Whom this goes to changed since it was shown",
                                             "targets": [{"catId": c, "name": c} for c in sorted(now)]})

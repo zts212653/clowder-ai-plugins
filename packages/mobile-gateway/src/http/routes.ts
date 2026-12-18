@@ -35,7 +35,11 @@ import {
   type SendImage,
   type SendQuote,
 } from './send-images.js';
-import { createRoutingPreviewRoute } from './routing-preview.js';
+import {
+  createRoutingPreviewRoute,
+  defaultNewConversationPreferredCats,
+  optionalPreferredCats,
+} from './routing-preview.js';
 import { bearer, HttpError, readJson, sendError, sendJson, str, upstreamFailure } from './io.js';
 
 export interface RouteServices {
@@ -524,12 +528,14 @@ export function createRoutes(s: RouteServices) {
     if (body.title !== undefined && body.title !== null && !title) {
       throw new HttpError(400, 'bad_request', 'title must be a non-empty string of at most 200 characters');
     }
+    const preferredCats = optionalPreferredCats(body.preferredCats) ?? defaultNewConversationPreferredCats(s);
     requireNotRevoked(device);
     let created: UpstreamThread;
     try {
       created = await createThread(s.upstream, {
         ...(rawClientId ? { idempotencyKey: rawClientId.toLowerCase() } : {}),
         ...(title ? { title } : {}),
+        ...(preferredCats.length > 0 ? { preferredCats } : {}),
       });
     } catch (error) {
       throw upstreamFailure(error);
@@ -648,9 +654,10 @@ export function createRoutes(s: RouteServices) {
     if (method === 'POST' && path === '/v1/ask/verdict') return home.verdict(device, req, res);
     if (method === 'GET' && path === '/v1/conversations') {
       if ((url.searchParams.get('scope') ?? 'all') !== 'all') throw new HttpError(400, 'bad_request', 'Only scope=all is supported');
-      return sendJson(res, 200, s.sync.presenter().all(url.searchParams.get('cursor') ?? undefined));
+      return sendJson(res, 200, s.sync.presenter().all(url.searchParams.get('cursor') ?? undefined, url.searchParams.get('q') ?? undefined));
     }
     if (method === 'POST' && path === '/v1/conversations') return createConversation(device, req, res);
+    if (method === 'POST' && path === '/v1/conversations/routing-preview') return routingPreview.forNewThread(req, res);
     const groupMatch = path.match(/^\/v1\/groups\/([^/]+)$/);
     if (method === 'GET' && groupMatch) {
       const id = decodeURIComponent(groupMatch[1]!).replace(/^group:/, '');
@@ -692,7 +699,7 @@ export function createRoutes(s: RouteServices) {
     if (method === 'PUT' && sub === 'general') return home.setGeneral(threadId, device, req, res);
     if (method === 'PUT' && sub === 'process-view') return setProcessView(threadId, device, req, res);
     if (method === 'PUT' && sub === 'draft') return putDraft(threadId, device, req, res);
-    if (method === 'POST' && sub === 'routing-preview') return routingPreview(threadId, req, res);
+    if (method === 'POST' && sub === 'routing-preview') return routingPreview.forThread(threadId, req, res);
     if (method === 'GET' && sub === 'children') {
       await requireConversation(threadId);
       return sendJson(res, 200, s.sync.presenter().children(threadId));

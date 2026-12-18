@@ -10,6 +10,10 @@ struct ComposerBar: View {
     @Binding var text: String
     let placeholder: String
     var offline: Bool
+    /// True while a non-offline operation (such as creating a new thread) is in flight; keeps the
+    /// text field editable for follow-up words while holding the send button and showing `busyText`.
+    var busy: Bool = false
+    var busyText: String? = nil
     var focused: FocusState<Bool>.Binding
     /// Whom the text goes to, from the host's routing preview; said above the field.
     var routing: ConversationStore.RoutingLine? = nil
@@ -35,7 +39,6 @@ struct ComposerBar: View {
     var onSend: () -> Void
 
     @State private var picked: [PhotosPickerItem] = []
-    @State private var attachMenuOpen = false
     @State private var photoPickerOpen = false
     @State private var cameraOpen = false
     @State private var fileImporterOpen = false
@@ -56,10 +59,20 @@ struct ComposerBar: View {
     }
 
     private var pictureSurplus: Int { max(0, pictures.count - ComposerPicture.maxCount) }
+    private var fileSurplus: Int { max(0, files.count - ComposerFile.maxCount) }
     private var totalSurplus: Int { max(0, pictures.count + files.count - ComposerFile.maxTotalAttachments) }
+    private var bodyTooLarge: Bool {
+        SendLimits.exceedsRequestBodyLimit(
+            text: text,
+            imageByteCounts: pictures.map(\.image.data.count),
+            fileByteCounts: files.map(\.file.data.count),
+            quote: quote?.outgoing
+        )
+    }
 
     private var canSend: Bool {
-        !offline && hasContent && routing != .checking && preparing == 0 && pictureSurplus == 0 && totalSurplus == 0
+        !offline && !busy && hasContent && routing != .checking && preparing == 0
+            && pictureSurplus == 0 && fileSurplus == 0 && totalSurplus == 0 && !bodyTooLarge
     }
 
     private var cursorUTF16: Int {
@@ -136,16 +149,6 @@ struct ComposerBar: View {
         }
         .animation(.easeOut(duration: 0.16), value: activeMention?.options.map(\.id))
         .animation(.easeOut(duration: 0.16), value: quote)
-        .confirmationDialog("添加内容", isPresented: $attachMenuOpen, titleVisibility: .hidden) {
-            if onPick != nil {
-                Button("相册") { openPhotos() }
-                Button("拍照") { openCamera() }
-            }
-            if onPickFile != nil {
-                Button("文件") { openFiles() }
-            }
-            Button("取消", role: .cancel) {}
-        }
         .photosPicker(isPresented: $photoPickerOpen, selection: $picked, maxSelectionCount: max(1, pickerRoom),
                       selectionBehavior: .ordered, matching: .images)
         .onChange(of: picked) { _, items in
@@ -205,12 +208,24 @@ struct ComposerBar: View {
                     .foregroundStyle(Palette.warningText)
                     .padding(.leading, 8)
                     .accessibilityIdentifier("composerTooManyPictures")
+            } else if fileSurplus > 0 {
+                Text("一条最多附 \(ComposerFile.maxCount) 个文件，先去掉 \(fileSurplus) 个再发")
+                    .font(Fonts.meta)
+                    .foregroundStyle(Palette.warningText)
+                    .padding(.leading, 8)
+                    .accessibilityIdentifier("composerTooManyFiles")
             } else if totalSurplus > 0 {
                 Text("一条最多附 \(ComposerFile.maxTotalAttachments) 个图片或文件，先去掉 \(totalSurplus) 个再发")
                     .font(Fonts.meta)
                     .foregroundStyle(Palette.warningText)
                     .padding(.leading, 8)
                     .accessibilityIdentifier("composerTooManyAttachments")
+            } else if bodyTooLarge {
+                Text("这条附件总大小超过单次发送上限（60 MB），先去掉部分附件再发")
+                    .font(Fonts.meta)
+                    .foregroundStyle(Palette.warningText)
+                    .padding(.leading, 8)
+                    .accessibilityIdentifier("composerBodyTooLarge")
             }
             HStack(alignment: .bottom, spacing: 8) {
                 if hasAttachmentsSupport { plusButton }
@@ -236,12 +251,23 @@ struct ComposerBar: View {
                 .accessibilityLabel("发送")
                 .accessibilityIdentifier("composerSend")
             }
-            if offline {
-                Text(text.isEmpty ? "连上家里才能发送" : "草稿已保存在本机，连上即可发送")
+            if busy {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text(busyText ?? "正在发送…")
+                }
+                .font(Fonts.meta)
+                .foregroundStyle(Palette.muted)
+                .padding(.leading, 8)
+                .padding(.bottom, 2)
+                .accessibilityIdentifier("composerBusy")
+            } else if offline {
+                Text(hasContent ? "草稿已保存在本机，连上即可发送" : "连上家里才能发送")
                     .font(Fonts.meta)
                     .foregroundStyle(Palette.muted)
                     .padding(.leading, 8)
                     .padding(.bottom, 2)
+                    .accessibilityIdentifier("composerOfflineNotice")
             }
         }
         .padding(.horizontal, 6)
@@ -257,9 +283,29 @@ struct ComposerBar: View {
     }
 
     private var plusButton: some View {
-        Button {
-            focused.wrappedValue = false
-            attachMenuOpen = true
+        Menu {
+            if onPick != nil {
+                Button {
+                    focused.wrappedValue = false
+                    openPhotos()
+                } label: {
+                    Label("相册", systemImage: "photo.on.rectangle")
+                }
+                Button {
+                    focused.wrappedValue = false
+                    openCamera()
+                } label: {
+                    Label("拍照", systemImage: "camera")
+                }
+            }
+            if onPickFile != nil {
+                Button {
+                    focused.wrappedValue = false
+                    openFiles()
+                } label: {
+                    Label("文件", systemImage: "doc")
+                }
+            }
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: 17, weight: .medium))
@@ -299,7 +345,12 @@ struct ComposerBar: View {
     }
 
     private func openFiles() {
+        let fileRoom = max(0, ComposerFile.maxCount - files.count)
         let totalRoom = max(0, ComposerFile.maxTotalAttachments - pictures.count - files.count - preparing)
+        guard fileRoom > 0 else {
+            onNotice?("一条最多附 \(ComposerFile.maxCount) 个文件")
+            return
+        }
         guard totalRoom > 0 else {
             onNotice?("一条最多附 \(ComposerFile.maxTotalAttachments) 个图片或文件")
             return

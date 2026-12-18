@@ -166,39 +166,65 @@ export class LabelKeeper {
   async #writeGeneral(threadId: string): Promise<boolean> {
     const { store, upstream } = this.#o;
     const addLabel = { name: GENERAL_LABEL_NAME, present: true, createIfMissing: { color: GENERAL_LABEL_COLOR } };
-    let fresh: UpstreamThread;
-    const sent = store.threadsMark();
-    try {
-      fresh = await upstream.json<UpstreamThread>('PATCH', `/api/threads/${encodeURIComponent(threadId)}`, { labelByName: addLabel });
-    } catch (error) {
-      if (error instanceof UpstreamError && error.status === 404) return false;
-      throw error;
-    }
-    const arrived = store.threadsMarkAfterNow();
-    const taken = store.upsertThread(fresh, sent);
-    store.generalOverrides.set(threadId, { onHome: true, read: this.#reads, threadFrom: taken ? null : arrived });
-    if (!taken) this.#readThread(threadId);
+    const others = [...store.threads.values()]
+      .filter((t) => t.id !== threadId && store.isGeneral(t.id))
+      .sort((a, b) => b.lastActiveAt - a.lastActiveAt || a.id.localeCompare(b.id))
+      .map((t) => t.id);
 
-    const others = [...store.threads.values()].filter((t) => t.id !== threadId && store.isGeneral(t.id)).map((t) => t.id);
+    const applyResult = (id: string, onHome: boolean, fresh: UpstreamThread, sent: number) => {
+      const arrived = store.threadsMarkAfterNow();
+      const taken = store.upsertThread(fresh, sent);
+      store.generalOverrides.set(id, { onHome, read: this.#reads, threadFrom: taken ? null : arrived });
+      if (!taken) this.#readThread(id);
+    };
+
+    const rollbackCleared = async (clearedIds: readonly string[]) => {
+      for (const prevId of clearedIds) {
+        const rbSent = store.threadsMark();
+        try {
+          const restored = await upstream.json<UpstreamThread>('PATCH', `/api/threads/${encodeURIComponent(prevId)}`, { labelByName: addLabel });
+          applyResult(prevId, true, restored, rbSent);
+        } catch (rbError) {
+          this.#o.log('warn', 'mobile gateway: failed to restore previous general label after partial failure', { prevId, error: String(rbError) });
+          this.#readThread(prevId);
+        }
+      }
+      this.refresh().catch((refreshErr) =>
+        this.#o.log('warn', 'mobile gateway: labels unavailable after general rollback; reading them again shortly', { error: String(refreshErr) }),
+      );
+    };
+
+    // Clear every other thread carrying 「总」 first so a partial failure never creates a dual-tagged 200.
+    const clearedIds: string[] = [];
     for (const otherId of others) {
       const clearSent = store.threadsMark();
       try {
         const cleared = await upstream.json<UpstreamThread>('PATCH', `/api/threads/${encodeURIComponent(otherId)}`, {
           labelByName: { name: GENERAL_LABEL_NAME, present: false },
         });
-        const clearArrived = store.threadsMarkAfterNow();
-        const clearTaken = store.upsertThread(cleared, clearSent);
-        store.generalOverrides.set(otherId, { onHome: false, read: this.#reads, threadFrom: clearTaken ? null : clearArrived });
-        if (!clearTaken) this.#readThread(otherId);
+        applyResult(otherId, false, cleared, clearSent);
+        clearedIds.push(otherId);
       } catch (error) {
         if (error instanceof UpstreamError && error.status === 404) {
           store.generalOverrides.drop(otherId);
-        } else {
-          this.#o.log('warn', 'mobile gateway: could not clear previous general label', { otherId, error: String(error) });
+          continue;
         }
+        this.#o.log('warn', 'mobile gateway: could not clear previous general label; aborting switch', { otherId, error: String(error) });
+        await rollbackCleared(clearedIds);
+        throw error;
       }
     }
 
+    let fresh: UpstreamThread;
+    const sent = store.threadsMark();
+    try {
+      fresh = await upstream.json<UpstreamThread>('PATCH', `/api/threads/${encodeURIComponent(threadId)}`, { labelByName: addLabel });
+    } catch (error) {
+      await rollbackCleared(clearedIds);
+      if (error instanceof UpstreamError && error.status === 404) return false;
+      throw error;
+    }
+    applyResult(threadId, true, fresh, sent);
     this.refresh().catch((error) => this.#o.log('warn', 'mobile gateway: labels unavailable after setting general; reading them again shortly', { error: String(error) }));
     return isListedThread(fresh);
   }

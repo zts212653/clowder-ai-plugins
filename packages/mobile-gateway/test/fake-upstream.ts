@@ -47,6 +47,8 @@ export interface FakeState {
   holdBeforeThreads?: () => Promise<void> | undefined;
   /** Runs when a thread PATCH arrives, before the host applies it: a promise makes the host apply it later. */
   holdBeforePatch?: (threadId: string) => Promise<void> | undefined;
+  /** Answer a thread PATCH with this status instead (undefined: as usual). */
+  threadPatchStatus?: (threadId: string, body: any) => number | undefined;
   /** Answer a read of this thread with this status instead (undefined: as usual). */
   threadReadStatus?: (threadId: string) => number | undefined;
   /** Avatar images served by the web as `image/png`, by path (`/avatars/opus.png` is always a tiny PNG). */
@@ -375,6 +377,8 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       const csrf = req.headers['x-csrf-token'];
       threadPatches.push({ threadId: decodeURIComponent(single[1]!), body, csrf });
       await state.holdBeforePatch?.(decodeURIComponent(single[1]!));
+      const patchStatus = state.threadPatchStatus?.(decodeURIComponent(single[1]!), body);
+      if (patchStatus) return json(res, patchStatus, { error: 'unavailable' });
       const t = state.threads.find((x) => x.id === decodeURIComponent(single[1]!));
       if (!t) return json(res, 404, { error: 'Thread not found' });
       if (body.labels !== undefined) return json(res, 400, { error: 'fake: the gateway must not write a thread\'s whole label set' });
@@ -460,7 +464,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
         pinned: false,
         labels: [],
         participants: [],
-        preferredCats: [],
+        preferredCats: Array.isArray(body.preferredCats) ? body.preferredCats : [],
         createdAt: now,
         lastActiveAt: now,
         unreadCount: 0,

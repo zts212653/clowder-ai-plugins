@@ -293,9 +293,220 @@ test('POST .../messages supports quote contextAttachments (unique vs ambiguous c
       });
       assert.equal(tooMany.status, 400);
       assert.equal(tooMany.body.code, 'bad_files');
+
+      // 5. UTF-16 quote length check: 10,001 surrogate-pair emojis (20,002 UTF-16 units) rejected, 10,000 accepted.
+      const overQuote = await call(g.port, 'POST', '/v1/conversations/thread_demo_q/messages', {
+        key: g.key,
+        body: {
+          clientId: '88888888-8888-4888-8888-888888888888',
+          text: 'hi',
+          quote: { messageId: 'msg_demo_src', text: '📌'.repeat(10_001) },
+        },
+      });
+      assert.equal(overQuote.status, 400);
+      assert.equal(overQuote.body.code, 'bad_quote');
+
+      const exactQuote = await call(g.port, 'POST', '/v1/conversations/thread_demo_q/messages', {
+        key: g.key,
+        body: {
+          clientId: '99999999-9999-4999-8999-999999999999',
+          text: 'hi',
+          quote: { messageId: 'msg_demo_src', text: '📌'.repeat(10_000) },
+        },
+      });
+      assert.equal(exactQuote.status, 202);
     } finally {
       sse.close();
     }
+  } finally {
+    await g.close();
+  }
+});
+
+test('PUT /v1/conversations/:id/general fails cleanly and rolls back when clearing old or adding new 「总」 fails (no dual-tag 200)', async () => {
+  let failClearOnce = true;
+  let failAddOnce = false;
+  const g = await startTestGateway({
+    labels: [{ id: 'lbl_gen', name: '「总」', color: '#B05F45', sortOrder: 0 }],
+    threads: [
+      { id: 'thread_demo_a', title: 'More Active A', lastActiveAt: NOW - 1_000, labels: ['lbl_gen'] },
+      { id: 'thread_demo_b', title: 'Older B', lastActiveAt: NOW - 10_000, labels: [] },
+    ],
+    messages: new Map(),
+    executions: [],
+    groups: [],
+    cats: [{ id: 'opus55', nickname: '宪宪', mentionPatterns: ['@opus55'] }],
+    constellation: {
+      v: 1,
+      generatedAt: NOW,
+      allCount: 2,
+      waiting: [],
+      stars: [
+        hostStar('thread_demo_a', 1, { lastActiveAt: NOW - 1_000 }),
+        hostStar('thread_demo_b', 2, { lastActiveAt: NOW - 10_000 }),
+      ],
+    },
+    threadPatchStatus(threadId, body) {
+      if (failClearOnce && threadId === 'thread_demo_a' && body.labelByName?.present === false) {
+        failClearOnce = false;
+        return 503;
+      }
+      if (failAddOnce && threadId === 'thread_demo_b' && body.labelByName?.present === true) {
+        failAddOnce = false;
+        return 503;
+      }
+      return undefined;
+    },
+  });
+  try {
+    // 1. Clearing old 「总」 A returns 503 -> PUT /B/general must fail, never tag B, Home still shows A.
+    const failedClear = await call(g.port, 'PUT', '/v1/conversations/thread_demo_b/general', { key: g.key, body: {} });
+    assert.ok(failedClear.status >= 500, `expected 5xx when clearing old general fails, got ${failedClear.status}`);
+    assert.equal((await g.home()).generalConversationId, 'thread_demo_a');
+    assert.deepEqual(g.upstream.state.threads.find((t: any) => t.id === 'thread_demo_a')?.labels, ['lbl_gen']);
+    assert.deepEqual(g.upstream.state.threads.find((t: any) => t.id === 'thread_demo_b')?.labels, []);
+
+    // 2. Clearing A succeeds, adding B returns 503 -> rolls back A, PUT fails, Home still shows A.
+    failAddOnce = true;
+    const failedAdd = await call(g.port, 'PUT', '/v1/conversations/thread_demo_b/general', { key: g.key, body: {} });
+    assert.ok(failedAdd.status >= 500, `expected 5xx when adding new general fails, got ${failedAdd.status}`);
+    assert.equal((await g.home()).generalConversationId, 'thread_demo_a');
+    assert.deepEqual(g.upstream.state.threads.find((t: any) => t.id === 'thread_demo_a')?.labels, ['lbl_gen']);
+    assert.deepEqual(g.upstream.state.threads.find((t: any) => t.id === 'thread_demo_b')?.labels, []);
+
+    // 3. Retry once healthy -> succeeds with B as sole 「总」.
+    const ok = await call(g.port, 'PUT', '/v1/conversations/thread_demo_b/general', { key: g.key, body: {} });
+    assert.equal(ok.status, 200);
+    assert.equal((await g.home()).generalConversationId, 'thread_demo_b');
+    assert.deepEqual(g.upstream.state.threads.find((t: any) => t.id === 'thread_demo_a')?.labels, []);
+    assert.deepEqual(g.upstream.state.threads.find((t: any) => t.id === 'thread_demo_b')?.labels, ['lbl_gen']);
+  } finally {
+    await g.close();
+  }
+});
+
+test('New conversation routing preview & POST /v1/conversations bind preferredCats to 「总」 cat, honor explicit @, unavailable fallback, and 「总」 switch', async () => {
+  const available = new Set(['opus55', 'gemini-neon', 'codex61-sol']);
+  const g = await startTestGateway({
+    labels: [{ id: 'lbl_gen', name: '「总」', color: '#B05F45', sortOrder: 0 }],
+    threads: [
+      { id: 'thread_gen_a', title: 'General A', lastActiveAt: NOW - 1_000, labels: ['lbl_gen'] },
+      { id: 'thread_gen_b', title: 'General B', lastActiveAt: NOW - 2_000, labels: [] },
+    ],
+    messages: new Map([
+      ['thread_gen_a', [{ id: 'm_a1', from: { kind: 'agent', catId: 'gemini-neon' }, content: 'hi', timestamp: NOW - 1_000 }]],
+      ['thread_gen_b', [{ id: 'm_b1', from: { kind: 'agent', catId: 'codex61-sol' }, content: 'hi', timestamp: NOW - 2_000 }]],
+    ]),
+    executions: [],
+    groups: [],
+    cats: [
+      { id: 'opus55', nickname: '宪宪', mentionPatterns: ['@opus55'], roster: { available: true, lead: true } },
+      { id: 'gemini-neon', nickname: '奶盖', mentionPatterns: ['@gemini-neon'], roster: { available: true } },
+      { id: 'codex61-sol', nickname: '小太阳', mentionPatterns: ['@codex61-sol'], roster: { available: true } },
+    ],
+    constellation: {
+      v: 1,
+      generatedAt: NOW,
+      allCount: 2,
+      waiting: [],
+      stars: [
+        hostStar('thread_gen_a', 1, { lastActiveAt: NOW - 1_000, leadCatId: 'gemini-neon' }),
+        hostStar('thread_gen_b', 2, { lastActiveAt: NOW - 2_000, leadCatId: 'codex61-sol' }),
+      ],
+    },
+    routingPreview(body) {
+      const content = String(body.content ?? '');
+      if (content.includes('@opus55')) {
+        return { status: 200, body: { targetCats: ['opus55'], reason: { kind: 'current_message_mentions' }, unavailableTargets: [] } };
+      }
+      const pref: string[] =
+        body.scope === 'new-thread'
+          ? (Array.isArray(body.preferredCats) ? body.preferredCats : [])
+          : (g.upstream.state.threads.find((t: any) => t.id === body.threadId)?.preferredCats ?? []);
+      const validPref = pref.filter((id) => available.has(id));
+      if (validPref.length > 0) {
+        return { status: 200, body: { targetCats: [validPref[0]], reason: { kind: 'preferred_cat' }, unavailableTargets: [] } };
+      }
+      return { status: 200, body: { targetCats: ['opus55'], reason: { kind: 'default_cat' }, unavailableTargets: [] } };
+    },
+  });
+  try {
+    // 1. Default new-thread preview uses 「总」 cat (gemini-neon), NOT host default (opus55).
+    const p1 = await call(g.port, 'POST', '/v1/conversations/routing-preview', { key: g.key, body: { text: '你好' } });
+    assert.equal(p1.status, 200);
+    assert.deepEqual(p1.body.targets.map((t: any) => t.catId), ['gemini-neon']);
+    assert.equal(p1.body.reason, 'preferred_cat');
+    assert.deepEqual(g.upstream.previews.at(-1), { scope: 'new-thread', preferredCats: ['gemini-neon'], content: '你好' });
+
+    // 2. Explicit @opus55 overrides preferredCats.
+    const p2 = await call(g.port, 'POST', '/v1/conversations/routing-preview', { key: g.key, body: { text: '@opus55 看一下' } });
+    assert.equal(p2.status, 200);
+    assert.deepEqual(p2.body.targets.map((t: any) => t.catId), ['opus55']);
+    assert.equal(p2.body.reason, 'current_message_mentions');
+
+    // 3. Creating new conversation forwards preferredCats and first send with expectTo confirms gemini-neon.
+    const created = await call(g.port, 'POST', '/v1/conversations', {
+      key: g.key,
+      body: { clientId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', preferredCats: ['gemini-neon'] },
+    });
+    assert.equal(created.status, 201);
+    assert.deepEqual(g.upstream.createdThreads.at(-1).body.preferredCats, ['gemini-neon']);
+    const cid = created.body.conversation.id;
+    const sent = await call(g.port, 'POST', `/v1/conversations/${cid}/messages`, {
+      key: g.key,
+      body: { clientId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', text: '你好', expectTo: ['gemini-neon'] },
+    });
+    assert.equal(sent.status, 202);
+    assert.deepEqual(g.upstream.posts.at(-1).body.confirmedTargetCats, ['gemini-neon']);
+
+    // 4. Default cat becomes unavailable -> preview truthfully falls back to default_cat (opus55).
+    available.delete('gemini-neon');
+    const pUnavail = await call(g.port, 'POST', '/v1/conversations/routing-preview', {
+      key: g.key,
+      body: { text: '你好', preferredCats: ['gemini-neon'] },
+    });
+    assert.equal(pUnavail.status, 200);
+    assert.deepEqual(pUnavail.body.targets.map((t: any) => t.catId), ['opus55']);
+    assert.equal(pUnavail.body.reason, 'default_cat');
+
+    // 5. Switch 「总」 to thread_gen_b (codex61-sol) -> omitted preferredCats follows the new 「总」 cat.
+    const sw = await call(g.port, 'PUT', '/v1/conversations/thread_gen_b/general', { key: g.key, body: {} });
+    assert.equal(sw.status, 200);
+    const pSwitch = await call(g.port, 'POST', '/v1/conversations/routing-preview', { key: g.key, body: { text: '你好' } });
+    assert.equal(pSwitch.status, 200);
+    assert.deepEqual(pSwitch.body.targets.map((t: any) => t.catId), ['codex61-sol']);
+    assert.equal(pSwitch.body.reason, 'preferred_cat');
+  } finally {
+    await g.close();
+  }
+});
+
+test('GET /v1/conversations?q= searches across all conversations beyond the 50-item first page', async () => {
+  const threads = Array.from({ length: 51 }, (_, i) => ({
+    id: `thread_demo_${String(i + 1).padStart(2, '0')}`,
+    title: i === 50 ? 'Jasper Secret Finding' : `Routine Thread ${i + 1}`,
+    lastActiveAt: NOW - i * 1_000,
+    labels: [],
+  }));
+  const g = await startTestGateway({
+    threads,
+    messages: new Map(),
+    executions: [],
+    groups: [],
+    cats: [{ id: 'opus55', nickname: '宪宪', mentionPatterns: ['@opus55'] }],
+    constellation: { v: 1, generatedAt: NOW, allCount: 51, waiting: [], stars: [] },
+  });
+  try {
+    const firstPage = await call(g.port, 'GET', '/v1/conversations?scope=all', { key: g.key });
+    assert.equal(firstPage.status, 200);
+    assert.equal(firstPage.body.conversations.length, 50);
+    assert.equal(firstPage.body.nextCursor, '50');
+    assert.equal(firstPage.body.conversations.some((c: any) => c.id === 'thread_demo_51'), false);
+
+    const search = await call(g.port, 'GET', '/v1/conversations?scope=all&q=jasper', { key: g.key });
+    assert.equal(search.status, 200);
+    assert.deepEqual(search.body.conversations.map((c: any) => c.id), ['thread_demo_51']);
+    assert.equal(search.body.nextCursor, null);
   } finally {
     await g.close();
   }

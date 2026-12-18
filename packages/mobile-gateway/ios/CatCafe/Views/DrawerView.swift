@@ -11,6 +11,11 @@ struct DrawerOverlay: View {
     @State private var nextCursor: String?
     @State private var listError: String?
     @State private var loadingList = false
+    @State private var searchResults: [Conversation] = []
+    @State private var searchNextCursor: String?
+    @State private var searching = false
+    @State private var searchError: String?
+    @State private var searchCompletedQuery: String?
     @State private var dragOffset: CGFloat = 0
 
     var body: some View {
@@ -44,6 +49,9 @@ struct DrawerOverlay: View {
         .task {
             if everything.isEmpty { await fetch(reset: true) }
         }
+        .task(id: trimmedQuery) {
+            await runSearch(for: trimmedQuery, reset: true)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("drawerOverlay")
     }
@@ -57,7 +65,9 @@ struct DrawerOverlay: View {
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    moreRow
+                    if trimmedQuery.isEmpty {
+                        moreRow
+                    }
                     let pinned = filteredPinned
                     if !pinned.isEmpty {
                         sectionHeader("置顶")
@@ -65,23 +75,19 @@ struct DrawerOverlay: View {
                             drawerRow(conversation, prefix: "drawerPinned")
                         }
                     }
-                    sectionHeader("全部")
-                    if everything.isEmpty, let listError {
+                    sectionHeader(trimmedQuery.isEmpty ? "全部" : "搜索结果")
+                    if !trimmedQuery.isEmpty {
+                        searchListSection
+                    } else if everything.isEmpty, let listError {
                         RetryNote(text: listError) { Task { await fetch(reset: true) } }
                             .padding(.vertical, 8)
                     } else if everything.isEmpty && loadingList {
                         ProgressView().frame(maxWidth: .infinity).padding(.vertical, 16)
-                    } else if filteredAll.isEmpty && !trimmedQuery.isEmpty {
-                        Text("没有匹配的对话")
-                            .font(.system(size: 14))
-                            .foregroundStyle(Palette.faint)
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 14)
                     } else {
                         ForEach(filteredAll) { conversation in
                             drawerRow(conversation, prefix: "drawerRow")
                         }
-                        if nextCursor != nil && trimmedQuery.isEmpty {
+                        if nextCursor != nil {
                             ProgressView()
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 12)
@@ -99,6 +105,42 @@ struct DrawerOverlay: View {
         .background(Palette.surface2.ignoresSafeArea())
         .overlay(alignment: .trailing) {
             Rectangle().fill(Palette.hairlineStrong).frame(width: 1).ignoresSafeArea()
+        }
+    }
+
+    @ViewBuilder
+    private var searchListSection: some View {
+        let searchDone = !searching && searchCompletedQuery == trimmedQuery
+        let rows = filteredAll
+        if !searchDone && rows.isEmpty {
+            ProgressView()
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 16)
+                .accessibilityIdentifier("drawerSearching")
+        } else if let searchError, rows.isEmpty {
+            RetryNote(text: searchError) { Task { await runSearch(for: trimmedQuery, reset: true) } }
+                .padding(.vertical, 8)
+        } else if searchDone && rows.isEmpty && filteredPinned.isEmpty {
+            Text("没有匹配的对话")
+                .font(.system(size: 14))
+                .foregroundStyle(Palette.faint)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 14)
+        } else {
+            ForEach(rows) { conversation in
+                drawerRow(conversation, prefix: "drawerRow")
+            }
+            if !searchDone {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .accessibilityIdentifier("drawerSearching")
+            } else if searchNextCursor != nil {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .onAppear { Task { await runSearch(for: trimmedQuery, reset: false) } }
+            }
         }
     }
 
@@ -259,6 +301,9 @@ struct DrawerOverlay: View {
         for conv in everything where conv.homePinned {
             if seen.insert(conv.id).inserted { out.append(conv) }
         }
+        for conv in searchResults where conv.homePinned {
+            if seen.insert(conv.id).inserted { out.append(conv) }
+        }
         return out
     }
 
@@ -269,9 +314,11 @@ struct DrawerOverlay: View {
 
     private var filteredAll: [Conversation] {
         let pinnedIds = Set(pinnedConversations.map(\.id))
-        let base = everything.filter { !pinnedIds.contains($0.id) }
-        guard !trimmedQuery.isEmpty else { return base }
-        return base.filter { matches($0) }
+        if trimmedQuery.isEmpty {
+            return everything.filter { !pinnedIds.contains($0.id) }
+        }
+        let source = searchCompletedQuery == trimmedQuery && searchError == nil ? searchResults : everything.filter { matches($0) }
+        return source.filter { !pinnedIds.contains($0.id) }
     }
 
     private func displayName(for conversation: Conversation) -> String {
@@ -317,6 +364,54 @@ struct DrawerOverlay: View {
             app.handle(error)
             listError = AppModel.describe(error)
             nextCursor = nil
+        }
+    }
+
+    private func runSearch(for term: String, reset: Bool) async {
+        guard !term.isEmpty else {
+            searching = false
+            searchResults = []
+            searchNextCursor = nil
+            searchError = nil
+            searchCompletedQuery = nil
+            return
+        }
+        guard let client = app.client else { return }
+        if reset {
+            searching = true
+            searchError = nil
+            searchResults = []
+            searchNextCursor = nil
+            searchCompletedQuery = nil
+            try? await Task.sleep(for: .milliseconds(160))
+            guard !Task.isCancelled, trimmedQuery == term else { return }
+        } else {
+            guard !searching, searchNextCursor != nil else { return }
+            searching = true
+        }
+        defer {
+            if trimmedQuery == term { searching = false }
+        }
+        do {
+            let page = try await client.allConversations(cursor: reset ? nil : searchNextCursor, query: term)
+            guard !Task.isCancelled, trimmedQuery == term else { return }
+            if reset {
+                searchResults = page.conversations
+            } else {
+                let known = Set(searchResults.map(\.id))
+                searchResults += page.conversations.filter { !known.contains($0.id) }
+            }
+            searchNextCursor = page.nextCursor
+            searchError = nil
+            searchCompletedQuery = term
+        } catch is CancellationError {
+            return
+        } catch {
+            guard trimmedQuery == term else { return }
+            app.handle(error)
+            searchError = AppModel.describe(error)
+            searchNextCursor = nil
+            searchCompletedQuery = term
         }
     }
 }

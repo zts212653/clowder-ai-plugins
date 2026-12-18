@@ -2,10 +2,11 @@ import CatCafeKit
 import Foundation
 import Observation
 
-/// A generic file picked into the composer (up to 10 MB, combined images + files at most 5).
+/// A generic file picked into the composer (aligned with gateway `SendLimits`: max 4 files, max 5 combined, 10 MB each).
 struct ComposerFile: Identifiable, Hashable, Sendable {
-    static let maxBytes = 10 * 1024 * 1024
-    static let maxTotalAttachments = 5
+    static let maxBytes = SendLimits.maxAttachmentBytes
+    static let maxCount = SendLimits.maxFiles
+    static let maxTotalAttachments = SendLimits.maxTotalAttachments
 
     let id = UUID()
     var file: OutgoingFile
@@ -200,6 +201,7 @@ final class ConversationStore {
         folder = copies.folder
         pending = Self.unconfirmed(copies.screenOutbox)
         pictures = copies.screenPictures.compactMap(ComposerPicture.init(sending:))
+        files = copies.screenFiles.map { ComposerFile(file: $0) }
         if let data = app.disk.read(key: "conversation-\(id)"),
            let cached = try? JSONDecoder().decode(ConversationDetail.self, from: data) {
             apply(detail: cached, replacing: true, live: false)
@@ -278,6 +280,7 @@ final class ConversationStore {
     func saveAll() -> Bool {
         persistPendingDraft()
         persistPictures()
+        persistFiles()
         persistOutbox()
         return save { $0.retry() }
     }
@@ -391,6 +394,11 @@ final class ConversationStore {
             pictures = read.filter { !shown.contains($0) }.compactMap(ComposerPicture.init(sending:)) + pictures
             persistPictures()
         }
+        if let readFiles = found.files {
+            let shown = files.map(\.file)
+            files = readFiles.filter { !shown.contains($0) }.map { ComposerFile(file: $0) } + files
+            persistFiles()
+        }
         if let draft = found.draft, let joined = PendingDraft.joining(draftSync.text, draft.text) {
             editDraft(joined)
         }
@@ -469,20 +477,28 @@ final class ConversationStore {
     /// them, or sends nothing when the host would route it elsewhere now.
     func sendComposer() {
         let text = draftSync.text
+        let outgoingImages = pictures.map(\.image)
+        let outgoingFiles = files.map(\.file)
+        let outgoingQuote = draftSync.quote?.outgoing
         guard composerHasContent,
               pictures.count <= ComposerPicture.maxCount,
+              files.count <= ComposerFile.maxCount,
               pictures.count + files.count <= ComposerFile.maxTotalAttachments,
+              !SendLimits.exceedsRequestBodyLimit(
+                  text: text,
+                  imageByteCounts: outgoingImages.map(\.data.count),
+                  fileByteCounts: outgoingFiles.map(\.data.count),
+                  quote: outgoingQuote
+              ),
               routingSettled
         else { return }
         var expectTo: [String]?
         if case .ready(let preview)? = routing, routedText == text, !preview.targets.isEmpty {
             expectTo = preview.targets.map(\.catId)
         }
-        let outgoingFiles = files.map(\.file)
-        let outgoingQuote = draftSync.quote?.outgoing
         // Into the outbox (on disk) first, then out of the composer: never without a copy kept. When the outbox
         // cannot be written nothing is sent, and the composer keeps it all.
-        guard send(text, images: pictures.map(\.image), files: outgoingFiles, quote: outgoingQuote,
+        guard send(text, images: outgoingImages, files: outgoingFiles, quote: outgoingQuote,
                    draftRevision: draftSync.revision, expectTo: expectTo)
         else { return }
         draftSaveTask?.cancel()
@@ -492,8 +508,28 @@ final class ConversationStore {
         pictures = []
         persistPictures()
         files = []
+        persistFiles()
         // Pictures/files/quote alone leave the text as it was, so nothing else clears the line above an empty composer.
         refreshRouting(after: .zero)
+    }
+
+    /// Adopts follow-up draft text and attachments typed while a brand-new conversation was being created,
+    /// persisting all of them under this conversation's `UnsentCopies` on disk.
+    func adoptDraft(text: String, pictures incomingPictures: [OutgoingImage], files incomingFiles: [OutgoingFile]) {
+        if !incomingPictures.isEmpty {
+            pictures += incomingPictures.compactMap(ComposerPicture.init(sending:))
+            persistPictures()
+        }
+        if !incomingFiles.isEmpty {
+            files += incomingFiles.map { ComposerFile(file: $0) }
+            persistFiles()
+        }
+        if !text.isEmpty {
+            editDraft(text)
+        }
+        if !incomingPictures.isEmpty || !incomingFiles.isEmpty || !text.isEmpty {
+            refreshRouting(after: .zero)
+        }
     }
 
     /// Sends once the message is in the outbox file. Returns false (and says so) when that cannot be written: then
@@ -617,6 +653,7 @@ final class ConversationStore {
         }
         if let returnedFiles = message.files, !returnedFiles.isEmpty {
             files = returnedFiles.map { ComposerFile(file: $0) } + files
+            persistFiles()
         }
         if draftSync.quote == nil, let returnedQuote = message.quote {
             draftSync.setQuote(DraftQuote(messageId: returnedQuote.messageId, text: returnedQuote.text, senderCatId: returnedQuote.senderCatId))
@@ -653,7 +690,7 @@ final class ConversationStore {
         }
         setQuote(DraftQuote(
             messageId: message.id,
-            text: String(trimmed.prefix(20_000)),
+            text: SendLimits.truncateQuoteUTF16(trimmed),
             authorName: authorName,
             senderCatId: message.author.catId
         ))
@@ -664,17 +701,37 @@ final class ConversationStore {
             toast = String(localized: "单个文件不能超过 10 MB")
             return
         }
+        guard files.count < ComposerFile.maxCount else {
+            toast = String(localized: "一条最多附 \(ComposerFile.maxCount) 个文件")
+            return
+        }
         guard pictures.count + files.count < ComposerFile.maxTotalAttachments else {
             toast = String(localized: "一条最多附 \(ComposerFile.maxTotalAttachments) 个图片或文件")
             return
         }
+        let nextFileBytes = files.map(\.file.data.count) + [file.data.count]
+        guard !SendLimits.exceedsRequestBodyLimit(
+            text: draftSync.text,
+            imageByteCounts: pictures.map(\.image.data.count),
+            fileByteCounts: nextFileBytes,
+            quote: draftSync.quote?.outgoing
+        ) else {
+            toast = String(localized: "这条附件总大小超过单次发送上限（60 MB），先去掉部分附件再添加")
+            return
+        }
         files.append(ComposerFile(file: file))
+        persistFiles()
         refreshRouting(after: .zero)
     }
 
     func detachFile(_ id: ComposerFile.ID) {
         files.removeAll { $0.id == id }
+        persistFiles()
         refreshRouting(after: .zero)
+    }
+
+    private func persistFiles() {
+        save { $0.saveFiles(files.map(\.file)) }
     }
 
     // MARK: Pictures

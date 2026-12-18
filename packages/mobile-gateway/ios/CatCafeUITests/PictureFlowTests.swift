@@ -599,20 +599,37 @@ final class PictureFlowTests: XCTestCase {
         XCTAssertEqual(answer?["writable"] as? Bool, writable, "start the mock with --sim <simulator udid>")
     }
 
-    /// Opens Photos from the composer `+` menu, taps `count` photos and confirms.
+    /// Opens Photos from the composer `+` menu, waits until the photo grid has finished loading
+    /// (avoiding cold-start "Loading…" taps), selects `count` photos and confirms.
     private func pickPhotos(_ count: Int, shotName: String? = nil) {
         app.buttons["composerPlus"].tap()
         let photos = app.buttons["相册"]
         must(photos, 5)
         photos.tap()
-        must(app.images.firstMatch, 15)
-        sleep(2)
+        // Wait for the PhotosPicker sheet to finish loading real photo cells rather than tapping "Loading…".
+        let loading = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS[c] 'Loading' OR label CONTAINS '正在载入' OR label CONTAINS '加载中'")
+        ).firstMatch
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline {
+            let hasPhotoCell = app.cells.count > 0 || app.scrollViews.images.count > 0
+            if hasPhotoCell && !loading.exists { break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        }
+        must(app.images.firstMatch, 10)
+        sleep(1)
         if let shotName { shot(shotName) }
-        for x in [0.17, 0.5, 0.83].prefix(count) {
-            app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.45)).tap()
+        let photoCells = app.scrollViews.images
+        for i in 0..<count {
+            if photoCells.count > i, photoCells.element(boundBy: i).isHittable {
+                photoCells.element(boundBy: i).tap()
+            } else {
+                let xs = [0.17, 0.5, 0.83]
+                app.coordinate(withNormalizedOffset: CGVector(dx: xs[min(i, xs.count - 1)], dy: 0.45)).tap()
+            }
         }
         let confirm = app.buttons.matching(NSPredicate(format: "label IN %@", ["Add", "添加", "完成", "Done"])).firstMatch
-        if confirm.waitForExistence(timeout: 3) {
+        if confirm.waitForExistence(timeout: 5) {
             confirm.tap()
         } else {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.905, dy: 0.165)).tap()

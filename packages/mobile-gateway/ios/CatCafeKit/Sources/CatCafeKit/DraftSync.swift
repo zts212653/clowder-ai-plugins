@@ -9,13 +9,13 @@ public struct DraftQuote: Codable, Hashable, Sendable {
 
     public init(messageId: String, text: String, authorName: String? = nil, senderCatId: String? = nil) {
         self.messageId = messageId
-        self.text = text
+        self.text = SendLimits.truncateQuoteUTF16(text)
         self.authorName = authorName
         self.senderCatId = senderCatId
     }
 
     public var outgoing: OutgoingQuote {
-        OutgoingQuote(messageId: messageId, text: text, senderCatId: senderCatId)
+        OutgoingQuote(messageId: messageId, text: SendLimits.truncateQuoteUTF16(text), senderCatId: senderCatId)
     }
 }
 

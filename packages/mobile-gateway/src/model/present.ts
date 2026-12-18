@@ -104,7 +104,11 @@ export class Presenter {
   }
 
   leadCatId(threadId: string): string | null {
-    return leadingCat(this.index.byId.get(threadId), this.input.catCounts.get(threadId));
+    return (
+      leadingCat(this.index.byId.get(threadId), this.input.catCounts.get(threadId)) ??
+      this.store.homeData?.stars.find((s) => s.threadId === threadId)?.leadCatId ??
+      null
+    );
   }
 
   runningUnder(threadId: string): number {
@@ -332,12 +336,24 @@ export class Presenter {
     return { conversationId: threadId, total: ids.length, running: ids.filter((id) => this.#running.has(id)).length, conversations };
   }
 
-  /** Second layer "全部": every conversation, most recently active first, paged by offset cursor. */
-  all(cursor: string | undefined): { conversations: Conversation[]; nextCursor: string | null } {
+  /** Second layer "全部": every conversation, most recently active first, optionally filtered by `q` and paged by offset cursor. */
+  all(cursor: string | undefined, query?: string): { conversations: Conversation[]; nextCursor: string | null } {
     const offset = Math.max(0, Number.parseInt(cursor ?? '0', 10) || 0);
-    const ordered = [...this.store.threads.values()].sort((a, b) => b.lastActiveAt - a.lastActiveAt || a.id.localeCompare(b.id));
-    const page = ordered.slice(offset, offset + ALL_PAGE);
+    const trimmed = query?.trim().toLowerCase() ?? '';
+    const starNames = trimmed ? this.#starNames() : null;
+    const ordered = [...this.store.threads.values()]
+      .sort((a, b) => b.lastActiveAt - a.lastActiveAt || a.id.localeCompare(b.id))
+      .map((t) => this.conversation(t.id));
+    const matched = trimmed
+      ? ordered.filter((c) => {
+          const title = c.title.toLowerCase();
+          const starName = starNames?.get(c.id)?.toLowerCase() ?? '';
+          const catName = c.cat?.name.toLowerCase() ?? '';
+          return title.includes(trimmed) || starName.includes(trimmed) || catName.includes(trimmed);
+        })
+      : ordered;
+    const page = matched.slice(offset, offset + ALL_PAGE);
     const next = offset + page.length;
-    return { conversations: page.map((t) => this.conversation(t.id)), nextCursor: next < ordered.length ? String(next) : null };
+    return { conversations: page, nextCursor: next < matched.length ? String(next) : null };
   }
 }

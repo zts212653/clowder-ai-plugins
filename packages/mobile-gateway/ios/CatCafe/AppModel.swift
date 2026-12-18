@@ -89,6 +89,11 @@ final class AppModel {
     /// One folder per pairing (`PairingFolders`): `disk` is the folder of the Mac paired now.
     @ObservationIgnored private let folders = PairingFolders()
     @ObservationIgnored private(set) var disk: DiskStore = PairingFolders().unpairedStore
+    /// Per-pairing persisted draft and in-flight creation key for the New Conversation screen.
+    @ObservationIgnored private(set) var newConversationCopies: NewConversationCopies = NewConversationCopies(disk: PairingFolders().unpairedStore)
+    @ObservationIgnored private var heldNewConversation: [String: NewConversationCopies] = [:]
+    /// Monotonic counter bumped whenever `newConversationCopies` changes so `NewConversationView` stays in sync.
+    private(set) var newConversationVersion = 0
     @ObservationIgnored let avatars = AvatarCache()
     @ObservationIgnored let pictures = PictureCache()
     @ObservationIgnored private let pairingStore = PairingStore()
@@ -140,6 +145,7 @@ final class AppModel {
         let saved = pairingStore.load()
         // The saved pairing's folder (on the first launch of per-pairing folders, the old single store becomes it).
         disk = folders.atLaunch(saved: saved?.gateway.endpoint.fingerprint)
+        newConversationCopies = NewConversationCopies(disk: disk)
         if let saved {
             paired = saved.gateway
             client = GatewayClient(endpoint: saved.gateway.endpoint, deviceKey: saved.deviceKey)
@@ -185,6 +191,7 @@ final class AppModel {
         dropStores()
         focusSync.reset()
         disk = folder
+        loadNewConversationCopies(for: folder)
         refreshEarlier()
         home = nil
         ledger = HomeLedger()
@@ -218,8 +225,9 @@ final class AppModel {
     @discardableResult
     func disconnect() -> Bool {
         let saved = stores.values.map { $0.saveAll() }
-        guard saved.allSatisfy({ $0 }) else {
-            toast = String(localized: "手机存储写不进去，还有没存下的字或图，这次没断开。空出一些空间后再断开")
+        let newSaved = newConversationCopies.retry()
+        guard saved.allSatisfy({ $0 }) && newSaved else {
+            toast = String(localized: "手机存储写不进去，还有没存下的字、图或文件，这次没断开。空出一些空间后再断开")
             return false
         }
         unpair()
@@ -234,9 +242,10 @@ final class AppModel {
         // phone could not write yet (no room) is kept by the app and written once it can (`dropStores`).
         if let paired {
             for store in stores.values { store.saveAll() }
+            _ = newConversationCopies.retry()
             let names = (try? FileManager.default.contentsOfDirectory(atPath: disk.directory.path)) ?? []
             // Open conversations too: what they could not write yet, or a picture still being prepared, lands later.
-            let ids = Set(names.compactMap { LocalKeys.Unsent(fileName: $0)?.conversationId }).union(stores.keys)
+            let ids = Set(names.compactMap { LocalKeys.Unsent(fileName: $0)?.conversationId }.filter { !$0.isEmpty }).union(stores.keys)
             let titles = Dictionary(uniqueKeysWithValues: ids.compactMap { id in conversationTitle(id).map { (id, $0) } })
             folders.close(disk, fingerprint: paired.endpoint.fingerprint, macName: paired.endpoint.displayName, titles: titles)
         }
@@ -268,6 +277,7 @@ final class AppModel {
         connection = .connecting
         phase = .pairing(notice: notice)
         disk = folders.unpairedStore
+        loadNewConversationCopies(for: disk)
         refreshEarlier()
     }
 
@@ -298,7 +308,66 @@ final class AppModel {
 
     /// Whether `client` is still the one in use. What comes back after unpairing or pairing to another Mac
     /// belongs to the old one: it is dropped, never shown, kept or acted on (an old 401 must not unpair the new).
-    private func isCurrent(_ client: GatewayClient) -> Bool { self.client === client }
+    func isCurrent(_ client: GatewayClient) -> Bool { self.client === client }
+
+    // MARK: New Conversation Draft Persistence
+
+    private func loadNewConversationCopies(for store: DiskStore) {
+        let key = store.directory.standardizedFileURL.path
+        if let kept = heldNewConversation.removeValue(forKey: key) {
+            newConversationCopies = kept
+            _ = newConversationCopies.reread()
+            _ = newConversationCopies.retry()
+        } else {
+            newConversationCopies = NewConversationCopies(disk: store)
+        }
+        newConversationVersion += 1
+    }
+
+    private func holdCurrentNewConversationCopies() {
+        _ = newConversationCopies.retry()
+        if !newConversationCopies.allSaved {
+            let key = newConversationCopies.folder.standardizedFileURL.path
+            heldNewConversation[key] = newConversationCopies
+        }
+    }
+
+    private func retryHeldNewConversationCopies() {
+        for (key, var copies) in heldNewConversation {
+            _ = copies.reread()
+            heldNewConversation[key] = copies.retry() ? nil : copies
+        }
+        _ = newConversationCopies.reread()
+        _ = newConversationCopies.retry()
+    }
+
+    @discardableResult
+    func saveNewConversationDraft(_ update: (inout NewConversationDraft) -> Void) -> Bool {
+        var draft = newConversationCopies.screen
+        update(&draft)
+        let saved = newConversationCopies.save(draft)
+        newConversationVersion += 1
+        return saved
+    }
+
+    func freezeNewConversationSend(preferredCats: [String], expectTo: [String]?) -> NewConversationDraft.FrozenSend? {
+        let frozen = newConversationCopies.freezeForSend(preferredCats: preferredCats, expectTo: expectTo)
+        newConversationVersion += 1
+        return frozen
+    }
+
+    @discardableResult
+    func restoreFailedNewConversationSend(_ frozen: NewConversationDraft.FrozenSend) -> Bool {
+        let saved = newConversationCopies.restoreFailedSend(frozen)
+        newConversationVersion += 1
+        return saved
+    }
+
+    func consumeNewConversationAfterCreate() -> (text: String, pictures: [OutgoingImage], files: [OutgoingFile]) {
+        let followUp = newConversationCopies.consumeAfterCreate()
+        newConversationVersion += 1
+        return followUp
+    }
 
     // MARK: Lifecycle
 
@@ -309,6 +378,7 @@ final class AppModel {
         // Conversations let go before all they held was on disk: written now if the phone can (into another
         // pairing's folder, too: 「全部」 lists what is there now).
         held.retry()
+        retryHeldNewConversationCopies()
         refreshEarlier()
         guard client != nil else { return }
         watchLink.offer()
@@ -621,6 +691,7 @@ final class AppModel {
         for store in stores.values {
             if let copies = store.letGo() { held.letGo(copies) }
         }
+        holdCurrentNewConversationCopies()
         stores = [:]
         pinWrites = [:]
         verdictWrites = [:]

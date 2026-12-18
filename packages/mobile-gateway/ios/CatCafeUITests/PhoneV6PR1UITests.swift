@@ -66,7 +66,10 @@ final class PhoneV6PR1UITests: XCTestCase {
         XCTAssertTrue(app.buttons["drawerRow-thread_demo_lead_inference"].waitForExistence(timeout: 5)
                       || app.buttons["drawerPinned-thread_demo_lead_inference"].exists)
         shot("v6-02b-drawer-search")
-        // Close search & open More sheet.
+        // Clear search so 「更多」 row reappears, then open More sheet.
+        XCTAssertFalse(app.buttons["drawerMore"].exists, "更多 row hides while searching")
+        app.buttons["清空搜索"].tap()
+        must(app.buttons["drawerMore"], 5)
         app.buttons["drawerMore"].tap()
         must(app.buttons["moreDone"], 5)
         shot("v6-02c-more-sheet")
@@ -127,25 +130,26 @@ final class PhoneV6PR1UITests: XCTestCase {
         XCTAssertTrue(waitForDisappearance(element("mentionPopup"), timeout: 3))
         newField.typeText("请审一下这个排法")
 
-        // Tap `+` button -> shows 相册 / 拍照 / 文件 menu.
+        // Tap `+` button -> shows left-anchored 相册 / 拍照 / 文件 menu.
         app.buttons["composerPlus"].tap()
         must(app.buttons["相册"], 5)
         must(app.buttons["拍照"], 5)
         must(app.buttons["文件"], 5)
         shot("v6-04c-plus-sheet")
-        if app.buttons["取消"].exists {
-            app.buttons["取消"].tap()
-        } else {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
-        }
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
         sleep(1)
 
-        // Send creates new conversation via POST /v1/conversations and sends first message.
+        // Wait for live new-thread routing preview to settle for explicit @gemini-neon before sending.
+        must(element("composerRecipient"), 10)
+        // Send creates new conversation via POST /v1/conversations and sends first message with expectTo.
         let seqBeforeCreate = mock.lastSeq()
         app.buttons["composerSend"].tap()
         sleep(2)
-        let createReq = mock.requests(since: seqBeforeCreate).first { $0.method == "POST" && $0.path == "/v1/conversations" }
+        let reqsAfterCreate = mock.requests(since: seqBeforeCreate)
+        let createReq = reqsAfterCreate.first { $0.method == "POST" && $0.path == "/v1/conversations" }
         XCTAssertNotNil(createReq, "first send in New Conversation calls POST /v1/conversations")
+        let firstMsgReq = reqsAfterCreate.first { $0.method == "POST" && $0.path.hasSuffix("/messages") }
+        XCTAssertEqual(firstMsgReq?.body?["expectTo"] as? [String], ["gemini-neon"], "first send pins previewed explicit @ target")
         XCTAssertTrue(app.buttons["conversationMore"].waitForExistence(timeout: 10), "transitioned into live ConversationView")
         // Return back.
         app.navigationBars.buttons.element(boundBy: 0).tap()
@@ -231,6 +235,130 @@ final class PhoneV6PR1UITests: XCTestCase {
         must(element("worksPlaceholder"), 5)
         sleep(1)
         shot("v6-07-works-placeholder")
+    }
+
+    /// Regression suite covering PR1 review findings on simulator:
+    /// 1. New Conversation draft persists offline across app kill & relaunch.
+    /// 2. In-flight POST /v1/conversations freezes sentence 1 (with preferredCats + expectTo) and carries
+    ///    sentence 2 typed while creating into the newly opened thread, distinguishing busy vs offline.
+    /// 3. 409 bounce-back of outbox message containing text + quote + report.txt persists all three across relaunch.
+    /// 4. Drawer search finds thread #51 beyond the 50-item first page without prematurely reporting empty.
+    func testPR1ReviewRegressions() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let link = env["CATCAFE_PAIR_LINK"], !link.isEmpty else {
+            throw XCTSkip("Start DevMock/mock_gateway.py and pass TEST_RUNNER_CATCAFE_PAIR_LINK.")
+        }
+        continueAfterFailure = false
+        mock = try XCTUnwrap(MockGateway(link: link))
+        app = XCUIApplication()
+        app.launch()
+        if element("pairLinkField").waitForExistence(timeout: 5) {
+            let field = element("pairLinkField")
+            field.tap()
+            field.typeText(link)
+            app.buttons["pairConnect"].tap()
+        }
+        must(element("star-thread_demo_main"), 20)
+
+        // Ensure 「总」 is set to thread_demo_main (cat: opus55) so preferredCats is deterministic.
+        mock.call("POST", "dev/general", body: ["conversationId": "thread_demo_main"])
+        sleep(1)
+
+        // --- Regression 1: Offline New Conversation draft survives terminate & relaunch ---
+        app.buttons["newConversationButton"].tap()
+        let newField = element("composerField")
+        must(newField, 5)
+        newField.tap()
+        newField.typeText("离线前写的第一句")
+        mock.call("POST", "dev/offline", body: ["seconds": 15])
+        must(element("composerOfflineNotice"), 10)
+        app.terminate()
+
+        mock.call("POST", "dev/offline", body: ["seconds": 0])
+        app.launch()
+        must(element("star-thread_demo_main"), 20)
+        app.buttons["newConversationButton"].tap()
+        must(element("composerField"), 5)
+        let restoredText = (element("composerField").value as? String) ?? ""
+        XCTAssertTrue(restoredText.contains("离线前写的第一句"), "offline New Conversation draft must survive relaunch; saw '\(restoredText)'")
+
+        // --- Regression 2: In-flight creation freezes batch 1, shows busy (not offline), hands follow-up to new thread ---
+        must(element("composerRecipient"), 10)
+        mock.call("POST", "dev/create-delay", body: ["ms": 6000])
+        let seqBefore = mock.lastSeq()
+        app.buttons["composerSend"].tap()
+        // While POST /v1/conversations is held for 6s, busy notice appears (not offline), and typing enters sentence 2
+        // visibly into the composer before the 201 returns.
+        XCTAssertTrue(element("composerBusy").waitForExistence(timeout: 3), "in-flight creation must show busy status, not offline")
+        XCTAssertFalse(element("composerOfflineNotice").exists, "in-flight creation must not show offline notice")
+        element("composerField").tap()
+        element("composerField").typeText("在途追写的第二句")
+        let inFlightText = (element("composerField").value as? String) ?? ""
+        XCTAssertTrue(inFlightText.contains("在途追写的第二句"), "sentence 2 must be visible in composer while creation is still in flight; saw '\(inFlightText)'")
+        XCTAssertTrue(element("composerBusy").exists, "creation must still be in flight when sentence 2 is typed")
+
+        // Wait for transition into the newly created conversation.
+        must(app.buttons["conversationMore"], 15)
+        sleep(1)
+        let sentReqs = mock.requests(since: seqBefore)
+        let createReq = sentReqs.first { $0.method == "POST" && $0.path == "/v1/conversations" }
+        XCTAssertEqual(createReq?.body?["preferredCats"] as? [String], ["opus55"], "new thread binds preferredCats to 「总」 cat")
+        let msgReq = sentReqs.first { $0.method == "POST" && $0.path.hasSuffix("/messages") }
+        XCTAssertEqual(msgReq?.body?["text"] as? String, "离线前写的第一句", "first send carries only the frozen sentence 1")
+        XCTAssertEqual(msgReq?.body?["expectTo"] as? [String], ["opus55"], "first send carries previewed expectTo")
+        let carriedText = (element("composerField").value as? String) ?? ""
+        XCTAssertTrue(carriedText.contains("在途追写的第二句"), "follow-up text typed during creation must arrive in new thread composer; saw '\(carriedText)'")
+
+        // --- Regression 3: 409 bounce-back of text + quote + report.txt survives terminate & relaunch ---
+        // Use a dedicated Home conversation (`thread_demo_lead_inference`) so `thread_demo_main` stays clean for other suites.
+        let bounceThread = "thread_demo_lead_inference"
+        app.terminate()
+        let reportB64 = Data("quarterly numbers".utf8).base64EncodedString()
+        let seededOutbox: [[String: Any]] = [[
+            "clientId": "deadbeef-1111-4111-8111-111111111111",
+            "text": "@opus-retired 请核对报告",
+            "createdAt": 1795960000000,
+            "state": ["failed": ["_0": "上次没送完"]],
+            "transmitted": false,
+            "files": [["name": "report.txt", "type": "text/plain", "data": reportB64]],
+            "quote": ["messageId": "msg_demo_0203", "text": "目标是单卡 18 ms 以内", "senderCatId": "opus55"]
+        ]]
+        mock.call("POST", "dev/outbox", body: ["conversationId": bounceThread, "messages": seededOutbox])
+        app.launch()
+        must(element("star-\(bounceThread)"), 20)
+        element("star-\(bounceThread)").tap()
+        must(element("retryFailed"), 10)
+        element("retryFailed").tap()
+        // 409 target_unavailable bounces all three back to composer and clears outbox.
+        must(element("composerQuoteBar"), 10)
+        must(element("composerFile"), 10)
+        let bouncedText = (element("composerField").value as? String) ?? ""
+        XCTAssertTrue(bouncedText.contains("@opus-retired"), "text bounced back to composer")
+        XCTAssertTrue(waitForDisappearance(element("retryFailed"), timeout: 5))
+
+        // Terminate & relaunch -> text, quote AND report.txt must all still be in composer!
+        app.terminate()
+        app.launch()
+        must(element("star-\(bounceThread)"), 20)
+        element("star-\(bounceThread)").tap()
+        must(element("composerQuoteBar"), 10)
+        must(element("composerFile"), 10)
+        let persistedText = (element("composerField").value as? String) ?? ""
+        XCTAssertTrue(persistedText.contains("@opus-retired"), "bounced text survived relaunch")
+        XCTAssertTrue(app.staticTexts["report.txt"].waitForExistence(timeout: 5), "bounced report.txt file survived relaunch")
+        app.buttons["clearQuoteButton"].tap()
+        if app.buttons["composerRemoveFile"].exists { app.buttons["composerRemoveFile"].tap() }
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        // --- Regression 4: Drawer search finds thread #51 beyond first page of 50 ---
+        mock.call("POST", "dev/bulk-threads", body: ["count": 51, "title": "Jasper Secret Finding"])
+        must(app.buttons["drawerButton"], 10)
+        app.buttons["drawerButton"].tap()
+        must(element("drawerSearch"), 5)
+        element("drawerSearch").tap()
+        element("drawerSearch").typeText("Jasper")
+        must(app.buttons["drawerRow-thread_demo_bulk_051"], 10)
+        XCTAssertFalse(app.staticTexts["没有匹配的对话"].exists, "drawer search found thread #51 beyond page 1")
     }
 
     // MARK: Helpers

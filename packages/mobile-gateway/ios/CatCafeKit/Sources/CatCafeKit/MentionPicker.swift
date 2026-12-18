@@ -174,14 +174,27 @@ public enum MentionPicker {
             }
         }
         for breed in breedCounts where breed.count >= 2 {
+            // Match desktop (`chat-input-options.ts`) and host (`AgentRouter.ts:1165-1169`):
+            // breed groups expand on `@全体{displayName}` and `@all-{breedId}` (NOT `@<breedId>`).
+            let groupHandle = "@全体\(breed.name)"
+            let asciiHandle = "@all-\(breed.id.lowercased())"
             let shortLabel = breed.name.hasSuffix("猫") ? String(breed.name.dropLast()) : breed.name
-            var terms = [breed.id.lowercased(), breed.name.lowercased(), shortLabel.lowercased(), "@\(breed.id.lowercased())"]
+            var terms = [
+                groupHandle.lowercased(),
+                "全体\(breed.name)".lowercased(),
+                asciiHandle,
+                "all-\(breed.id.lowercased())",
+                breed.id.lowercased(),
+                breed.name.lowercased(),
+                shortLabel.lowercased(),
+            ]
+            terms.append(contentsOf: pinyinForms(of: "全体\(breed.name)"))
             terms.append(contentsOf: pinyinForms(of: breed.name))
             out.append(.init(
                 id: "breed:\(breed.id)",
-                handle: "@\(breed.id)",
+                handle: groupHandle,
                 label: "全体\(breed.name)",
-                subtitle: "\(breed.count) 只\(breed.name)",
+                subtitle: "\(breed.name)全体（\(breed.count) 只）",
                 searchTerms: terms
             ))
         }

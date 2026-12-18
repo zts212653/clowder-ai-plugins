@@ -36,7 +36,7 @@ struct CatCafeApp: App {
                 }
                 .onChange(of: relinkOffer != nil) { _, shown in app.dialogShown = shown }
         }
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: scenePhase, initial: true) { _, phase in
             switch phase {
             case .active: app.start()
             case .background: app.enterBackground()
