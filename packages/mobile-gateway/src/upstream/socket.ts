@@ -1,4 +1,5 @@
 import { io, type Socket } from 'socket.io-client';
+import { FreezeWatch, waitOutFreezes } from './freeze.js';
 
 /** Upstream socket events the gateway listens to. */
 export const UPSTREAM_EVENTS = [
@@ -20,7 +21,8 @@ export interface UpstreamSocketOptions {
   readonly onEvent: (name: UpstreamEventName, payload: unknown) => void;
   /** First connect, and every reconnect after a drop (events may have been missed). */
   readonly onConnected: (reconnect: boolean) => void;
-  readonly onDisconnected: (reason: string) => void;
+  /** `frozenMs` when the process had just been frozen (the Mac slept, the loop stalled): see freeze.ts. */
+  readonly onDisconnected: (reason: string, frozenMs?: number) => void;
   readonly log: (level: 'info' | 'warn', message: string, fields?: Record<string, unknown>) => void;
 }
 
@@ -68,7 +70,9 @@ export class UpstreamSocket {
   #rooms = new Set<string>();
   #stopped = false;
   readonly #backoff = new ReconnectBackoff();
+  readonly #freeze = new FreezeWatch();
   #connectedOnce = false;
+  #warnedNoFreezeWait = false;
   #timer: NodeJS.Timeout | null = null;
 
   constructor(private readonly options: UpstreamSocketOptions) {}
@@ -79,11 +83,13 @@ export class UpstreamSocket {
 
   start(): void {
     this.#stopped = false;
+    this.#freeze.start();
     void this.#connect(false);
   }
 
   stop(): void {
     this.#stopped = true;
+    this.#freeze.stop();
     if (this.#timer) clearTimeout(this.#timer);
     this.#timer = null;
     const socket = this.#socket;
@@ -121,6 +127,13 @@ export class UpstreamSocket {
       timeout: 10_000,
     });
     this.#socket = socket;
+    const waits = waitOutFreezes(socket.io.engine, this.#freeze, (frozenMs) =>
+      this.options.log('info', 'mobile gateway: upstream ping overdue just after a freeze; waiting one more cycle', { frozenMs: Math.round(frozenMs) }),
+    );
+    if (!waits && !this.#warnedNoFreezeWait) {
+      this.#warnedNoFreezeWait = true;
+      this.options.log('warn', 'mobile gateway: this socket.io client cannot wait out a sleeping Mac; each wake reconnects and catches up');
+    }
     socket.on('connect', () => {
       this.#backoff.connected();
       for (const room of this.#rooms) socket.emit('join_room', room, () => {});
@@ -142,7 +155,8 @@ export class UpstreamSocket {
       socket.removeAllListeners();
       socket.disconnect();
       this.#socket = null;
-      this.options.onDisconnected(reason);
+      const frozenMs = this.#freeze.frozenJustNow();
+      this.options.onDisconnected(reason, frozenMs === null ? undefined : Math.round(frozenMs));
       this.#schedule();
     };
     socket.on('disconnect', (reason) => lost(String(reason)));

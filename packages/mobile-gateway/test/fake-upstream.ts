@@ -93,6 +93,9 @@ export interface FakeState {
   cancel: (threadId: string, executionId: string, body: any) => { status: number; body: unknown };
   /** Hold every `GET /api/messages` this long before answering (to see how many run at once). */
   messagesDelayMs?: number;
+  /** The socket's heartbeat (socket.io defaults 25 s and 20 s); set when the fake starts. */
+  pingIntervalMs?: number;
+  pingTimeoutMs?: number;
   /**
    * Files the host serves, by request path and query: `/uploads/<name>`, `/api/workspace/file/raw?…`,
    * `/api/content-publications/…/media/<n>`. Pictures sent with a multipart message land here too.
@@ -145,6 +148,10 @@ export interface FakeUpstream {
   readonly receipts: any[];
   /** Reads of served files (`media`), by request path and query. */
   readonly mediaReads: string[];
+  /** Socket connections made so far (the first, then one per reconnect). */
+  connections(): number;
+  /** Stop pinging the sockets connected now, keeping them open: a host that is gone without closing. */
+  silenceHeartbeats(): Promise<void>;
   /** Forget every session, like an API restart, and drop every socket. */
   restart(): void;
   roomSize(room: string): Promise<number>;
@@ -627,8 +634,11 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     json(res, 404, { error: 'not found' });
   });
 
-  const io = new SocketServer(server, { transports: ['websocket'] });
+  const heartbeat = { ...(state.pingIntervalMs !== undefined && { pingInterval: state.pingIntervalMs }), ...(state.pingTimeoutMs !== undefined && { pingTimeout: state.pingTimeoutMs }) };
+  const io = new SocketServer(server, { transports: ['websocket'], ...heartbeat });
+  let connections = 0;
   io.on('connection', (socket) => {
+    connections++;
     const token = /cat_cafe_session=([^;]+)/.exec(socket.handshake.headers.cookie ?? '')?.[1];
     if (!token || !valid.has(token)) socket.data.anonymous = true;
     socket.on('join_room', (room: string, ack?: (r: unknown) => void) => {
@@ -666,6 +676,14 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     previews,
     receipts,
     mediaReads,
+    connections: () => connections,
+    async silenceHeartbeats() {
+      // engine.io 6.6: the next ping is armed when the pong comes back; wait for none in flight, then disarm it.
+      for (const client of Object.values((io.engine as any).clients) as any[]) {
+        while (client.pingTimeoutTimer !== null) await new Promise((r) => setTimeout(r, 5));
+        clearTimeout(client.pingIntervalTimer);
+      }
+    },
     restart() {
       generation++;
       valid.clear();
