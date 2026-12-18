@@ -41,14 +41,11 @@ private struct EarlierItem: Identifiable {
                 return files.isEmpty ? [] : [EarlierItem(id: name, kind: .files, conversationId: conversation, text: "", images: [], fileNames: files.map(\.name))]
             case .newConversationDraft:
                 guard let draft = try? decoder.decode(NewConversationDraft.self, from: data) else { return [] }
-                let allText = [draft.inFlight?.text, draft.text]
-                    .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty }
-                    .joined(separator: "\n\n")
-                let allPictures = ((draft.inFlight?.pictures ?? []) + draft.pictures).compactMap { UIImage(data: $0.data) }
-                let allFiles = ((draft.inFlight?.files ?? []) + draft.files).map(\.name)
-                guard !allText.isEmpty || !allPictures.isEmpty || !allFiles.isEmpty else { return [] }
-                return [EarlierItem(id: name, kind: .newConversation, conversationId: "", text: allText, images: allPictures, fileNames: allFiles)]
+                let unsent = draft.allUnsentContent
+                let allPictures = unsent.pictures.compactMap { UIImage(data: $0.data) }
+                let allFiles = unsent.files.map(\.name)
+                guard !unsent.text.isEmpty || !allPictures.isEmpty || !allFiles.isEmpty else { return [] }
+                return [EarlierItem(id: name, kind: .newConversation, conversationId: "", text: unsent.text, images: allPictures, fileNames: allFiles)]
             }
         }
     }

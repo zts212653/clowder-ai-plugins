@@ -64,8 +64,8 @@ struct ComposerBar: View {
     private var bodyTooLarge: Bool {
         SendLimits.exceedsRequestBodyLimit(
             text: text,
-            imageByteCounts: pictures.map(\.image.data.count),
-            fileByteCounts: files.map(\.file.data.count),
+            images: pictures.map(\.image),
+            files: files.map(\.file),
             quote: quote?.outgoing
         )
     }

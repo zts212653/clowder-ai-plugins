@@ -3,22 +3,27 @@ import SwiftUI
 
 /// v6 Screen 4: New Conversation — empty chat screen backed by per-pairing disk persistence
 /// (`AppModel.newConversationCopies`), live host new-thread routing preview, shared composer
-/// (`+` attachment menu and `@` cat picker), freezing the first send while keeping any follow-up
-/// edits typed during creation and handing them off to the newly created conversation.
+/// (`+` attachment menu and `@` cat picker), session-scoped in-flight creation ownership so
+/// reopened screens never collide with earlier creations, and durable destination-first handoff.
 struct NewConversationView: View {
     @Environment(AppModel.self) private var app
 
+    @State private var sessionId = UUID().uuidString.lowercased()
     @State private var text = ""
     @State private var pictures: [ComposerPicture] = []
     @State private var files: [ComposerFile] = []
-    @State private var creating = false
     @State private var isOnScreen = false
+    @State private var completedAndLeaving = false
     @State private var errorToast: String?
     @State private var routing: ConversationStore.RoutingLine?
     @State private var routedText: String?
     @State private var routedPreferredCats: [String]?
     @State private var routingTask: Task<Void, Never>?
     @FocusState private var composerFocused: Bool
+
+    private var isCreating: Bool {
+        app.isCreatingNewConversation(for: sessionId)
+    }
 
     private var defaultCat: CatRef? {
         if let cat = app.home?.generalConversation?.cat { return cat }
@@ -78,7 +83,7 @@ struct NewConversationView: View {
                 ),
                 placeholder: "说点什么，或打 @ 选猫…",
                 offline: app.connection.isOffline,
-                busy: creating,
+                busy: isCreating,
                 busyText: "正在新建对话…",
                 focused: $composerFocused,
                 routing: routing,
@@ -110,11 +115,11 @@ struct NewConversationView: View {
                         errorToast = "一条最多附 \(ComposerFile.maxTotalAttachments) 个图片或文件"
                         return
                     }
-                    let nextFileBytes = files.map(\.file.data.count) + [file.data.count]
+                    let nextFiles = files.map(\.file) + [file]
                     guard !SendLimits.exceedsRequestBodyLimit(
                         text: text,
-                        imageByteCounts: pictures.map(\.image.data.count),
-                        fileByteCounts: nextFileBytes
+                        images: pictures.map(\.image),
+                        files: nextFiles
                     ) else {
                         errorToast = "这条附件总大小超过单次发送上限（60 MB），先去掉部分附件再添加"
                         return
@@ -149,7 +154,10 @@ struct NewConversationView: View {
         .onDisappear {
             isOnScreen = false
             routingTask?.cancel()
-            persistCurrentDraft()
+            if !completedAndLeaving {
+                persistCurrentDraft()
+            }
+            app.detachNewConversationEditor(sessionId: sessionId)
         }
         .onChange(of: text) { _, _ in refreshRouting() }
         .onChange(of: preferredCats) { _, _ in refreshRouting(after: .zero) }
@@ -157,29 +165,30 @@ struct NewConversationView: View {
             if !state.isOffline { refreshRouting(after: .zero) }
         }
         .onChange(of: app.newConversationVersion) { _, _ in
-            if !creating { syncFromStore() }
+            if isOnScreen { syncFromStore() }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("newConversationView")
     }
 
     private func syncFromStore() {
-        let draft = app.newConversationCopies.screen
-        if text != draft.text { text = draft.text }
-        if pictures.map(\.image) != draft.pictures {
-            pictures = draft.pictures.compactMap(ComposerPicture.init(sending:))
+        let content = app.newConversationEditorContent(for: sessionId)
+        if text != content.text { text = content.text }
+        if pictures.map(\.image) != content.pictures {
+            pictures = content.pictures.compactMap(ComposerPicture.init(sending:))
         }
-        if files.map(\.file) != draft.files {
-            files = draft.files.map { ComposerFile(file: $0) }
+        if files.map(\.file) != content.files {
+            files = content.files.map { ComposerFile(file: $0) }
         }
     }
 
     private func persistCurrentDraft() {
-        let saved = app.saveNewConversationDraft { draft in
-            draft.text = text
-            draft.pictures = pictures.map(\.image)
-            draft.files = files.map(\.file)
-        }
+        let saved = app.saveNewConversationEditor(
+            sessionId: sessionId,
+            text: text,
+            pictures: pictures.map(\.image),
+            files: files.map(\.file)
+        )
         if !saved {
             errorToast = "手机存储写不进去：没发出去的内容暂时只在屏幕上，先别关 App"
         }
@@ -214,19 +223,14 @@ struct NewConversationView: View {
     }
 
     private func createAndSend() async {
-        guard !creating, let startedClient = app.client else { return }
+        guard !isCreating, let startedClient = app.client else { return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let outgoingImages = pictures.map(\.image)
         let outgoingFiles = files.map(\.file)
         guard !trimmed.isEmpty || !outgoingImages.isEmpty || !outgoingFiles.isEmpty else { return }
         guard pictures.count <= ComposerPicture.maxCount,
               files.count <= ComposerFile.maxCount,
-              pictures.count + files.count <= ComposerFile.maxTotalAttachments,
-              !SendLimits.exceedsRequestBodyLimit(
-                  text: trimmed,
-                  imageByteCounts: outgoingImages.map(\.data.count),
-                  fileByteCounts: outgoingFiles.map(\.data.count)
-              )
+              pictures.count + files.count <= ComposerFile.maxTotalAttachments
         else { return }
 
         let currentPref = preferredCats
@@ -238,10 +242,26 @@ struct NewConversationView: View {
             expectTo = preview.targets.map(\.catId)
         }
 
-        // Persist latest editor state first, then freeze batch 1 onto disk and clear active editor so
-        // anything typed while POST /v1/conversations is in flight stays preserved as a follow-up draft.
+        // Exact wire-encoder pre-enqueue check covering both initial and retry payloads;
+        // keeps everything editable if oversized.
+        guard !SendLimits.exactEncodedRequestExceedsLimit(
+            text: trimmed,
+            images: outgoingImages,
+            files: outgoingFiles,
+            expectTo: expectTo
+        ) else {
+            errorToast = "这条附件总大小超过单次发送上限（60 MB），先去掉部分附件再发"
+            return
+        }
+
+        // Persist latest editor state first, then freeze batch 1 into a session-owned `PendingCreation`
+        // and clear the active editor so follow-up edits typed on THIS screen bind to this creation alone.
         persistCurrentDraft()
-        guard let frozen = app.freezeNewConversationSend(preferredCats: currentPref, expectTo: expectTo) else {
+        guard let pending = app.beginNewConversationCreation(
+            editorSessionId: sessionId,
+            preferredCats: currentPref,
+            expectTo: expectTo
+        ) else {
             errorToast = "手机存储写不进去，这条没发出去。空出一些空间后再发"
             return
         }
@@ -251,52 +271,82 @@ struct NewConversationView: View {
         routing = nil
         routedText = nil
         routedPreferredCats = nil
-        creating = true
-        defer { creating = false }
 
         do {
             let created = try await startedClient.createConversation(
-                clientId: frozen.createClientId,
-                preferredCats: frozen.preferredCats.isEmpty ? nil : frozen.preferredCats
+                clientId: pending.createClientId,
+                preferredCats: pending.preferredCats.isEmpty ? nil : pending.preferredCats
             )
             // Guard against pairing switch while POST /v1/conversations was on the wire.
             guard app.isCurrent(startedClient) else { return }
+
+            // Flush any final keystroke from this screen BEFORE detaching and handing off.
+            if isOnScreen { persistCurrentDraft() }
+
             app.seed(created)
             let store = app.store(for: created.id)
             let sent = store.send(
-                frozen.text,
-                images: frozen.pictures,
-                files: frozen.files,
-                expectTo: frozen.expectTo
+                pending.text,
+                images: pending.pictures,
+                files: pending.files,
+                expectTo: pending.expectTo,
+                clientId: pending.firstMessageClientId
             )
             guard sent else {
-                _ = app.restoreFailedNewConversationSend(frozen)
-                syncFromStore()
-                errorToast = store.toast ?? "手机存储写不进去，这条没发出去"
+                _ = app.restoreFailedNewConversationCreation(requestId: pending.requestId)
+                let msg = store.toast ?? "手机存储写不进去，这条没发出去"
                 store.toast = nil
+                if isOnScreen {
+                    syncFromStore()
+                    errorToast = msg
+                } else {
+                    app.toast = msg
+                }
                 return
             }
-            // Hand off any follow-up edits typed during creation to the newly created thread.
-            if isOnScreen { persistCurrentDraft() }
-            let followUp = app.consumeNewConversationAfterCreate()
-            store.adoptDraft(text: followUp.text, pictures: followUp.pictures, files: followUp.files)
-            text = ""
-            pictures = []
-            files = []
-            // Only replace `.newConversation` if the owner is still on this screen (never hijack navigation).
-            if isOnScreen, app.path.last == .newConversation {
-                app.path.removeLast()
-                app.path.append(.conversation(id: created.id, focusMessageId: nil))
+
+            // Durable checkpoint 1: batch 1 is confirmed in destination outbox; capture latest follow-up.
+            let checkpoint = app.markNewConversationFirstMessageEnqueued(
+                requestId: pending.requestId,
+                conversationId: created.id
+            ) ?? pending
+
+            // Durable handoff: persist follow-up in destination FIRST; consume source ONLY after destination
+            // confirms every composer part (`draft`, `pictures`, `files`) is safely on disk.
+            let adoptedOK = store.adoptDraft(
+                text: checkpoint.followUp.text,
+                pictures: checkpoint.followUp.pictures,
+                files: checkpoint.followUp.files
+            )
+            if adoptedOK {
+                _ = app.finishNewConversationCreation(requestId: pending.requestId)
+            } else {
+                store.toast = "手机存储写不进去：追写的内容已暂留在新对话草稿里，空出空间后会自动补存"
+            }
+
+            // Only update local editor and navigate if THIS originating view is still on screen.
+            if isOnScreen {
+                syncFromStore()
+                if app.path.last == .newConversation {
+                    completedAndLeaving = true
+                    app.path.removeLast()
+                    app.path.append(.conversation(id: created.id, focusMessageId: nil))
+                }
             }
         } catch {
             guard app.isCurrent(startedClient) else { return }
             app.handle(error)
             guard app.isCurrent(startedClient) else { return }
             if isOnScreen { persistCurrentDraft() }
-            _ = app.restoreFailedNewConversationSend(frozen)
-            syncFromStore()
-            refreshRouting(after: .zero)
-            errorToast = "没能建起新对话：\(AppModel.describe(error))"
+            _ = app.restoreFailedNewConversationCreation(requestId: pending.requestId)
+            let message = "没能建起新对话：\(AppModel.describe(error))"
+            if isOnScreen {
+                syncFromStore()
+                refreshRouting(after: .zero)
+                errorToast = message
+            } else {
+                app.toast = message
+            }
         }
     }
 }

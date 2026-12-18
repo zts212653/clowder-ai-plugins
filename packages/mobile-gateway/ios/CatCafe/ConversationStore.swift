@@ -484,17 +484,22 @@ final class ConversationStore {
               pictures.count <= ComposerPicture.maxCount,
               files.count <= ComposerFile.maxCount,
               pictures.count + files.count <= ComposerFile.maxTotalAttachments,
-              !SendLimits.exceedsRequestBodyLimit(
-                  text: text,
-                  imageByteCounts: outgoingImages.map(\.data.count),
-                  fileByteCounts: outgoingFiles.map(\.data.count),
-                  quote: outgoingQuote
-              ),
               routingSettled
         else { return }
         var expectTo: [String]?
         if case .ready(let preview)? = routing, routedText == text, !preview.targets.isEmpty {
             expectTo = preview.targets.map(\.catId)
+        }
+        guard !SendLimits.exactEncodedRequestExceedsLimit(
+            text: text,
+            images: outgoingImages,
+            files: outgoingFiles,
+            quote: outgoingQuote,
+            draftRevision: draftSync.revision,
+            expectTo: expectTo
+        ) else {
+            toast = String(localized: "这条附件总大小超过单次发送上限（60 MB），先去掉部分附件再发")
+            return
         }
         // Into the outbox (on disk) first, then out of the composer: never without a copy kept. When the outbox
         // cannot be written nothing is sent, and the composer keeps it all.
@@ -515,32 +520,55 @@ final class ConversationStore {
 
     /// Adopts follow-up draft text and attachments typed while a brand-new conversation was being created,
     /// persisting all of them under this conversation's `UnsentCopies` on disk.
-    func adoptDraft(text: String, pictures incomingPictures: [OutgoingImage], files incomingFiles: [OutgoingFile]) {
+    /// Returns `true` ONLY when every composer part (`draft`, `pictures`, `files`) is durably saved on disk.
+    @discardableResult
+    func adoptDraft(text: String, pictures incomingPictures: [OutgoingImage], files incomingFiles: [OutgoingFile]) -> Bool {
+        if text.isEmpty && incomingPictures.isEmpty && incomingFiles.isEmpty { return true }
         if !incomingPictures.isEmpty {
-            pictures += incomingPictures.compactMap(ComposerPicture.init(sending:))
+            let existing = pictures.map(\.image)
+            let additions = incomingPictures.filter { !existing.contains($0) }
+            if !additions.isEmpty {
+                pictures += additions.compactMap(ComposerPicture.init(sending:))
+            }
             persistPictures()
         }
         if !incomingFiles.isEmpty {
-            files += incomingFiles.map { ComposerFile(file: $0) }
+            let existing = files.map(\.file)
+            let additions = incomingFiles.filter { !existing.contains($0) }
+            if !additions.isEmpty {
+                files += additions.map { ComposerFile(file: $0) }
+            }
             persistFiles()
         }
         if !text.isEmpty {
-            editDraft(text)
+            if draftSync.text.isEmpty {
+                editDraft(text)
+            } else if draftSync.text != text && !draftSync.text.contains(text) {
+                editDraft(PendingDraft.joining(draftSync.text, text) ?? (draftSync.text + "\n\n" + text))
+            } else {
+                persistPendingDraft()
+            }
         }
-        if !incomingPictures.isEmpty || !incomingFiles.isEmpty || !text.isEmpty {
-            refreshRouting(after: .zero)
-        }
+        refreshRouting(after: .zero)
+        _ = save { $0.retry() }
+        return copies?.composerSaved == true
     }
 
     /// Sends once the message is in the outbox file. Returns false (and says so) when that cannot be written: then
-    /// nothing is sent, and the caller keeps the words.
+    /// nothing is sent, and the caller keeps the words. When a stable `clientId` is supplied and already present
+    /// in the outbox or confirmed timeline, returns true idempotently without sending a second time.
     @discardableResult
     func send(_ raw: String, images: [OutgoingImage] = [], files: [OutgoingFile] = [], quote: OutgoingQuote? = nil,
-              draftRevision: Int? = nil, expectTo: [String]? = nil) -> Bool {
+              draftRevision: Int? = nil, expectTo: [String]? = nil, clientId explicitClientId: String? = nil) -> Bool {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !images.isEmpty || !files.isEmpty || quote != nil else { return false }
         // Lowercase, as the gateway returns client ids.
-        let message = PendingMessage(clientId: UUID().uuidString.lowercased(), text: text, createdAt: Date().epochMs,
+        let clientId = Timeline.normalizedClientId(explicitClientId ?? UUID().uuidString.lowercased())
+        if pending.contains(where: { $0.clientId == clientId })
+            || messages.contains(where: { $0.clientId.map(Timeline.normalizedClientId) == clientId }) {
+            return true
+        }
+        let message = PendingMessage(clientId: clientId, text: text, createdAt: Date().epochMs,
                                      state: .sending, draftRevision: draftRevision, expectTo: expectTo, transmitted: false,
                                      images: images.isEmpty ? nil : images,
                                      files: files.isEmpty ? nil : files,
@@ -709,11 +737,11 @@ final class ConversationStore {
             toast = String(localized: "一条最多附 \(ComposerFile.maxTotalAttachments) 个图片或文件")
             return
         }
-        let nextFileBytes = files.map(\.file.data.count) + [file.data.count]
+        let nextFiles = files.map(\.file) + [file]
         guard !SendLimits.exceedsRequestBodyLimit(
             text: draftSync.text,
-            imageByteCounts: pictures.map(\.image.data.count),
-            fileByteCounts: nextFileBytes,
+            images: pictures.map(\.image),
+            files: nextFiles,
             quote: draftSync.quote?.outgoing
         ) else {
             toast = String(localized: "这条附件总大小超过单次发送上限（60 MB），先去掉部分附件再添加")

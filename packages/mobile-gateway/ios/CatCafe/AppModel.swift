@@ -338,35 +338,95 @@ final class AppModel {
             heldNewConversation[key] = copies.retry() ? nil : copies
         }
         _ = newConversationCopies.reread()
+        // If any pending handoff targets an already-open ConversationStore, adopt through the live store first
+        // so its in-memory state and disk stay in sync before clearing the source creation entry.
+        let pendingHandoffs = newConversationCopies.screen.pendingCreations.filter {
+            $0.firstMessageEnqueued && $0.createdConversationId != nil
+        }
+        for pending in pendingHandoffs {
+            guard let cid = pending.createdConversationId, let store = stores[cid] else { continue }
+            if store.adoptDraft(
+                text: pending.followUp.text,
+                pictures: pending.followUp.pictures,
+                files: pending.followUp.files
+            ) {
+                _ = finishNewConversationCreation(requestId: pending.requestId)
+            }
+        }
         _ = newConversationCopies.retry()
     }
 
+    func isCreatingNewConversation(for sessionId: String) -> Bool {
+        _ = newConversationVersion
+        return newConversationCopies.hasActiveCreation(for: sessionId)
+    }
+
+    func newConversationEditorContent(for sessionId: String) -> NewConversationDraft.EditorContent {
+        _ = newConversationVersion
+        return newConversationCopies.editorContent(for: sessionId)
+    }
+
     @discardableResult
-    func saveNewConversationDraft(_ update: (inout NewConversationDraft) -> Void) -> Bool {
-        var draft = newConversationCopies.screen
-        update(&draft)
-        let saved = newConversationCopies.save(draft)
+    func saveNewConversationEditor(
+        sessionId: String,
+        text: String,
+        pictures: [OutgoingImage],
+        files: [OutgoingFile]
+    ) -> Bool {
+        let saved = newConversationCopies.saveEditor(
+            sessionId: sessionId,
+            text: text,
+            pictures: pictures,
+            files: files
+        )
         newConversationVersion += 1
         return saved
     }
 
-    func freezeNewConversationSend(preferredCats: [String], expectTo: [String]?) -> NewConversationDraft.FrozenSend? {
-        let frozen = newConversationCopies.freezeForSend(preferredCats: preferredCats, expectTo: expectTo)
+    func detachNewConversationEditor(sessionId: String) {
+        newConversationCopies.detachEditor(sessionId: sessionId)
         newConversationVersion += 1
-        return frozen
+    }
+
+    func beginNewConversationCreation(
+        editorSessionId: String,
+        preferredCats: [String],
+        expectTo: [String]?
+    ) -> NewConversationDraft.PendingCreation? {
+        let pending = newConversationCopies.beginCreation(
+            editorSessionId: editorSessionId,
+            preferredCats: preferredCats,
+            expectTo: expectTo
+        )
+        newConversationVersion += 1
+        return pending
     }
 
     @discardableResult
-    func restoreFailedNewConversationSend(_ frozen: NewConversationDraft.FrozenSend) -> Bool {
-        let saved = newConversationCopies.restoreFailedSend(frozen)
+    func markNewConversationFirstMessageEnqueued(
+        requestId: String,
+        conversationId: String
+    ) -> NewConversationDraft.PendingCreation? {
+        let updated = newConversationCopies.markFirstMessageEnqueued(
+            requestId: requestId,
+            conversationId: conversationId
+        )
+        newConversationVersion += 1
+        return updated
+    }
+
+    @discardableResult
+    func finishNewConversationCreation(requestId: String) -> Bool {
+        let saved = newConversationCopies.finishCreation(requestId: requestId)
         newConversationVersion += 1
         return saved
     }
 
-    func consumeNewConversationAfterCreate() -> (text: String, pictures: [OutgoingImage], files: [OutgoingFile]) {
-        let followUp = newConversationCopies.consumeAfterCreate()
+    @discardableResult
+    func restoreFailedNewConversationCreation(requestId: String) -> Bool {
+        let saved = newConversationCopies.restoreFailedCreation(requestId: requestId)
         newConversationVersion += 1
-        return followUp
+        return saved
     }
 
     // MARK: Lifecycle

@@ -39,7 +39,7 @@ public final class GatewayClient: @unchecked Sendable {
     private let streamSession: URLSession
     private let preferredBase = OSAllocatedUnfairLock<URL?>(initialState: nil)
     private let decoder = JSONDecoder()
-    private let encoder = JSONEncoder()
+    private let encoder = SendLimits.makeWireEncoder()
 
     public enum StreamItem: Hashable, Sendable {
         /// The gateway answered `200`; the stream is live.

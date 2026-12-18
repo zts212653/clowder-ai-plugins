@@ -16,24 +16,36 @@ public enum SendLimits {
     /// Maximum UTF-16 code units in `quote.text` (`SEND_QUOTE_MAX_CHARS` / host `CONTEXT_ATTACHMENT_QUOTE_MAX_LENGTH`).
     public static let maxQuoteUTF16Units = 20_000
 
+    /// Shared wire JSON encoder used by both `GatewayClient` and pre-send size validation.
+    /// Disables `/` escaping so base64 data (`A-Z`, `a-z`, `0-9`, `+`, `/`, `=`) encodes at exact 1:1 byte length
+    /// instead of expanding `/` into `\/` (which could nearly double binary payloads like white/high-byte images).
+    public static func makeWireEncoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        return encoder
+    }
+
     /// Exact base64 character count for `rawBytes` bytes.
     public static func base64EncodedLength(_ rawBytes: Int) -> Int {
         guard rawBytes > 0 else { return 0 }
         return ((rawBytes + 2) / 3) * 4
     }
 
-    /// Conservative upper-bound estimate of the JSON request body size (in bytes) for a send.
-    /// Keeps a 64 KiB margin below `maxRequestBodyBytes` for JSON escaping, metadata and headers.
+    /// Conservative upper-bound estimate of the JSON request body size (in bytes) when encoded with
+    /// `makeWireEncoder()` (where base64 never escapes `/` and non-base64 text expands at most 6x for `\uXXXX`).
     public static func estimatedEncodedRequestBytes(
         text: String,
         imageByteCounts: [Int],
         fileByteCounts: [Int],
         quote: OutgoingQuote? = nil
     ) -> Int {
-        var total = 2048 // clientId, draftRevision, expectTo, JSON keys
-        total += text.utf8.count * 2 // worst-case JSON escaping margin for short/long text
+        var total = 2048 // clientId, draftRevision, expectTo, retry:true, JSON keys
+        total += text.utf8.count * 6
         if let quote {
-            total += quote.text.utf8.count * 2 + quote.messageId.utf8.count + (quote.senderCatId?.utf8.count ?? 0) + 128
+            total += quote.text.utf8.count * 6
+                + quote.messageId.utf8.count * 6
+                + (quote.senderCatId?.utf8.count ?? 0) * 6
+                + 128
         }
         for n in imageByteCounts {
             total += base64EncodedLength(n) + 128
@@ -44,7 +56,103 @@ public enum SendLimits {
         return total
     }
 
-    /// True when the encoded JSON send request would exceed `maxRequestBodyBytes` (60 MiB).
+    /// Exact encoded JSON request byte count produced by `makeWireEncoder()` for `POST /v1/conversations/:id/messages`.
+    public static func encodedRequestBodyBytes(
+        text: String,
+        images: [OutgoingImage] = [],
+        files: [OutgoingFile] = [],
+        quote: OutgoingQuote? = nil,
+        draftRevision: Int? = nil,
+        expectTo: [String]? = nil,
+        retry: Bool = false
+    ) -> Int? {
+        let request = SendMessageRequest(
+            clientId: "00000000-0000-4000-8000-000000000000",
+            text: text,
+            draftRevision: draftRevision,
+            expectTo: expectTo,
+            retry: retry ? true : nil,
+            images: images.isEmpty ? nil : images,
+            files: files.isEmpty ? nil : files,
+            quote: quote
+        )
+        return try? makeWireEncoder().encode(request).count
+    }
+
+    /// Exact pre-enqueue check against `maxRequestBodyBytes` using the wire encoder for BOTH initial (`retry: false`)
+    /// and retry (`retry: true`) payloads. Returns `true` if either exceeds `maxRequestBodyBytes` or fails encoding.
+    public static func exactEncodedRequestExceedsLimit(
+        text: String,
+        images: [OutgoingImage] = [],
+        files: [OutgoingFile] = [],
+        quote: OutgoingQuote? = nil,
+        draftRevision: Int? = nil,
+        expectTo: [String]? = nil
+    ) -> Bool {
+        guard let initialBytes = encodedRequestBodyBytes(
+            text: text,
+            images: images,
+            files: files,
+            quote: quote,
+            draftRevision: draftRevision,
+            expectTo: expectTo,
+            retry: false
+        ), let retryBytes = encodedRequestBodyBytes(
+            text: text,
+            images: images,
+            files: files,
+            quote: quote,
+            draftRevision: draftRevision,
+            expectTo: expectTo,
+            retry: true
+        ) else {
+            return true
+        }
+        return max(initialBytes, retryBytes) > maxRequestBodyBytes
+    }
+
+    /// True when the encoded JSON send request (initial or retry) would exceed `maxRequestBodyBytes` (60 MiB).
+    /// Uses an O(1) mathematical lower/upper bound with `makeWireEncoder()` (zero base64 escaping) for instant UI
+    /// responsiveness, falling back to exact wire-encoder measurement whenever close to the 60 MiB ceiling.
+    public static func exceedsRequestBodyLimit(
+        text: String,
+        images: [OutgoingImage],
+        files: [OutgoingFile],
+        quote: OutgoingQuote? = nil,
+        draftRevision: Int? = nil,
+        expectTo: [String]? = nil
+    ) -> Bool {
+        let base64Sum = images.reduce(0) { $0 + base64EncodedLength($1.data.count) }
+            + files.reduce(0) { $0 + base64EncodedLength($1.data.count) }
+        if base64Sum > maxRequestBodyBytes { return true }
+
+        let fileMeta = files.reduce(0) { acc, f in
+            acc + f.name.utf8.count * 6 + (f.type?.utf8.count ?? 0) * 6 + 128
+        }
+        let imageMeta = images.reduce(0) { acc, img in
+            acc + img.type.utf8.count * 6 + 64
+        }
+        let expectMeta = (expectTo ?? []).reduce(0) { $0 + $1.utf8.count * 6 + 8 }
+        let upperBound = 2048
+            + text.utf8.count * 6
+            + (quote.map { $0.text.utf8.count * 6 + $0.messageId.utf8.count * 6 + ($0.senderCatId?.utf8.count ?? 0) * 6 + 128 } ?? 0)
+            + expectMeta
+            + base64Sum
+            + imageMeta
+            + fileMeta
+        if upperBound <= maxRequestBodyBytes { return false }
+
+        return exactEncodedRequestExceedsLimit(
+            text: text,
+            images: images,
+            files: files,
+            quote: quote,
+            draftRevision: draftRevision,
+            expectTo: expectTo
+        )
+    }
+
+    /// Byte-count-only estimate overload for callers without materialized attachment structs.
     public static func exceedsRequestBodyLimit(
         text: String,
         imageByteCounts: [Int],
