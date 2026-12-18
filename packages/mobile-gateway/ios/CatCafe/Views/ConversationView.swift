@@ -119,7 +119,10 @@ private struct ConversationScreen: View {
             store.willAppear()
             app.didOpen(store.id)
         }
-        .onDisappear { app.didClose(store.id) }
+        .onDisappear {
+            store.leftEnd()
+            app.didClose(store.id)
+        }
         // Read is what he has open in the foreground: this conversation on top with no sheet or dialog
         // over it and the app active. Scrolling up through older history still counts incoming messages
         // as read (unread watermark only; an unanswered @ still waits when he leaves). Coming back into
@@ -133,7 +136,7 @@ private struct ConversationScreen: View {
     /// The delivered messages to mark read while the owner is viewing this conversation in the foreground;
     /// nil when another screen, sheet, dialog or the background is in the way.
     private var readWhileViewing: [String]? {
-        guard !showChildren, !app.dialogShown, scenePhase == .active, app.frontConversationId == store.id else { return nil }
+        guard !showChildren, scenePhase == .active, app.isForegroundVisible(store.id) else { return nil }
         var ids = store.messageIds(inRows: visibleRows)
         if let latest = store.messages.last?.id, !ids.contains(latest) {
             ids.append(latest)

@@ -23,6 +23,8 @@ export interface SseHubOptions {
   readonly maxPendingBytes?: number;
   /** Which conversation a device has open (POST /v1/focus). */
   readonly focusOf: (deviceId: string) => string | null;
+  /** Called once when a device's last open stream closes on its own (disconnect, error, or stalled drop). */
+  readonly onLastStreamClosed?: (deviceId: string) => void;
 }
 
 function frame(id: number, event: string, data: string): string {
@@ -40,12 +42,14 @@ export class SseHub {
   readonly #clients = new Set<Client>();
   readonly #ping: NodeJS.Timeout;
   readonly #focusOf: (deviceId: string) => string | null;
+  readonly #onLastStreamClosed?: (deviceId: string) => void;
   readonly #maxPendingBytes: number;
 
   constructor(options: SseHubOptions) {
     this.#nextId = options.startId ?? Date.now() * 1000;
     this.#ringSize = options.ringSize ?? SSE_RING_SIZE;
     this.#focusOf = options.focusOf;
+    this.#onLastStreamClosed = options.onLastStreamClosed;
     this.#maxPendingBytes = options.maxPendingBytes ?? SSE_MAX_PENDING_BYTES;
     this.#ping = setInterval(() => this.#broadcastRaw(': ping\n\n'), options.pingMs ?? SSE_PING_MS);
     this.#ping.unref?.();
@@ -77,7 +81,7 @@ export class SseHub {
     res.write('retry: 3000\n\n');
     const client: Client = { deviceId, res };
     this.#clients.add(client);
-    const drop = () => this.#clients.delete(client);
+    const drop = () => this.#drop(client);
     res.on('close', drop);
     res.on('error', drop);
     if (lastEventId === undefined || lastEventId.trim() === '') return;
@@ -95,15 +99,26 @@ export class SseHub {
   closeDevice(deviceId: string): void {
     for (const client of [...this.#clients]) {
       if (client.deviceId !== deviceId) continue;
-      this.#clients.delete(client);
+      this.#drop(client, false);
       client.res.end();
     }
   }
 
   close(): void {
     clearInterval(this.#ping);
-    for (const client of this.#clients) client.res.end();
+    const clients = [...this.#clients];
     this.#clients.clear();
+    for (const client of clients) client.res.end();
+  }
+
+  #hasClient(deviceId: string): boolean {
+    for (const client of this.#clients) if (client.deviceId === deviceId) return true;
+    return false;
+  }
+
+  #drop(client: Client, notify = true): void {
+    if (!this.#clients.delete(client)) return;
+    if (notify && !this.#hasClient(client.deviceId)) this.#onLastStreamClosed?.(client.deviceId);
   }
 
   #deliver(client: Client, record: Record): void {
@@ -119,14 +134,14 @@ export class SseHub {
     try {
       client.res.write(text);
     } catch {
-      this.#clients.delete(client);
+      this.#drop(client);
       return;
     }
     // A phone whose Wi-Fi stalls keeps the socket open while nothing drains; every later event
     // would pile up in this shared worker. Past the limit, drop the stream: the phone reconnects
     // with Last-Event-ID and resumes from the ring (or gets reset).
     if (client.res.writableLength > this.#maxPendingBytes) {
-      this.#clients.delete(client);
+      this.#drop(client);
       client.res.destroy();
     }
   }

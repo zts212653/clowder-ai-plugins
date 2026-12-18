@@ -157,7 +157,14 @@ export class MobileGateway {
     this.#focus = focus;
     this.#phoneFocus = phoneFocus;
     const store = new GatewayStore(now, await nextRun(this.host.dataPath));
-    const hub = new SseHub({ focusOf: (deviceId) => focus.get(deviceId) ?? null });
+    const hub = new SseHub({
+      focusOf: (deviceId) => focus.get(deviceId) ?? null,
+      onLastStreamClosed: (deviceId) => {
+        const hadFocus = focus.delete(deviceId);
+        const hadPhoneFocus = phoneFocus.delete(deviceId);
+        if (hadFocus || hadPhoneFocus) this.#sync?.focusChanged();
+      },
+    });
     this.#hub = hub;
     let socket: UpstreamSocket | null = null;
     const upstream = new UpstreamClient({ baseUrl: this.options.upstreamBase ?? UPSTREAM_API_BASE });

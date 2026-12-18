@@ -201,6 +201,8 @@ export class Sync {
   async #readThreads(): Promise<void> {
     const { store, upstream, labels, log } = this.#o;
     const mark = store.threadsMark();
+    const beforePoll = new Map<string, Set<string>>();
+    for (const [id, list] of this.#unreadIds) beforePoll.set(id, new Set(list));
     const [threads] = await Promise.all([
       readThreads(upstream),
       // At backfill and on every poll: the labels named 「首页」 and 「指挥」 now (a rename moves the meaning).
@@ -208,6 +210,23 @@ export class Sync {
     ]);
     // Threads written while the list was in flight: the list may be older for them, so read each again.
     const again = store.setThreads(threads, mark);
+    for (const t of threads) {
+      const prior = beforePoll.get(t.id);
+      if (!prior) continue;
+      const current = this.#unreadIds.get(t.id);
+      if (!current) continue;
+      if (t.unreadCount === 0) {
+        const after = current.filter((id) => !prior.has(id));
+        if (after.length) this.#unreadIds.set(t.id, after);
+        else this.#unreadIds.delete(t.id);
+      } else if (typeof t.unreadCount === 'number' && current.length > t.unreadCount) {
+        const fresh = current.filter((id) => !prior.has(id));
+        const keptPrior = current.filter((id) => prior.has(id)).slice(-Math.max(0, t.unreadCount - fresh.length));
+        const merged = [...keptPrior, ...fresh];
+        if (merged.length) this.#unreadIds.set(t.id, merged);
+        else this.#unreadIds.delete(t.id);
+      }
+    }
     await Promise.all(again.map((id) => readThreadInto(store, upstream, id).catch((error) => log('warn', 'mobile gateway: thread read failed', { error: String(error) }))));
   }
 
@@ -253,6 +272,8 @@ export class Sync {
   readonly #reads = new Map<string, { queue: string[]; running: boolean }>();
   /** Per conversation: ids the host's read position has reached; asking for them again changes nothing. */
   readonly #readTaken = new Map<string, Set<string>>();
+  /** Per conversation: cat message ids locally counted as unread while unfocused, oldest first. */
+  readonly #unreadIds = new Map<string, string[]>();
   /** Per conversation: shown ids the host could not take as read yet, how many times each was asked again, and its next ask. */
   readonly #readNotYet = new Map<string, Map<string, { asked: number; timer?: ReturnType<typeof setTimeout> }>>();
 
@@ -302,13 +323,7 @@ export class Sync {
         );
         if (res?.advanced === true || res?.caughtUp === true) {
           this.#tookRead(threadId, messageId);
-          if (res.caughtUp === true) {
-            const thread = this.#o.store.threads.get(threadId);
-            if (thread && thread.unread > 0) {
-              thread.unread = 0;
-              this.changed();
-            }
-          }
+          this.#applyReadAck(threadId, messageId, res.caughtUp === true);
         } else this.#notYetRead(threadId, messageId);
         return;
       } catch (error) {
@@ -363,6 +378,38 @@ export class Sync {
     if (taken.size > READ_TAKEN_MAX) taken.delete(taken.values().next().value!);
   }
 
+  /**
+   * The host confirmed the owner's read cursor is at or beyond `messageId` (not necessarily the whole thread).
+   * Deduct only locally counted unread arrivals at or before `messageId`, keeping newer arrivals unread;
+   * clear remaining pre-existing unread only when `caughtUp` is true and no newer cat message is known.
+   */
+  #applyReadAck(threadId: string, messageId: string, caughtUp: boolean): void {
+    const store = this.#o.store;
+    const tracked = this.#unreadIds.get(threadId);
+    let coveredCount = 0;
+    let remainingCount = 0;
+    if (tracked && tracked.length > 0) {
+      const remaining: string[] = [];
+      for (const id of tracked) {
+        if (store.messageAtOrBefore(threadId, id, messageId)) coveredCount += 1;
+        else remaining.push(id);
+      }
+      remainingCount = remaining.length;
+      if (remaining.length) this.#unreadIds.set(threadId, remaining);
+      else this.#unreadIds.delete(threadId);
+    }
+    const thread = store.threads.get(threadId);
+    if (!thread || thread.unread <= 0) return;
+    let next = Math.max(remainingCount, thread.unread - coveredCount);
+    if (caughtUp && remainingCount === 0 && store.noNewerCatMessage(threadId, messageId)) {
+      next = 0;
+    }
+    if (next !== thread.unread) {
+      thread.unread = next;
+      this.changed();
+    }
+  }
+
   /** Publish newly final messages to the phone, and count them as unread when nobody has it open. */
   #announce(threadId: string, messages: readonly Message[]): void {
     const focusedNow = this.#o.focused().has(threadId);
@@ -375,9 +422,20 @@ export class Sync {
         const streams = this.#streams.get(threadId);
         replacesStreamId = streams?.get(message.author.catId) ?? null;
         streams?.delete(message.author.catId);
-        if (thread && !focusedNow) thread.unread++;
+        if (thread && !focusedNow) {
+          thread.unread++;
+          let list = this.#unreadIds.get(threadId);
+          if (!list) this.#unreadIds.set(threadId, (list = []));
+          if (!list.includes(message.id)) {
+            list.push(message.id);
+            if (list.length > READ_TAKEN_MAX) list.shift();
+          }
+        }
       }
-      if (message.author.kind === 'user' && thread) thread.unread = 0;
+      if (message.author.kind === 'user' && thread) {
+        thread.unread = 0;
+        this.#unreadIds.delete(threadId);
+      }
       // `message` goes out for the open conversation and, always, for the home rows (stars not folded).
       if (focusedNow || homeRow) this.#o.hub.publish('message', { conversationId: threadId, message, replacesStreamId, phoneFocused });
     }
@@ -393,6 +451,7 @@ export class Sync {
    * phone's pending bubble; a read that fails is made good by the next sync, which publishes it the same way.
    */
   ownerSent(threadId: string, messageId: string, clientId: string, text: string, at: number, pictures = false): void {
+    this.#unreadIds.delete(threadId);
     this.#o.store.noteOwnerSent(threadId, messageId, at, pictures);
     if (pictures) this.#messages.read(threadId, [messageId]);
     else this.#echo(threadId, messageId, clientId, text, at);

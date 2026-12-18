@@ -236,6 +236,7 @@ final class ConversationStore {
     /// exist there). A picture still being prepared is his: once ready it goes back to this conversation in this
     /// folder (`AppModel.pictureReadyAfterLetGo`), never into another pairing's.
     func letGo() -> UnsentCopies<PendingMessage>? {
+        leftEnd()
         saveAll()
         let last = copies
         app = nil
@@ -835,7 +836,13 @@ final class ConversationStore {
         merge([event.message])
         reconcilePending()
         version += 1
-        if isViewing { showed([event.message.id]) }
+        if isViewing {
+            if app?.isForegroundVisible(id) == true {
+                showed([event.message.id])
+            } else {
+                leftEnd()
+            }
+        }
     }
 
     // MARK: Focus target

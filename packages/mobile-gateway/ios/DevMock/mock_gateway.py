@@ -318,6 +318,7 @@ class State:
         self.home_version = 0
         self.snooze_fail_once = False     # dev: the next Not now answers 503
         self.dismiss_fail_ms = None       # dev: the next 忽略 answers 503 after this long
+        self.focus_fail_delay_ms = None   # dev: the next POST /v1/focus answers 503 after this long
         self.verdict_fail_once = False    # dev: the next correction answers 503
         self.preview_delay_ms = 0         # dev: routing previews answer this late
         self.reroute_once = False         # dev: the next expectTo check finds other cats
@@ -950,6 +951,9 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["dev", "dismiss-fail"]:
             STATE.dismiss_fail_ms = int(body.get("ms", 0))
             return self.send_json(200, {})
+        if parts == ["dev", "focus-fail-delay"]:
+            STATE.focus_fail_delay_ms = int(body.get("ms", 0))
+            return self.send_json(200, {})
         if parts == ["dev", "restart"]:
             STATE.restart(set(body.get("putOff", [])), bool(body.get("push")))
             return self.send_json(200, {})
@@ -965,6 +969,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():
             return
         if parts == ["v1", "focus"]:
+            if STATE.focus_fail_delay_ms is not None:
+                delay, STATE.focus_fail_delay_ms = STATE.focus_fail_delay_ms, None
+                time.sleep(delay / 1000)
+                return self.error(503, "upstream_unavailable", "Cat Café is not reachable on this Mac right now")
             STATE.focus = body.get("conversationId")
             return self.send_json(200, {})
         if parts == ["v1", "stale", "dismiss"]:

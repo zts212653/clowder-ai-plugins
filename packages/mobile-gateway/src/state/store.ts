@@ -47,7 +47,9 @@ export class GatewayStore {
   /** Pins and unpins the host accepted, standing until the store knows the conversation after them (pin-states.ts). */
   readonly pinOverrides = new PinStates(() => this.#notify());
   readonly #stats = new Map<string, ThreadStats>();
-  readonly #seen = new Map<string, Map<string, number>>();
+  readonly #seen = new Map<string, Map<string, { at: number; seq: number }>>();
+  readonly #lastCat = new Map<string, { at: number; seq: number }>();
+  #seenSeq = 0;
   /** Owner sends with pictures, not echoed (`threadId\nmessageId`), oldest first: their host form is still to come. */
   readonly #awaitingPictures = new Set<string>();
   /** Counts thread writes (anything taken in for a thread); per thread, the count when it was last written. */
@@ -195,6 +197,7 @@ export class GatewayStore {
     if (this.#newer(id, readMark)) return false;
     this.#written(id);
     this.threads.delete(id);
+    this.#lastCat.delete(id);
     this.pinOverrides.drop(id);
     this.#notify();
     return true;
@@ -217,8 +220,27 @@ export class GatewayStore {
 
   /** Message cursor (`timestamp:id`) for paging older history from a message id we returned. */
   cursorOf(threadId: string, messageId: string): string | null {
-    const at = this.#seen.get(threadId)?.get(messageId);
-    return at === undefined ? null : `${at}:${messageId}`;
+    const entry = this.#seen.get(threadId)?.get(messageId);
+    return entry === undefined ? null : `${entry.at}:${messageId}`;
+  }
+
+  /** True when `a` is known to be at or before `b` in this thread's timeline order (conservative: false when unknown). */
+  messageAtOrBefore(threadId: string, a: string, b: string): boolean {
+    if (a === b) return true;
+    const seen = this.#seen.get(threadId);
+    const pa = seen?.get(a);
+    const pb = seen?.get(b);
+    if (!pa || !pb) return false;
+    return pa.at < pb.at || (pa.at === pb.at && pa.seq <= pb.seq);
+  }
+
+  /** True when `messageId` is known and no cat message known to the gateway comes after it in this thread. */
+  noNewerCatMessage(threadId: string, messageId: string): boolean {
+    const pm = this.#seen.get(threadId)?.get(messageId);
+    if (!pm) return false;
+    const lastCat = this.#lastCat.get(threadId);
+    if (!lastCat) return true;
+    return lastCat.at < pm.at || (lastCat.at === pm.at && lastCat.seq <= pm.seq);
   }
 
   #statsOf(threadId: string): ThreadStats {
@@ -253,7 +275,8 @@ export class GatewayStore {
         }
         continue;
       }
-      seen.set(m.id, m.timelineOrderAt ?? m.timestamp);
+      const pos = { at: m.timelineOrderAt ?? m.timestamp, seq: ++this.#seenSeq };
+      seen.set(m.id, pos);
       const cls = classifyMessage(m);
       const stats = this.#statsOf(threadId);
       if (cls === 'owner') {
@@ -261,6 +284,10 @@ export class GatewayStore {
         stats.ownerLastAt = Math.max(stats.ownerLastAt ?? 0, m.timestamp);
         if (!stats.last || m.timestamp >= stats.last.at) stats.last = { kind: 'owner', at: m.timestamp, catId: null };
       } else if (cls === 'cat') {
+        const prevCat = this.#lastCat.get(threadId);
+        if (!prevCat || pos.at > prevCat.at || (pos.at === prevCat.at && pos.seq > prevCat.seq)) {
+          this.#lastCat.set(threadId, pos);
+        }
         const catId = catIdOf(m);
         if (catId) {
           const list = stats.cats.get(catId) ?? [];
@@ -273,7 +300,7 @@ export class GatewayStore {
       if (mapped) fresh.push(mapped);
     }
     if (seen.size > SEEN_PER_THREAD) {
-      const drop = [...seen.entries()].sort((a, b) => a[1] - b[1]).slice(0, seen.size - SEEN_PER_THREAD);
+      const drop = [...seen.entries()].sort((a, b) => a[1].at - b[1].at || a[1].seq - b[1].seq).slice(0, seen.size - SEEN_PER_THREAD);
       for (const [id] of drop) seen.delete(id);
     }
     return fresh;

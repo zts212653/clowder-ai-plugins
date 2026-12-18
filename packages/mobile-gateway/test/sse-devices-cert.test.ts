@@ -111,6 +111,45 @@ test('a stalled stream is dropped past its unsent-bytes limit and the phone resu
   h.close();
 });
 
+test('onLastStreamClosed fires once only when a device has no remaining streams, not on overlap or closeDevice', () => {
+  const closed: string[] = [];
+  const h = new SseHub({
+    startId: 100,
+    pingMs: 60_000,
+    maxPendingBytes: 200,
+    focusOf: () => null,
+    onLastStreamClosed: (deviceId) => closed.push(deviceId),
+  });
+  const s1 = new FakeResponse();
+  const s2 = new FakeResponse();
+  h.attach(s1 as never, 'phone', undefined);
+  h.attach(s2 as never, 'phone', undefined);
+  s1.emit('close');
+  s1.emit('error');
+  assert.deepEqual(closed, [], 's2 is still open');
+  s2.emit('close');
+  s2.emit('close');
+  assert.deepEqual(closed, ['phone'], 'fired once when last stream closed');
+
+  // Stalled drop with no other stream fires once; with an overlapping stream does not.
+  const stalled1 = new StalledResponse();
+  const healthy = new FakeResponse();
+  h.attach(stalled1 as never, 'phone', undefined);
+  h.attach(healthy as never, 'phone', undefined);
+  for (let n = 0; n < 6; n += 1) h.publish('status', { n, pad: 'x'.repeat(40) });
+  assert.equal(stalled1.destroyed, true);
+  assert.deepEqual(closed, ['phone'], 'healthy overlapping stream keeps device alive');
+  healthy.emit('close');
+  assert.deepEqual(closed, ['phone', 'phone']);
+
+  // closeDevice (used during device revocation) does not invoke onLastStreamClosed.
+  const revoked = new FakeResponse();
+  h.attach(revoked as never, 'revoked_dev', undefined);
+  h.closeDevice('revoked_dev');
+  assert.deepEqual(closed, ['phone', 'phone']);
+  h.close();
+});
+
 test('pairing codes work once and expire after five minutes; only key hashes are stored', async () => {
   let now = 1_000_000;
   const storage = memoryStorage();
