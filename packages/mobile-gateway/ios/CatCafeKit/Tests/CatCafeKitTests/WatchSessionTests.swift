@@ -18,6 +18,7 @@ final class WatchSessionTests: XCTestCase {
     private var made: [FakeGateway] = []
     /// How the next gateway made for a key behaves, by that key.
     private var plans: [String: FakeGateway.Plan] = [:]
+    private var haptics: [WatchHaptic] = []
 
     override func setUp() async throws {
         suite = "WatchSessionTests.\(UUID().uuidString)"
@@ -26,6 +27,7 @@ final class WatchSessionTests: XCTestCase {
         link = PhoneLink()
         made = []
         plans = [:]
+        haptics = []
     }
 
     override func tearDown() async throws {
@@ -33,11 +35,13 @@ final class WatchSessionTests: XCTestCase {
     }
 
     private func session() -> WatchSession {
-        WatchSession(keys: keys, keyLink: link, defaults: defaults) { [unowned self] gateway, key in
+        WatchSession(keys: keys, keyLink: link, defaults: defaults, gateway: { [unowned self] gateway, key in
             let fake = FakeGateway(source: gateway.endpoint.fingerprint, key: key, plan: plans[key] ?? .init())
             made.append(fake)
             return fake
-        }
+        }, haptic: { [unowned self] tap in
+            haptics.append(tap)
+        })
     }
 
     private func hand(_ session: WatchSession, mac: String, device: String) {
@@ -364,6 +368,58 @@ final class WatchSessionTests: XCTestCase {
         XCTAssertEqual(relaunched.sent[room]?.state, .unconfirmed)
         XCTAssertEqual(relaunched.pendingWords.map(\.text), ["said before the app quit"])
     }
+
+    // MARK: Phone focus haptic suppression
+
+    func testReplyEventDoesNotTapWristWhenPhoneHasTheConversationOpen() async throws {
+        let watch = session()
+        hand(watch, mac: macA, device: "watch1")
+        await until("events open") { made[0].streamCount == 1 }
+        watch.send("在手表问一句", to: room)
+        await until("sent") { watch.sent[room]?.state == .sent }
+        haptics.removeAll()
+
+        let echo = Message(id: "msg_demo_1", clientId: watch.sent[room]?.clientId, conversationId: room, author: .owner, text: "在手表问一句", at: 100)
+        try made[0].push("message", MessageEvent(conversationId: room, message: echo, phoneFocused: true))
+        let reply = Message(id: "msg_demo_2", conversationId: room, author: Author(kind: .cat, catId: "cat_demo"), text: "好的", at: 200)
+        try made[0].push("message", MessageEvent(conversationId: room, message: reply, phoneFocused: true))
+        await until("reply recorded") { watch.sent[room]?.state == .replied(reply) }
+
+        XCTAssertEqual(watch.latest[room]?.id, "msg_demo_2")
+        XCTAssertFalse(haptics.contains(.notification), "phone is viewing this conversation: watch should not tap")
+
+        // Another conversation where the phone is not viewing it still taps on reply.
+        let other = "thread_demo_other"
+        watch.send("另一条", to: other)
+        await until("other sent") { watch.sent[other]?.state == .sent }
+        haptics.removeAll()
+
+        let otherEcho = Message(id: "msg_demo_3", clientId: watch.sent[other]?.clientId, conversationId: other, author: .owner, text: "另一条", at: 300)
+        try made[0].push("message", MessageEvent(conversationId: other, message: otherEcho, phoneFocused: false))
+        let otherReply = Message(id: "msg_demo_4", conversationId: other, author: Author(kind: .cat, catId: "cat_demo"), text: "收到", at: 400)
+        try made[0].push("message", MessageEvent(conversationId: other, message: otherReply, phoneFocused: false))
+        await until("other replied") { watch.sent[other]?.state == .replied(otherReply) }
+        XCTAssertTrue(haptics.contains(.notification), "phone is not viewing this conversation: watch taps")
+    }
+
+    func testConversationLoadDoesNotTapWristWhenPhoneHasTheConversationOpen() async throws {
+        let reply = catWords("msg_demo_reply", at: 200)
+        plans["key-watch1"] = .init(messages: [reply], phoneFocused: true)
+        let watch = session()
+        hand(watch, mac: macA, device: "watch1")
+        watch.send("在手表说的话", to: room)
+        await until("sent") { watch.sent[room]?.state == .sent }
+        // Advance sent line past echo so `load` sees the cat reply as answering it.
+        var line = try XCTUnwrap(watch.sent[room])
+        _ = line.take(Message(id: "msg_demo_echo", clientId: line.clientId, conversationId: room, author: .owner, text: "在手表说的话", at: 100))
+        watch.put(line)
+        haptics.removeAll()
+
+        watch.open(room)
+        await until("replied via load") { watch.sent[room]?.state == .replied(reply) }
+        XCTAssertEqual(watch.latest[room]?.id, "msg_demo_reply")
+        XCTAssertFalse(haptics.contains(.notification), "phone is viewing this conversation on load: watch should not tap")
+    }
 }
 
 // MARK: Stand-ins
@@ -413,6 +469,7 @@ actor FakeGateway: WatchGateway {
         /// What a conversation read answers.
         var messages: [Message] = []
         var status = ConversationStatus(kind: .idle, text: "")
+        var phoneFocused = false
     }
 
     let source: String
@@ -480,7 +537,7 @@ actor FakeGateway: WatchGateway {
         }
         let conversation = Conversation(id: id, title: id, cat: nil, status: plan.status)
         return ConversationDetail(conversation: conversation, children: ChildrenSummary(total: 0, running: 0), hasMore: false,
-                                  messages: plan.messages)
+                                  messages: plan.messages, phoneFocused: plan.phoneFocused)
     }
 
     func preview(_ id: String, text: String) async throws -> RoutingPreview {

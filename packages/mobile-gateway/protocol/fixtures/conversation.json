@@ -162,5 +162,6 @@
   "draft": {
     "text": "",
     "revision": 0
-  }
+  },
+  "phoneFocused": false
 }

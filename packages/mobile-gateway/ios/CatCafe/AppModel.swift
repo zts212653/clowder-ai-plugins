@@ -67,8 +67,31 @@ final class AppModel {
     /// The conversation on top of the navigation stack (the one on screen), observed by its view.
     private(set) var frontConversationId: String?
     /// An app-wide dialog is over whatever is on screen (the relink offer), so a conversation under it is not being looked at.
-    var dialogShown = false
+    var dialogShown = false {
+        didSet {
+            if dialogShown {
+                for store in stores.values { store.leftEnd() }
+            }
+        }
+    }
+    private(set) var isActive = true
     @ObservationIgnored private var focusedConversationId: String?
+    @ObservationIgnored private lazy var focusSync = FocusSync(
+        send: { [weak self] target in
+            guard let self, let client = self.client else { throw GatewayError.notPaired }
+            try await client.focus(target)
+        },
+        onError: { [weak self] error in
+            self?.handle(error)
+        },
+        shouldRetry: { [weak self] in
+            self?.isActive == true && self?.client != nil
+        },
+        onIdle: { [weak self] in
+            self?.endBackgroundFocusTask()
+        }
+    )
+    @ObservationIgnored private var backgroundFocusTask: UIBackgroundTaskIdentifier = .invalid
     @ObservationIgnored private var waker: Waker?
     /// Which home to show while Not now requests and home reads cross (CatCafeKit `HomeLedger`).
     @ObservationIgnored private var ledger = HomeLedger()
@@ -124,6 +147,7 @@ final class AppModel {
         let gateway = PairedGateway(endpoint: link.endpoint, deviceId: response.deviceId, ownerName: response.ownerName, pairedAt: Date().epochMs)
         try pairingStore.save(gateway, deviceKey: response.deviceKey)
         dropStores()
+        focusSync.reset()
         disk = folder
         refreshEarlier()
         home = nil
@@ -190,6 +214,10 @@ final class AppModel {
         client = nil
         paired = nil
         lastEventId = nil
+        openScreens = []
+        frontConversationId = nil
+        focusedConversationId = nil
+        focusSync.reset()
         path = []
         connection = .connecting
         phase = .pairing(notice: notice)
@@ -230,20 +258,26 @@ final class AppModel {
 
     /// Called when the app becomes active and after pairing. Safe to call repeatedly.
     func start() {
+        isActive = true
+        endBackgroundFocusTask()
         // Conversations let go before all they held was on disk: written now if the phone can (into another
         // pairing's folder, too: 「全部」 lists what is there now).
         held.retry()
         refreshEarlier()
         guard client != nil else { return }
         watchLink.offer()
+        updateFocus()
         Task { await refreshHome() }
         if eventTask == nil { startEvents() }
     }
 
     func enterBackground() {
+        isActive = false
+        for store in stores.values { store.leftEnd() }
         eventTask?.cancel()
         eventTask = nil
         connection = .connecting
+        updateFocus(inBackground: true)
     }
 
     func retryNow() {
@@ -570,30 +604,48 @@ final class AppModel {
         }.first
     }
 
+    /// Whether `conversationId` is the screen on top with the app active and no app-wide dialog over it.
+    func isForegroundVisible(_ conversationId: String) -> Bool {
+        isActive && !dialogShown && frontConversationId == conversationId
+    }
+
     func didOpen(_ id: String) {
+        if let previous = openScreens.last, previous != id {
+            stores[previous]?.leftEnd()
+        }
         openScreens.append(id)
         updateFocus()
     }
 
     func didClose(_ id: String) {
         if let index = openScreens.lastIndex(of: id) { openScreens.remove(at: index) }
+        if openScreens.last != id { stores[id]?.leftEnd() }
         updateFocus()
     }
 
-    private func updateFocus() {
-        let next = openScreens.last
-        if frontConversationId != next { frontConversationId = next }
-        guard next != focusedConversationId else { return }
+    private func updateFocus(inBackground: Bool = false) {
+        let top = openScreens.last
+        if frontConversationId != top { frontConversationId = top }
+        let next = isActive ? top : nil
         focusedConversationId = next
-        sendFocus()
+        guard client != nil else { return }
+        if focusSync.set(next), inBackground {
+            beginBackgroundFocusTask()
+        }
     }
 
-    private func sendFocus() {
-        guard let client else { return }
-        let id = focusedConversationId
-        Task {
-            do { try await client.focus(id) } catch where isCurrent(client) { handle(error) } catch {}
+    private func beginBackgroundFocusTask() {
+        endBackgroundFocusTask()
+        backgroundFocusTask = UIApplication.shared.beginBackgroundTask(withName: "ClearFocus") { [weak self] in
+            Task { @MainActor in self?.endBackgroundFocusTask() }
         }
+    }
+
+    private func endBackgroundFocusTask() {
+        guard backgroundFocusTask != .invalid else { return }
+        let id = backgroundFocusTask
+        backgroundFocusTask = .invalid
+        UIApplication.shared.endBackgroundTask(id)
     }
 
     /// The home composer sends to `composeTarget` (the lead conversation the owner spoke in
@@ -634,7 +686,7 @@ final class AppModel {
                         let wasOffline = connection.isOffline
                         connection = .online
                         backoff = 1
-                        sendFocus()
+                        focusSync.resend()
                         if wasOffline { Task { await refreshAfterReconnect() } }
                     case .event(let event):
                         if let id = event.id { lastEventId = id }

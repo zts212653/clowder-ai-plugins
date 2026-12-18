@@ -35,6 +35,8 @@ export interface RouteServices {
   readonly devices: DeviceRegistry;
   /** deviceId → the conversation that device has open. */
   readonly focus: Map<string, string | null>;
+  /** iPhone deviceId → the conversation that phone has open in the foreground. */
+  readonly phoneFocus?: Map<string, string | null>;
   readonly ownerName: () => Promise<string>;
   readonly webBase: string;
   /** Makes the small PNG the phone gets for a cat avatar. */
@@ -444,6 +446,7 @@ export function createRoutes(s: RouteServices) {
     const [page, draft] = await Promise.all([history(threadId, CONVERSATION_PAGE), draftOf(threadId)]);
     const presenter = s.sync.presenter();
     const children = presenter.children(threadId);
+    const phoneFocused = [...(s.phoneFocus?.values() ?? [])].includes(threadId);
     sendJson(res, 200, {
       conversation: presenter.conversation(threadId),
       children: { total: children.total, running: children.running },
@@ -451,6 +454,7 @@ export function createRoutes(s: RouteServices) {
       messages: page.messages,
       processView: processViewOf(s.store.threads.get(threadId)?.bubbleCli),
       draft,
+      phoneFocused,
     });
   }
 
@@ -544,6 +548,7 @@ export function createRoutes(s: RouteServices) {
       // The body was read after the key check: a revoke may have landed meanwhile.
       requireNotRevoked(device);
       s.focus.set(device.deviceId, conversationId);
+      if (device.platform === 'ios') s.phoneFocus?.set(device.deviceId, conversationId);
       s.sync.focusChanged();
       return sendJson(res, 200, {});
     }

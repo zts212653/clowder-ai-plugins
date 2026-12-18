@@ -119,19 +119,29 @@ private struct ConversationScreen: View {
             store.willAppear()
             app.didOpen(store.id)
         }
-        .onDisappear { app.didClose(store.id) }
-        // Read is what he was shown at the end: the delivered messages on screen, this conversation on top with
-        // no sheet or dialog over it, the app in front. Coming back to the end starts a new visit, which says what is on screen again.
-        .onChange(of: shownAtEnd, initial: true) { _, shown in
+        .onDisappear {
+            store.leftEnd()
+            app.didClose(store.id)
+        }
+        // Read is what he has open in the foreground: this conversation on top with no sheet or dialog
+        // over it and the app active. Scrolling up through older history still counts incoming messages
+        // as read (unread watermark only; an unanswered @ still waits when he leaves). Coming back into
+        // view starts a new visit, which says what is shown again.
+        .onChange(of: readWhileViewing, initial: true) { _, shown in
             if let shown { store.showed(shown) } else { store.leftEnd() }
         }
         .animation(.easeOut(duration: 0.2), value: app.connection)
     }
 
-    /// The delivered messages on screen while the owner sees the end; nil while he does not.
-    private var shownAtEnd: [String]? {
-        guard atBottom, !showChildren, !app.dialogShown, scenePhase == .active, app.frontConversationId == store.id else { return nil }
-        return store.messageIds(inRows: visibleRows)
+    /// The delivered messages to mark read while the owner is viewing this conversation in the foreground;
+    /// nil when another screen, sheet, dialog or the background is in the way.
+    private var readWhileViewing: [String]? {
+        guard !showChildren, scenePhase == .active, app.isForegroundVisible(store.id) else { return nil }
+        var ids = store.messageIds(inRows: visibleRows)
+        if let latest = store.messages.last?.id, !ids.contains(latest) {
+            ids.append(latest)
+        }
+        return ids
     }
 
     private func pushAfterSheet() {

@@ -24,18 +24,21 @@ async function paired(world = state()) {
 const unreadOf = async (g: { port: number; key: string }, id: string) =>
   (await call(g.port, 'GET', '/v1/home', { key: g.key })).body.stars.find((s: any) => s.id === id).unread as number;
 
-test('a phone in the background, its conversation still focused: what arrives is not read', async (t) => {
-  const g = await paired();
+test('a phone whose event stream closed in the background: focus is released and what arrives is not read', async (t) => {
+  const world = state();
+  const star = world.constellation.stars.find((s: any) => s.threadId === LEARN);
+  Object.assign(star, { onHome: true, homeOrder: 1, unread: false });
+  const g = await paired(world);
   t.after(g.close);
   await call(g.port, 'GET', '/v1/home', { key: g.key });
-  await call(g.port, 'POST', '/v1/focus', { key: g.key, body: { conversationId: PLAIN } });
-  await until(async () => (await g.upstream.roomSize(`thread:${PLAIN}`)) > 0);
+  await call(g.port, 'POST', '/v1/focus', { key: g.key, body: { conversationId: LEARN } });
+  await until(async () => (await g.upstream.roomSize(`thread:${LEARN}`)) > 0);
   const stream = events(g.port, g.key);
   await new Promise((r) => setTimeout(r, 120));
-  stream.close(); // the app went to the background: its event stream closed, its focus stays
-  const unseen = msg(PLAIN, 'opus55', Date.now(), { content: '示例：手机在后台时到达' });
-  g.upstream.state.messages.get(PLAIN)!.push(unseen);
-  g.upstream.io.to(`thread:${PLAIN}`).emit('thread_message_appended', { threadId: PLAIN, messageId: unseen.id });
+  stream.close(); // the app went to the background or disconnected: its event stream closed, releasing focus
+  const unseen = msg(LEARN, 'opus55', Date.now(), { content: '示例：手机在后台时到达' });
+  g.upstream.state.messages.get(LEARN)!.push(unseen);
+  g.upstream.io.to(`thread:${LEARN}`).emit('thread_message_appended', { threadId: LEARN, messageId: unseen.id });
   await until(() => g.upstream.messageReads.some((r: any) => r.messageIds?.includes(unseen.id)));
   await new Promise((r) => setTimeout(r, 400));
   assert.equal(g.upstream.readAcks.length, 0);
@@ -249,4 +252,190 @@ test('pinned since the host last ranked home: a home row at once, after the rank
   assert.deepEqual([pinned.homePinned, pinned.folded], [true, false]);
   const rows = stars.filter((s) => !s.folded).map((s) => s.id);
   assert.equal(rows.at(-1), QUIET, `ranked rows keep their order, the unranked pin follows them: ${rows.join(', ')}`);
+});
+
+test('phone clears focus in background: new messages count unread in all list, and caughtUp read clears it', async (t) => {
+  const g = await paired();
+  t.after(g.close);
+  await call(g.port, 'GET', '/v1/home', { key: g.key });
+  const allUnread = async () =>
+    ((await call(g.port, 'GET', '/v1/conversations?scope=all', { key: g.key })).body.conversations as any[]).find((c) => c.id === PLAIN)?.unread as number;
+
+  // Phone opens PLAIN in foreground: arriving reply does not bump local unread.
+  assert.equal((await call(g.port, 'POST', '/v1/focus', { key: g.key, body: { conversationId: PLAIN } })).status, 200);
+  await until(async () => (await g.upstream.roomSize(`thread:${PLAIN}`)) > 0);
+  const inFront = msg(PLAIN, 'opus55', Date.now(), { content: '示例：前台打开时到达' });
+  g.upstream.state.messages.get(PLAIN)!.push(inFront);
+  g.upstream.io.to(`thread:${PLAIN}`).emit('thread_message_appended', { threadId: PLAIN, messageId: inFront.id });
+  await until(() => g.upstream.messageReads.some((r: any) => r.messageIds?.includes(inFront.id)));
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(await allUnread(), 0);
+
+  // Phone enters background and clears focus; watch keeps room subscribed so new message is received.
+  const watch = await call(g.port, 'POST', '/v1/devices/watch', { key: g.key, body: { deviceName: '示例 Apple Watch' } });
+  assert.equal(watch.status, 200);
+  assert.equal((await call(g.port, 'POST', '/v1/focus', { key: g.key, body: { conversationId: null } })).status, 200);
+  // Make sure PLAIN is still watched as a home row or active thread so message arrives while phone focus is null.
+  const star = g.upstream.state.constellation.stars.find((s: any) => s.threadId === LEARN);
+  Object.assign(star, { onHome: true, homeOrder: 1 });
+  await until(async () => (await g.upstream.roomSize(`thread:${LEARN}`)) > 0);
+  const allUnreadLearn = async () =>
+    ((await call(g.port, 'GET', '/v1/conversations?scope=all', { key: g.key })).body.conversations as any[]).find((c) => c.id === LEARN)?.unread as number;
+  assert.equal(await allUnreadLearn(), 0);
+
+  const bgMsg = msg(LEARN, 'opus55', Date.now() + 1000, { content: '示例：切后台后到达' });
+  g.upstream.state.messages.get(LEARN)!.push(bgMsg);
+  g.upstream.io.to(`thread:${LEARN}`).emit('thread_message_appended', { threadId: LEARN, messageId: bgMsg.id });
+  await until(async () => (await allUnreadLearn()) === 1, 3000);
+
+  // Phone returns to foreground and reports the message read (host answers caughtUp: true): all-list unread clears.
+  assert.equal((await call(g.port, 'POST', `/v1/conversations/${LEARN}/read`, { key: g.key, body: { seen: [bgMsg.id] } })).status, 202);
+  await until(async () => (await allUnreadLearn()) === 0, 3000);
+});
+
+test('phoneFocused reflects only iPhone foreground focus on conversation detail and message events', async (t) => {
+  const g = await paired();
+  t.after(g.close);
+  await call(g.port, 'GET', '/v1/home', { key: g.key });
+  const watchRes = await call(g.port, 'POST', '/v1/devices/watch', { key: g.key, body: { deviceName: '示例 Apple Watch' } });
+  assert.equal(watchRes.status, 200);
+  const watchKey: string = watchRes.body.deviceKey;
+
+  // Only the watch has PLAIN open (phone is not viewing it): phoneFocused must be false.
+  assert.equal((await call(g.port, 'POST', '/v1/focus', { key: watchKey, body: { conversationId: PLAIN } })).status, 200);
+  await until(async () => (await g.upstream.roomSize(`thread:${PLAIN}`)) > 0);
+  const watchStream = events(g.port, watchKey);
+  t.after(() => watchStream.close());
+  await new Promise((r) => setTimeout(r, 100));
+
+  const detailWatchOnly = await call(g.port, 'GET', `/v1/conversations/${PLAIN}`, { key: watchKey });
+  assert.equal(detailWatchOnly.status, 200);
+  assert.equal(detailWatchOnly.body.phoneFocused, false);
+
+  const first = msg(PLAIN, 'opus55', Date.now(), { content: '示例：只有手表开着时的回复' });
+  g.upstream.state.messages.get(PLAIN)!.push(first);
+  g.upstream.io.to(`thread:${PLAIN}`).emit('thread_message_appended', { threadId: PLAIN, messageId: first.id });
+  const firstEvent = await watchStream.waitFor((e) => e.event === 'message' && e.data?.message?.id === first.id, 3000);
+  assert.equal(firstEvent.data.phoneFocused, false);
+
+  // Phone opens PLAIN in foreground: both detail and live message event report phoneFocused: true.
+  assert.equal((await call(g.port, 'POST', '/v1/focus', { key: g.key, body: { conversationId: PLAIN } })).status, 200);
+  const detailPhoneOpen = await call(g.port, 'GET', `/v1/conversations/${PLAIN}`, { key: watchKey });
+  assert.equal(detailPhoneOpen.body.phoneFocused, true);
+
+  const second = msg(PLAIN, 'opus55', Date.now() + 1000, { content: '示例：手机正开着时的回复' });
+  g.upstream.state.messages.get(PLAIN)!.push(second);
+  g.upstream.io.to(`thread:${PLAIN}`).emit('thread_message_appended', { threadId: PLAIN, messageId: second.id });
+  const secondEvent = await watchStream.waitFor((e) => e.event === 'message' && e.data?.message?.id === second.id, 3000);
+  assert.equal(secondEvent.data.phoneFocused, true);
+
+  // Phone goes to background (clears focus): phoneFocused flips back to false even while watch still has PLAIN open.
+  assert.equal((await call(g.port, 'POST', '/v1/focus', { key: g.key, body: { conversationId: null } })).status, 200);
+  const detailPhoneBg = await call(g.port, 'GET', `/v1/conversations/${PLAIN}`, { key: watchKey });
+  assert.equal(detailPhoneBg.body.phoneFocused, false);
+
+  const third = msg(PLAIN, 'opus55', Date.now() + 2000, { content: '示例：手机进后台后的回复' });
+  g.upstream.state.messages.get(PLAIN)!.push(third);
+  g.upstream.io.to(`thread:${PLAIN}`).emit('thread_message_appended', { threadId: PLAIN, messageId: third.id });
+  const thirdEvent = await watchStream.waitFor((e) => e.event === 'message' && e.data?.message?.id === third.id, 3000);
+  assert.equal(thirdEvent.data.phoneFocused, false);
+});
+
+test('stale read ack for A does not wipe unread count of newer message B; partial reads deduct only covered messages', async (t) => {
+  const world = state();
+  const star = world.constellation.stars.find((s: any) => s.threadId === LEARN);
+  Object.assign(star, { onHome: true, homeOrder: 1, unread: false });
+  const g = await paired(world);
+  t.after(g.close);
+  await call(g.port, 'GET', '/v1/home', { key: g.key });
+  await until(async () => (await g.upstream.roomSize(`thread:${LEARN}`)) > 0);
+  const allUnread = async () =>
+    ((await call(g.port, 'GET', '/v1/conversations?scope=all', { key: g.key })).body.conversations as any[]).find((c) => c.id === LEARN)?.unread as number;
+
+  // Phone opens LEARN in foreground and receives A (read ack for A is held in flight).
+  assert.equal((await call(g.port, 'POST', '/v1/focus', { key: g.key, body: { conversationId: LEARN } })).status, 200);
+  const now = Date.now();
+  const msgA = msg(LEARN, 'opus55', now, { content: '示例：正在看时到达的 A' });
+  g.upstream.state.messages.get(LEARN)!.push(msgA);
+  g.upstream.io.to(`thread:${LEARN}`).emit('thread_message_appended', { threadId: LEARN, messageId: msgA.id });
+  await until(() => g.upstream.messageReads.some((r: any) => r.messageIds?.includes(msgA.id)));
+  assert.equal(await allUnread(), 0);
+
+  let releaseA!: () => void;
+  const gateA = new Promise<void>((r) => (releaseA = r));
+  t.after(() => releaseA());
+  g.upstream.state.holdReadAck = (index) => (index === 0 ? gateA : undefined);
+  assert.equal((await call(g.port, 'POST', `/v1/conversations/${LEARN}/read`, { key: g.key, body: { seen: [msgA.id] } })).status, 202);
+  await until(() => g.upstream.readAcks.length === 1);
+
+  // Phone leaves LEARN; B arrives while unfocused -> all-list unread becomes 1.
+  assert.equal((await call(g.port, 'POST', '/v1/focus', { key: g.key, body: { conversationId: null } })).status, 200);
+  const msgB = msg(LEARN, 'opus55', now + 1000, { content: '示例：退出后到达的 B' });
+  g.upstream.state.messages.get(LEARN)!.push(msgB);
+  g.upstream.io.to(`thread:${LEARN}`).emit('thread_message_appended', { threadId: LEARN, messageId: msgB.id });
+  await until(async () => (await allUnread()) === 1, 3000);
+
+  // Releasing A's ack (caughtUp: true for A) must NOT wipe B's unread count.
+  releaseA();
+  await new Promise((r) => setTimeout(r, 250));
+  assert.equal(await allUnread(), 1, 'stale caughtUp ack for A must keep B unread');
+  assert.deepEqual(g.upstream.readAcks.map((x: any) => x.upToMessageId), [msgA.id]);
+
+  // Another unfocused message C arrives -> unread becomes 2; confirming B drops it to 1, confirming C clears to 0.
+  const msgC = msg(LEARN, 'opus55', now + 2000, { content: '示例：继续未读的 C' });
+  g.upstream.state.messages.get(LEARN)!.push(msgC);
+  g.upstream.io.to(`thread:${LEARN}`).emit('thread_message_appended', { threadId: LEARN, messageId: msgC.id });
+  await until(async () => (await allUnread()) === 2, 3000);
+
+  assert.equal((await call(g.port, 'POST', `/v1/conversations/${LEARN}/read`, { key: g.key, body: { seen: [msgB.id] } })).status, 202);
+  await until(() => g.upstream.readAcks.length === 2);
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(await allUnread(), 1, 'confirming B must leave C unread');
+
+  assert.equal((await call(g.port, 'POST', `/v1/conversations/${LEARN}/read`, { key: g.key, body: { seen: [msgC.id] } })).status, 202);
+  await until(async () => (await allUnread()) === 0, 3000);
+});
+
+test('phone disconnecting offline reclaims phoneFocused while overlapping reconnect streams preserve it', async (t) => {
+  const g = await paired();
+  t.after(g.close);
+  await call(g.port, 'GET', '/v1/home', { key: g.key });
+  const watchRes = await call(g.port, 'POST', '/v1/devices/watch', { key: g.key, body: { deviceName: '示例 Apple Watch' } });
+  assert.equal(watchRes.status, 200);
+  const watchKey: string = watchRes.body.deviceKey;
+
+  // Watch and phone both open PLAIN; phone connects SSE stream S1.
+  assert.equal((await call(g.port, 'POST', '/v1/focus', { key: watchKey, body: { conversationId: PLAIN } })).status, 200);
+  assert.equal((await call(g.port, 'POST', '/v1/focus', { key: g.key, body: { conversationId: PLAIN } })).status, 200);
+  await until(async () => (await g.upstream.roomSize(`thread:${PLAIN}`)) > 0);
+  const watchStream = events(g.port, watchKey);
+  const phoneStream1 = events(g.port, g.key);
+  t.after(() => {
+    watchStream.close();
+    phoneStream1.close();
+  });
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal((await call(g.port, 'GET', `/v1/conversations/${PLAIN}`, { key: watchKey })).body.phoneFocused, true);
+
+  // Overlapping reconnect: S2 attaches before S1 closes -> closing S1 must keep phoneFocused true.
+  const phoneStream2 = events(g.port, g.key);
+  t.after(() => phoneStream2.close());
+  await new Promise((r) => setTimeout(r, 120));
+  phoneStream1.close();
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal((await call(g.port, 'GET', `/v1/conversations/${PLAIN}`, { key: watchKey })).body.phoneFocused, true);
+  const duringOverlap = msg(PLAIN, 'opus55', Date.now(), { content: '示例：重连交叠时的回复' });
+  g.upstream.state.messages.get(PLAIN)!.push(duringOverlap);
+  g.upstream.io.to(`thread:${PLAIN}`).emit('thread_message_appended', { threadId: PLAIN, messageId: duringOverlap.id });
+  const overlapEvent = await watchStream.waitFor((e) => e.event === 'message' && e.data?.message?.id === duringOverlap.id, 3000);
+  assert.equal(overlapEvent.data.phoneFocused, true);
+
+  // Phone now disconnects completely without sending POST /v1/focus {conversationId: null}.
+  phoneStream2.close();
+  await until(async () => (await call(g.port, 'GET', `/v1/conversations/${PLAIN}`, { key: watchKey })).body.phoneFocused === false, 3000);
+  const afterDrop = msg(PLAIN, 'opus55', Date.now() + 1000, { content: '示例：手机断线后的回复' });
+  g.upstream.state.messages.get(PLAIN)!.push(afterDrop);
+  g.upstream.io.to(`thread:${PLAIN}`).emit('thread_message_appended', { threadId: PLAIN, messageId: afterDrop.id });
+  const dropEvent = await watchStream.waitFor((e) => e.event === 'message' && e.data?.message?.id === afterDrop.id, 3000);
+  assert.equal(dropEvent.data.phoneFocused, false);
 });
