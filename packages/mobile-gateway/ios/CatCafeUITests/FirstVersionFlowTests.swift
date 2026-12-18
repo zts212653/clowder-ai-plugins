@@ -792,10 +792,11 @@ final class FirstVersionFlowTests: XCTestCase {
         // An @ to a cat the host cannot reach is refused and nothing is sent: the words come back into
         // the composer, the conversation says why, and the preview says that cat cannot be reached.
         send("@codex-retired 还在吗")
+        // The 2.6 s notice first: it shows as the words come back, and waiting for the words first can outlast it.
+        XCTAssertTrue(text(containing: "没发出去").waitForExistence(timeout: 5))
         let backInBox = NSPredicate(format: "value BEGINSWITH %@", "@codex-retired 还在吗")
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: backInBox, evaluatedWith: element("composerField"))], timeout: 5), .completed,
                        "the refused words are back in the composer")
-        XCTAssertTrue(text(containing: "没发出去").waitForExistence(timeout: 3))
         XCTAssertFalse(app.buttons["retryFailed"].exists, "no stuck failed bubble")
         XCTAssertTrue(waitFor(element("composerRecipient"), labelContaining: "现在叫不到"), "the preview says so too")
         shot("32h2-refused-back-in-box")

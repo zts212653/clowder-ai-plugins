@@ -348,8 +348,11 @@ final class PairAgainKeepsUnsentTests: XCTestCase {
 
         XCTAssertNil(try pair(macB).read(key: LocalKeys.pendingDraft("thread_a")))
         let a = try pair(macA)
-        XCTAssertEqual(a.directory.lastPathComponent, macA)
+        XCTAssertEqual(a.directory.standardizedFileURL, folders.legacy.standardizedFileURL, "used where it is while the app runs")
         assertHolds(a, before)
+        let later = folders.atLaunch(saved: macA)
+        XCTAssertEqual(later.directory.lastPathComponent, macA, "taken over at the next launch")
+        assertHolds(later, before)
     }
 
     // MARK: Names
@@ -460,10 +463,11 @@ final class PairAgainKeepsUnsentTests: XCTestCase {
         XCTAssertEqual(buffer(a, "thread_a")?.text, "屏幕上新写的\n\n读不出时的旧稿")
     }
 
-    /// The old store used where it is (its rename failed at launch), new words the phone cannot write, then the Mac
-    /// stops knowing the phone; room again, and the same Mac is paired again. The folder the app still holds words for
-    /// is not moved: they are written where they belong and come back to the screen; it is taken over later.
-    func testWordsKeptForTheOldStoreUsedWhereItIsAreWrittenThereWhenTheSameMacIsPairedAgain() throws {
+    /// The old store used where it is (its rename failed at launch). While the app runs it is never moved, so what is
+    /// still addressed to it lands in the folder the pairing reads: new words the phone could not write, kept as the
+    /// Mac forgot the phone, and a picture ready only after the conversation was let go. Pairing the same Mac again
+    /// uses it where it is; a later launch, before anything refers to a folder, takes it over with all of that.
+    func testTheOldStoreUsedWhereItIsIsMovedOnlyAtALaterLaunch() throws {
         let old = DiskStore(directory: folders.legacy)
         old.write(PendingDraft(text: "旧稿", revision: 1), key: LocalKeys.pendingDraft("thread_a"))
         try lock(base, 0o555) // the rename fails at launch
@@ -478,17 +482,24 @@ final class PairAgainKeepsUnsentTests: XCTestCase {
         close(inPlace, macA)
         try lock(folders.legacy, 0o755)
 
-        let again = try folders.open(for: macA, macName: "home-mac", keeping: held.folders)
-        XCTAssertEqual(again.directory.standardizedFileURL, folders.legacy.standardizedFileURL, "not moved while words are kept for it")
+        let again = try pair(macA)
+        XCTAssertEqual(again.directory.standardizedFileURL, inPlace.directory.standardizedFileURL, "used where it is")
         let reopened = try XCTUnwrap(held.take(folder: again.directory, conversationId: "thread_a"))
         XCTAssertEqual(reopened.screenDraft?.text, "新稿", "the screen as he left it")
         held.letGo(reopened)
         XCTAssertTrue(held.isEmpty)
         XCTAssertEqual(buffer(again, "thread_a")?.text, "新稿")
+        // A picture ready only now, sent to the folder its conversation was opened in before the pairing ended.
+        let picture = OutgoingImage(type: "image/png", data: Data([1, 2, 3]))
+        var late = UnsentCopies<Sent>(disk: DiskStore(directory: inPlace.directory), conversationId: "thread_b")
+        XCTAssertTrue(late.savePictures(late.screenPictures + [picture]))
+        XCTAssertEqual(UnsentCopies<Sent>(disk: again, conversationId: "thread_b").screenPictures, [picture], "where this pairing reads")
 
         let later = folders.atLaunch(saved: macA)
-        XCTAssertEqual(later.directory.lastPathComponent, macA, "taken over once nothing is kept for it")
+        XCTAssertEqual(later.directory.lastPathComponent, macA, "taken over at a later launch")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folders.legacy.path))
         XCTAssertEqual(buffer(later, "thread_a")?.text, "新稿")
+        XCTAssertEqual(UnsentCopies<Sent>(disk: later, conversationId: "thread_b").screenPictures, [picture])
     }
 
     func testAFileSetAsideIsKeptOnUnpairingAndNotListed() throws {

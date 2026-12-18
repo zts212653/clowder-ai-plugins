@@ -16,8 +16,9 @@ import Foundation
 ///   sent. Nothing in this type deletes them.
 /// - The single store of earlier builds belongs to the pairing saved when this layout first launched, and to no
 ///   other: that is written into it (`atLaunch`) before it is taken over. A store of unknown owner is never taken.
-///   It is the only folder ever moved (renamed into its pairing's folder), and not while the app still holds words
-///   for it that are not on disk yet (`open(keeping:)`).
+///   It is the only folder ever moved (renamed into its pairing's folder), and only at launch (`atLaunch`), before
+///   anything in the app refers to a folder: words the app keeps for a folder and a picture ready only after its
+///   conversation was let go are written to the folder they were opened in, so pairing (`open`) uses it where it is.
 public struct PairingFolders: Sendable {
     public let base: URL
 
@@ -71,15 +72,14 @@ public struct PairingFolders: Sendable {
             try? Data().write(to: layoutMark, options: .atomic)
         }
         guard let fingerprint else { return unpairedStore }
-        return DiskStore(directory: takingOwnLegacy(for: fingerprint) ?? folder(for: fingerprint))
+        return DiskStore(directory: takingOwnLegacy(for: fingerprint, move: true) ?? folder(for: fingerprint))
     }
 
-    /// Pairing with `fingerprint`, before the Mac is asked: the folder is made (the old store taken over if its record
+    /// Pairing with `fingerprint`, before the Mac is asked: the folder is made (or the old store used, if its record
     /// names this fingerprint) and its record written. Throws `CannotWrite` when any of that cannot be written.
-    /// `keeping`: folders the app still holds words for that are not on disk yet (`HeldCopies.folders`). Those words
-    /// are written where they were read from, so such a folder is not moved: an old store among them is used where it
-    /// is, as when its rename fails, and taken over once nothing is kept for it.
-    public func open(for fingerprint: String, macName: String, keeping: [URL] = []) throws -> DiskStore {
+    /// The old store of this pairing is used where it is: something of the app may still refer to it (see the
+    /// contract above); the next launch takes it over.
+    public func open(for fingerprint: String, macName: String) throws -> DiskStore {
         let files = FileManager.default
         do {
             try files.createDirectory(at: root, withIntermediateDirectories: true)
@@ -87,8 +87,7 @@ public struct PairingFolders: Sendable {
         } catch {
             throw CannotWrite()
         }
-        let legacyKept = keeping.contains { $0.standardizedFileURL.path == legacy.standardizedFileURL.path }
-        let directory = takingOwnLegacy(for: fingerprint, move: !legacyKept) ?? folder(for: fingerprint)
+        let directory = takingOwnLegacy(for: fingerprint, move: false) ?? folder(for: fingerprint)
         do { try files.createDirectory(at: directory, withIntermediateDirectories: true) } catch { throw CannotWrite() }
         // Rewritten (which shows the folder can be written), keeping what its last unpairing recorded: if the Mac
         // then refuses, the folder is listed as before.
@@ -102,7 +101,7 @@ public struct PairingFolders: Sendable {
     /// The old store, when its record names `fingerprint` and no folder of that pairing exists yet: renamed into the
     /// pairing's folder, or, when the rename fails or `move` is false, used where it is. Nil when it is not this
     /// pairing's.
-    private func takingOwnLegacy(for fingerprint: String, move: Bool = true) -> URL? {
+    private func takingOwnLegacy(for fingerprint: String, move: Bool) -> URL? {
         let files = FileManager.default
         let target = folder(for: fingerprint)
         guard !files.fileExists(atPath: target.path), files.fileExists(atPath: legacy.path),

@@ -117,9 +117,8 @@ final class AppModel {
         // The folder first, before the Mac is asked: a pairing whose drafts the phone cannot keep does not start
         // (`PairingFolders.CannotWrite`). The same Mac (by its certificate, over the LAN or a tunnel alike) opens
         // its folder as he left it: unconfirmed sends show 「没确认送到」 for him to send again. Other pairings'
-        // folders stay read-only. A folder the app still holds words for is not moved (`held`, written there later).
-        let folder = try folders.open(for: link.endpoint.fingerprint, macName: link.endpoint.displayName,
-                                      keeping: held.folders)
+        // folders stay read-only.
+        let folder = try folders.open(for: link.endpoint.fingerprint, macName: link.endpoint.displayName)
         let pairing = GatewayClient(endpoint: link.endpoint, deviceKey: nil)
         let response = try await pairing.pair(code: link.code, deviceName: UIDevice.current.name)
         let gateway = PairedGateway(endpoint: link.endpoint, deviceId: response.deviceId, ownerName: response.ownerName, pairedAt: Date().epochMs)
@@ -231,8 +230,10 @@ final class AppModel {
 
     /// Called when the app becomes active and after pairing. Safe to call repeatedly.
     func start() {
-        // Conversations let go before all they held was on disk: written now if the phone can.
+        // Conversations let go before all they held was on disk: written now if the phone can (into another
+        // pairing's folder, too: 「全部」 lists what is there now).
         held.retry()
+        refreshEarlier()
         guard client != nil else { return }
         watchLink.offer()
         Task { await refreshHome() }
@@ -498,6 +499,7 @@ final class AppModel {
             ?? UnsentCopies<PendingMessage>(disk: DiskStore(directory: folder), conversationId: conversationId)
         _ = copies.savePictures(copies.screenPictures + [picture.image])
         held.letGo(copies)
+        refreshEarlier() // another pairing's folder may hold it now: 「全部」 lists it at once
     }
 
     func store(for id: String) -> ConversationStore {

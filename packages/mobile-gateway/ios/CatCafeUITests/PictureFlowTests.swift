@@ -239,7 +239,8 @@ final class PictureFlowTests: XCTestCase {
     }
 
     /// Another Mac paired while a picked photo is still being prepared: once ready it is not in that Mac's
-    /// conversation of the same id; back on the first Mac it is in the composer.
+    /// conversation of the same id, and 「全部」 there lists it at once, read-only, under its conversation's title;
+    /// back on the first Mac it is in the composer.
     func testAPhotoPickedBeforePairingAnotherMacStaysWithTheFirstMac() throws {
         guard let renewed = ProcessInfo.processInfo.environment["CATCAFE_PAIR_LINK_RENEWED"], !renewed.isEmpty else {
             throw XCTSkip("Start a second DevMock/mock_gateway.py with another --cert-dir and pass TEST_RUNNER_CATCAFE_PAIR_LINK_RENEWED.")
@@ -258,11 +259,24 @@ final class PictureFlowTests: XCTestCase {
         Thread.sleep(forTimeInterval: max(0, 70 - Date().timeIntervalSince(pickedAt)))
         waitCount(composerPictures, 0)
         shot("o00-not-on-the-other-mac")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let all = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "全部")).firstMatch
+        must(all, 10)
+        all.tap()
+        let earlier = app.buttons["earlierPairing"]
+        for _ in 0..<6 where !(earlier.exists && earlier.isHittable) { app.swipeUp() }
+        must(earlier, 5)
+        earlier.tap()
+        must(text(containing: "· 手表语音"), 10)
+        shot("o01-listed-on-the-other-mac")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        must(app.buttons["allDone"], 10)
+        app.buttons["allDone"].tap()
         // Back to the first Mac (this also leaves the app on it for the tests after this one).
         pairAgain(link)
         open(watch)
         waitCount(composerPictures, 1, timeout: 15)
-        shot("o01-back-on-the-first-mac")
+        shot("o02-back-on-the-first-mac")
     }
 
     /// Paired again with the same Mac, as when moving from the LAN onto a tunnel: a picture waiting in the composer

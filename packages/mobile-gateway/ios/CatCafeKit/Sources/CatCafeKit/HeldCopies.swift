@@ -10,10 +10,6 @@ public struct HeldCopies<Message: Codable & Equatable & Sendable>: Sendable {
 
     public var isEmpty: Bool { held.isEmpty }
 
-    /// The folders words are kept for. They are not moved while words are kept for them (`PairingFolders.open`):
-    /// the copies are written where they were read from and handed back by that folder.
-    public var folders: [URL] { held.values.map(\.folder) }
-
     /// A conversation let go (the pairing ended): what could not be written before is written now; copies still not
     /// all on disk are kept.
     public mutating func letGo(_ copies: UnsentCopies<Message>) {

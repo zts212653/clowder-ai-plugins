@@ -33,6 +33,8 @@ struct AllSheet: View {
                 .padding(.bottom, 30)
             }
             .background(Palette.surface1)
+            // Other pairings' folders as they are now (something may have been written there since).
+            .onAppear { app.refreshEarlier() }
             .navigationTitle("全部")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
