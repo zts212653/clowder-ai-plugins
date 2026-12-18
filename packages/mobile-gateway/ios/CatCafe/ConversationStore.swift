@@ -475,7 +475,12 @@ final class ConversationStore {
     func retry(_ clientId: String) {
         guard let index = pending.firstIndex(where: { $0.clientId == clientId }) else { return }
         pending[index].state = .sending
-        persistOutbox()
+        // Untransmitted messages already live in the outbox file; `deliver` atomically commits `.sending` +
+        // `transmitted = true` before putting anything on the wire, so skip an extra write that would falsely
+        // warn "only on screen" when storage is full.
+        if pending[index].transmitted != false {
+            persistOutbox()
+        }
         version += 1
         Task { await deliver(clientId) }
     }
@@ -486,11 +491,21 @@ final class ConversationStore {
             setPending(clientId, .failed("没有配对"))
             return
         }
-        // Marked before it goes, so a launch after a crash mid-send retries it as one.
+        // Marked on disk before it goes, so a launch after a crash mid-send retries it as one.
+        // If the phone cannot write the outbox, nothing goes to the network and the send stays unsent
+        // (its original words are already in the outbox on disk, so do not trigger the screen-only warning).
         let retry = message.transmitted ?? true
         if !retry, let index = pending.firstIndex(where: { $0.clientId == clientId }) {
-            pending[index].transmitted = true
-            persistOutbox()
+            var updated = pending
+            updated[index].transmitted = true
+            guard app != nil, copies?.commitOutbox(updated) == true else {
+                let reason = String(localized: "手机存储写不进去，这条没发出去。空出一些空间后再点重试")
+                pending[index].state = .failed(reason)
+                version += 1
+                toast = reason
+                return
+            }
+            pending = updated
         }
         do {
             let response = try await client.send(id, clientId: clientId, text: message.text, images: message.images,
@@ -604,7 +619,8 @@ final class ConversationStore {
         persistOutbox()
     }
 
-    private func persistOutbox() {
+    @discardableResult
+    private func persistOutbox() -> Bool {
         save { $0.saveOutbox(pending) }
     }
 

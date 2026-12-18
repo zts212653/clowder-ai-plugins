@@ -240,11 +240,32 @@ final class GatewayClientTests: XCTestCase {
         XCTAssertNil(bodies[1]?["draftRevision"], "left out, not null, when there is none")
         XCTAssertEqual(bodies[1]?.count, 2)
     }
+
+    func testSendMarksRetryWhenFallingBackToNextAddress() async throws {
+        let dualEndpoint = GatewayEndpoint(host: "mac.local", ip: "192.0.2.10", port: 8743, fingerprint: String(repeating: "ab", count: 32))
+        let dualClient = GatewayClient(endpoint: dualEndpoint, deviceKey: "mgk_demo_key", protocolClasses: [StubProtocol.self])
+        StubProtocol.fail(URLError(.timedOut))
+        StubProtocol.answer(status: 202, body: #"{"clientId":"c9","messageId":"m9","status":"accepted","draftRevision":null}"#)
+
+        let response = try await dualClient.send("thread_demo_main", clientId: "c9", text: "你好", expectTo: ["opus55"], retry: false)
+        XCTAssertEqual(response.messageId, "m9")
+
+        let sent = StubProtocol.recorded
+        XCTAssertEqual(sent.count, 2, "first address timed out, fell back to second address")
+        XCTAssertNotEqual(sent[0].host, sent[1].host, "tried two distinct candidate addresses")
+        let firstBody = try JSONSerialization.jsonObject(with: sent[0].body) as? [String: Any]
+        let secondBody = try JSONSerialization.jsonObject(with: sent[1].body) as? [String: Any]
+        XCTAssertNil(firstBody?["retry"], "first attempt is a fresh send")
+        XCTAssertEqual(secondBody?["retry"] as? Bool, true, "fallback address must send as retry because the first attempt may have reached the host")
+        XCTAssertEqual(secondBody?["clientId"] as? String, "c9")
+        XCTAssertEqual(secondBody?["expectTo"] as? [String], ["opus55"])
+    }
 }
 
 /// Answers every request with the queued status and body, and records what was sent.
 final class StubProtocol: URLProtocol, @unchecked Sendable {
     struct Sent: Sendable {
+        var host: String? = nil
         var method: String
         var path: String
         var query: String? = nil
@@ -253,15 +274,24 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         var body: Data
     }
 
+    private enum Action: Sendable {
+        case response(status: Int, body: Data, headers: [String: String])
+        case error(URLError)
+    }
+
     private struct Store {
-        var answers: [(status: Int, body: Data, headers: [String: String])] = []
+        var actions: [Action] = []
         var recorded: [Sent] = []
     }
 
     private static let store = OSAllocatedUnfairLock(initialState: Store())
 
     static func answer(status: Int, body: String, headers: [String: String] = ["Content-Type": "application/json"]) {
-        store.withLock { $0.answers.append((status, Data(body.utf8), headers)) }
+        store.withLock { $0.actions.append(.response(status: status, body: Data(body.utf8), headers: headers)) }
+    }
+
+    static func fail(_ error: URLError) {
+        store.withLock { $0.actions.append(.error(error)) }
     }
 
     static var recorded: [Sent] { store.withLock { $0.recorded } }
@@ -273,6 +303,7 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
 
     override func startLoading() {
         let sent = Sent(
+            host: request.url?.host,
             method: request.httpMethod ?? "GET",
             path: request.url?.path ?? "",
             query: request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.query },
@@ -280,19 +311,26 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
             contentType: request.value(forHTTPHeaderField: "Content-Type"),
             body: request.httpBody ?? request.httpBodyStream.map(Self.readAll) ?? Data()
         )
-        let answer = Self.store.withLock { store -> (status: Int, body: Data, headers: [String: String])? in
+        let action = Self.store.withLock { store -> Action? in
             store.recorded.append(sent)
-            return store.answers.isEmpty ? nil : store.answers.removeFirst()
+            return store.actions.isEmpty ? nil : store.actions.removeFirst()
         }
-        guard let answer, let url = request.url,
-              let response = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1",
-                                             headerFields: answer.headers) else {
+        switch action {
+        case .response(let status, let body, let headers):
+            guard let url = request.url,
+                  let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1",
+                                                 headerFields: headers) else {
+                client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+                return
+            }
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: body)
+            client?.urlProtocolDidFinishLoading(self)
+        case .error(let error):
+            client?.urlProtocol(self, didFailWithError: error)
+        case nil:
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
-            return
         }
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: answer.body)
-        client?.urlProtocolDidFinishLoading(self)
     }
 
     override func stopLoading() {}

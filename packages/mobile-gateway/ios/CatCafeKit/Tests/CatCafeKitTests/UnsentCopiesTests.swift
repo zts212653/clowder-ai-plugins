@@ -249,4 +249,23 @@ final class UnsentCopiesTests: XCTestCase {
         XCTAssertEqual(disk.read([OutgoingImage].self, key: LocalKeys.pictures(id)), [picture, another])
         XCTAssertEqual(outboxOnDisk(), [Note(id: "m0", text: "上次没确认的")])
     }
+
+    func testCommitOutboxRollsBackWhenDiskCannotBeWritten() throws {
+        var copies = copies()
+        let initial = [Note(id: "m1", text: "unsent")]
+        XCTAssertTrue(copies.add(toOutbox: initial))
+        XCTAssertEqual(outboxOnDisk(), initial)
+
+        try lock(folder)
+        let marked = [Note(id: "m1", text: "transmitted")]
+        XCTAssertFalse(copies.commitOutbox(marked), "cannot commit transmitted flag while storage is read-only")
+        XCTAssertEqual(copies.screenOutbox, initial, "screen copy stays rolled back")
+        XCTAssertTrue(copies.failing.isEmpty, "rolled-back commit does not leave a bogus failing flag")
+        XCTAssertEqual(outboxOnDisk(), initial, "disk still holds the unsent record")
+
+        try unlock(folder)
+        XCTAssertTrue(copies.commitOutbox(marked), "once writable, transmitted flag lands on disk")
+        XCTAssertEqual(copies.screenOutbox, marked)
+        XCTAssertEqual(outboxOnDisk(), marked)
+    }
 }
