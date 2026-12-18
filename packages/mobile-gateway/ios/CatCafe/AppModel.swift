@@ -14,6 +14,22 @@ enum Route: Hashable {
     case conversation(id: String, focusMessageId: String?)
     case group(id: String, name: String)
     case newConversation
+    case task(id: String, title: String?)
+}
+
+/// Parameters for presenting Screen 8 (full-screen Work Viewer) from the Works tab, a chat work card, or a task page.
+struct PresentedWork: Identifiable, Hashable {
+    var contentRef: String
+    var ownerRevision: Int
+    var title: String
+    var kind: WorkMediaKind
+    var mime: String?
+    var coverSrc: String?
+    var threadId: String?
+    var threadTitle: String?
+    var cat: CatRef?
+
+    var id: String { "\(contentRef)#\(ownerRevision)" }
 }
 
 enum ConnectionState: Equatable {
@@ -72,6 +88,17 @@ final class AppModel {
     var showSettings = false { didSet { updateSheetFlag() } }
     var showStale = false { didSet { updateSheetFlag() } }
     var showQuiet = false { didSet { updateSheetFlag() } }
+    /// Screen 8 full-screen work viewer; closing returns to the exact screen that opened it.
+    var presentedWork: PresentedWork? {
+        didSet {
+            if presentedWork == nil { workChatConversationId = nil }
+            updateSheetFlag()
+        }
+    }
+    /// Set while the bottom conversation sheet inside Screen 8 is open so focus/read tracking stays exact.
+    var workChatConversationId: String? {
+        didSet { updateFocus() }
+    }
     private(set) var sheetShown = false
     /// Routable cats in desktop catalog order (`GET /v1/cats`), for the `@` mention picker.
     private(set) var mentionCats: [MentionCat] = []
@@ -207,6 +234,8 @@ final class AppModel {
         path = []
         selectedTab = .home
         drawerOpen = false
+        presentedWork = nil
+        workChatConversationId = nil
         mentionCats = []
         phase = .paired
         start()
@@ -275,6 +304,8 @@ final class AppModel {
         showSettings = false
         showStale = false
         showQuiet = false
+        presentedWork = nil
+        workChatConversationId = nil
         mentionCats = []
         connection = .connecting
         phase = .pairing(notice: notice)
@@ -887,6 +918,71 @@ final class AppModel {
         path.append(.newConversation)
     }
 
+    func openTask(id: String, title: String? = nil) {
+        drawerOpen = false
+        path.append(.task(id: id, title: title))
+    }
+
+    func openWork(_ summary: WorkSummary) {
+        drawerOpen = false
+        workChatConversationId = nil
+        presentedWork = PresentedWork(
+            contentRef: summary.contentRef,
+            ownerRevision: summary.ownerRevision,
+            title: summary.title,
+            kind: summary.kind,
+            mime: summary.mime,
+            coverSrc: summary.coverSrc,
+            threadId: summary.threadId.isEmpty ? nil : summary.threadId,
+            threadTitle: summary.threadTitle.isEmpty ? nil : summary.threadTitle,
+            cat: summary.cat
+        )
+    }
+
+    func openWork(block: MessageBlock.Work, threadId: String?, threadTitle: String?, cat: CatRef?) {
+        drawerOpen = false
+        workChatConversationId = nil
+        presentedWork = PresentedWork(
+            contentRef: block.contentRef,
+            ownerRevision: block.ownerRevision,
+            title: block.title,
+            kind: block.mediaKind,
+            mime: block.mime,
+            coverSrc: block.coverSrc,
+            threadId: threadId,
+            threadTitle: threadTitle,
+            cat: cat
+        )
+    }
+
+    /// Renames a conversation via `PATCH /v1/conversations/:id` and updates local state immediately.
+    @discardableResult
+    func renameConversation(_ conversationId: String, title: String) async -> Bool {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let client else { return false }
+        do {
+            let updated = try await client.renameConversation(conversationId, title: trimmed)
+            guard isCurrent(client) else { return false }
+            if let existing = stores[conversationId] {
+                if var conv = existing.conversation {
+                    conv.title = updated.title
+                    existing.conversation = conv
+                } else {
+                    existing.conversation = updated
+                }
+            }
+            Task { await refreshHome() }
+            toast = String(localized: "已改名")
+            return true
+        } catch _ where !isCurrent(client) {
+            return false
+        } catch {
+            handle(error)
+            toast = String(localized: "没能改名：") + Self.describe(error)
+            return false
+        }
+    }
+
     func open(_ conversation: Conversation, focusMessageId: String? = nil) {
         drawerOpen = false
         seed(conversation)
@@ -945,11 +1041,15 @@ final class AppModel {
 
     /// Whether `conversationId` is the screen on top with the app active and no drawer, sheet or dialog over it.
     func isForegroundVisible(_ conversationId: String) -> Bool {
-        isActive && !dialogShown && !drawerOpen && !sheetShown && frontConversationId == conversationId
+        guard isActive && !dialogShown && !drawerOpen else { return false }
+        if let workChatConversationId {
+            return workChatConversationId == conversationId
+        }
+        return !sheetShown && frontConversationId == conversationId
     }
 
     private func updateSheetFlag() {
-        let next = showMore || showSettings || showStale || showQuiet
+        let next = showMore || showSettings || showStale || showQuiet || presentedWork != nil
         guard next != sheetShown else { return }
         sheetShown = next
         if next {
@@ -978,7 +1078,14 @@ final class AppModel {
     }
 
     private func updateFocus(inBackground: Bool = false) {
-        let top = openScreens.last ?? embeddedGeneralId
+        let top: String?
+        if let workChatConversationId {
+            top = workChatConversationId
+        } else if presentedWork != nil {
+            top = nil
+        } else {
+            top = openScreens.last ?? embeddedGeneralId
+        }
         if frontConversationId != top {
             if let prev = frontConversationId, prev != top {
                 stores[prev]?.leftEnd()

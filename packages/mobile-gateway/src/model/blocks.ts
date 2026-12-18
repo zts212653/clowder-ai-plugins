@@ -9,7 +9,7 @@
  * card carries one.
  */
 
-import { galleryImages, workImages } from './images.js';
+import { galleryImages, workBlock } from './images.js';
 import type { CardLink, MessageBlock } from './protocol.js';
 
 const PLACEHOLDER_TITLE: Readonly<Record<string, string>> = {
@@ -53,7 +53,7 @@ export function mapBlock(raw: unknown): MessageBlock | null {
   const kind = text(b.kind) ?? text(b.type);
   if (!kind) return null;
   if (kind === 'card') {
-    const work = workImages(b);
+    const work = workBlock(b);
     if (work) return work;
     const fields = Array.isArray(b.fields)
       ? b.fields.flatMap((f) => {

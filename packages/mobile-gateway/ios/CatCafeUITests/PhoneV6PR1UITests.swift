@@ -230,11 +230,11 @@ final class PhoneV6PR1UITests: XCTestCase {
         shot("v6-06-long-thread-scrolled")
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
-        // --- 7. Screen 7: Works Placeholder Tab ---
+        // --- 7. Screen 7: Works Tab ---
         app.buttons["tabWorks"].tap()
-        must(element("worksPlaceholder"), 5)
+        must(element("worksTab"), 5)
         sleep(1)
-        shot("v6-07-works-placeholder")
+        shot("v6-07-works-tab")
     }
 
     /// Regression suite covering PR1 review findings on simulator:

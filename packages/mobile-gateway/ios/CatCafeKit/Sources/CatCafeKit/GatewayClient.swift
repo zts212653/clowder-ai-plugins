@@ -139,6 +139,130 @@ public final class GatewayClient: @unchecked Sendable {
         return try decode(SetGeneralResponse.self, data)
     }
 
+    /// Renames a conversation on the host. A `home` event follows.
+    public func renameConversation(_ conversationId: String, title: String) async throws -> Conversation {
+        let body = try encoder.encode(RenameConversationRequest(title: title))
+        let (data, _) = try await perform("PATCH", path: ["v1", "conversations", conversationId], body: body)
+        return try decode(RenameConversationResponse.self, data).conversation
+    }
+
+    // MARK: PR2 Works, Annotations & Tasks
+
+    /// Lists works for Screen 7 (Works tab) with optional filter, cursor pagination, and search query.
+    public func works(filter: WorksFilter = .recent, cursor: String? = nil, query search: String? = nil) async throws -> WorksPage {
+        var query = [URLQueryItem(name: "filter", value: filter.rawValue)]
+        if let cursor, !cursor.isEmpty { query.append(URLQueryItem(name: "cursor", value: cursor)) }
+        if let search = search?.trimmingCharacters(in: .whitespacesAndNewlines), !search.isEmpty {
+            query.append(URLQueryItem(name: "q", value: search))
+        }
+        let (data, _) = try await perform("GET", path: ["v1", "works"], query: query, timeout: 20)
+        return try decode(WorksPage.self, data)
+    }
+
+    /// Metadata and revision list for a single work (Screen 8).
+    /// Passes `threadId` and `kind` so HTML works route directly through host `/api/works/command` (`read`).
+    public func workDetail(_ contentRef: String, revision: Int? = nil, threadId: String? = nil, kind: WorkMediaKind? = nil) async throws -> WorkDetail {
+        var query: [URLQueryItem] = []
+        if let revision { query.append(URLQueryItem(name: "revision", value: String(revision))) }
+        if let threadId, !threadId.isEmpty { query.append(URLQueryItem(name: "threadId", value: threadId)) }
+        if let kind { query.append(URLQueryItem(name: "kind", value: kind.rawValue)) }
+        let (data, _) = try await perform("GET", path: ["v1", "works", contentRef], query: query, timeout: 15)
+        return try decode(WorkDetailResponse.self, data).work
+    }
+
+    /// Raw bytes for a published work (HTML via `/api/works/command` `read-body`, or image/video range slice)
+    /// via pinned TLS + Bearer auth.
+    public func workContent(_ contentRef: String, revision: Int, threadId: String? = nil, kind: WorkMediaKind? = nil, range: String? = nil) async throws -> (data: Data, response: HTTPURLResponse) {
+        var query = [URLQueryItem(name: "revision", value: String(revision))]
+        if let threadId, !threadId.isEmpty { query.append(URLQueryItem(name: "threadId", value: threadId)) }
+        if let kind { query.append(URLQueryItem(name: "kind", value: kind.rawValue)) }
+        var headers = ["Accept": "*/*"]
+        if let range, !range.isEmpty { headers["Range"] = range }
+        return try await perform(
+            "GET",
+            path: ["v1", "works", contentRef, "content"],
+            query: query,
+            headers: headers,
+            timeout: 90,
+            passing: [206]
+        )
+    }
+
+    /// Reads existing annotations for a work revision (strictly read-only on the host).
+    public func workAnnotations(_ contentRef: String, revision: Int, threadId: String? = nil, kind: WorkMediaKind? = nil) async throws -> WorkAnnotationsResponse {
+        var query = [URLQueryItem(name: "revision", value: String(revision))]
+        if let threadId, !threadId.isEmpty { query.append(URLQueryItem(name: "threadId", value: threadId)) }
+        if let kind { query.append(URLQueryItem(name: "kind", value: kind.rawValue)) }
+        let (data, _) = try await perform("GET", path: ["v1", "works", contentRef, "annotations"], query: query, timeout: 15)
+        return try decode(WorkAnnotationsResponse.self, data)
+    }
+
+    /// Saves a new inline selection annotation on a work revision (idempotent by `operationId`).
+    public func createWorkAnnotation(
+        _ contentRef: String,
+        revision: Int,
+        threadId: String? = nil,
+        kind: WorkMediaKind? = nil,
+        quote: String,
+        prefix: String? = nil,
+        suffix: String? = nil,
+        body noteBody: String,
+        operationId: String = UUID().uuidString.lowercased()
+    ) async throws -> CreateWorkAnnotationResponse {
+        let payload = CreateWorkAnnotationRequest(
+            revision: revision,
+            threadId: threadId,
+            kind: kind,
+            quote: quote,
+            prefix: prefix,
+            suffix: suffix,
+            body: noteBody,
+            operationId: operationId
+        )
+        let encoded = try encoder.encode(payload)
+        let (data, _) = try await perform("POST", path: ["v1", "works", contentRef, "annotations"], body: encoded, timeout: 20)
+        return try decode(CreateWorkAnnotationResponse.self, data)
+    }
+
+    /// Lists tasks associated with a conversation (`⋯` -> `这条线里的任务`).
+    public func conversationTasks(_ conversationId: String) async throws -> [TaskSummary] {
+        let (data, _) = try await perform("GET", path: ["v1", "conversations", conversationId, "tasks"], timeout: 15)
+        return try decode(TasksListResponse.self, data).tasks
+    }
+
+    /// Full task detail (plan, steps, produced works, accept/stop availability) for Screen 6.
+    public func taskDetail(_ taskId: String) async throws -> TaskDetail {
+        let (data, _) = try await perform("GET", path: ["v1", "tasks", taskId], timeout: 15)
+        return try decode(TaskDetailResponse.self, data).task
+    }
+
+    /// Renames a task.
+    public func renameTask(_ taskId: String, title: String) async throws -> TaskDetail {
+        let body = try encoder.encode(RenameTaskRequest(title: title))
+        let (data, _) = try await perform("PATCH", path: ["v1", "tasks", taskId], body: body, timeout: 15)
+        return try decode(TaskDetailResponse.self, data).task
+    }
+
+    /// Accepts («收下») a task, bound to the exact entrusted revision the human viewed and a sticky `decisionId`.
+    public func acceptTask(_ taskId: String, expectedRevision: Int? = nil, decisionId: String? = nil) async throws -> TaskDetail {
+        let body = try encoder.encode(AcceptTaskRequest(expectedRevision: expectedRevision, decisionId: decisionId))
+        let (data, _) = try await perform("POST", path: ["v1", "tasks", taskId, "accept"], body: body, timeout: 15)
+        return try decode(TaskDetailResponse.self, data).task
+    }
+
+    /// Stops («停下这件事») a task, bound to the viewed entrusted revision and sticky `decisionId`,
+    /// returning both the refreshed task and honest stop outcome (`executionStopState`).
+    public func stopTask(_ taskId: String, reason: String? = nil, expectedRevision: Int? = nil, decisionId: String? = nil) async throws -> StopTaskResponse {
+        let trimmed = reason?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = try encoder.encode(StopTaskRequest(
+            reason: trimmed?.isEmpty == false ? trimmed : nil,
+            expectedRevision: expectedRevision,
+            decisionId: decisionId
+        ))
+        let (data, _) = try await perform("POST", path: ["v1", "tasks", taskId, "stop"], body: body, timeout: 15)
+        return try decode(StopTaskResponse.self, data)
+    }
+
     public func conversation(_ id: String) async throws -> (ConversationDetail, Data) {
         let (data, _) = try await perform("GET", path: ["v1", "conversations", id])
         return (try decode(ConversationDetail.self, data), data)
@@ -384,7 +508,8 @@ public final class GatewayClient: @unchecked Sendable {
         return [all[index]] + all.enumerated().filter { $0.offset != index }.map(\.element)
     }
 
-    private func makeRequest(_ method: String, base: URL, path: [String], query: [URLQueryItem], body: Data?, authorized: Bool, timeout: TimeInterval) -> URLRequest {
+    private func makeRequest(_ method: String, base: URL, path: [String], query: [URLQueryItem], body: Data?,
+                             headers: [String: String] = [:], authorized: Bool, timeout: TimeInterval) -> URLRequest {
         var components = URLComponents(url: base, resolvingAgainstBaseURL: false)!
         var segmentAllowed = CharacterSet.urlPathAllowed
         segmentAllowed.remove("/")
@@ -392,6 +517,9 @@ public final class GatewayClient: @unchecked Sendable {
         if !query.isEmpty { components.queryItems = query }
         var request = URLRequest(url: components.url!, timeoutInterval: timeout)
         request.httpMethod = method
+        for (field, value) in headers {
+            request.setValue(value, forHTTPHeaderField: field)
+        }
         if let body {
             request.httpBody = body
             request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
@@ -406,6 +534,7 @@ public final class GatewayClient: @unchecked Sendable {
     /// `retryBody`: optional body encoded lazily when falling back to another address after an `unreachable`
     /// failure whose request may already have reached the gateway.
     private func perform(_ method: String, path: [String], query: [URLQueryItem] = [], body: Data? = nil,
+                         headers: [String: String] = [:],
                          retryBody: (() throws -> Data)? = nil,
                          authorized: Bool = true, timeout: TimeInterval = 10, passing: Set<Int> = []) async throws -> (Data, HTTPURLResponse) {
         if authorized, deviceKey == nil { throw GatewayError.notPaired }
@@ -413,7 +542,7 @@ public final class GatewayClient: @unchecked Sendable {
         var mayHaveReached = false
         for base in orderedBases() {
             let attemptBody = mayHaveReached ? (try retryBody?() ?? body) : body
-            let request = makeRequest(method, base: base, path: path, query: query, body: attemptBody, authorized: authorized, timeout: timeout)
+            let request = makeRequest(method, base: base, path: path, query: query, body: attemptBody, headers: headers, authorized: authorized, timeout: timeout)
             do {
                 let (data, response) = try await session.data(for: request)
                 guard let http = response as? HTTPURLResponse else { throw GatewayError.unreachable("not HTTP") }

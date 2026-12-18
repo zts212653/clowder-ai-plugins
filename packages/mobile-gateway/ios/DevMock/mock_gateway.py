@@ -158,6 +158,12 @@ def demo_png(width, height, top, bottom):
 
 # A picture work's media on the host (made up), served `no-store` like cat-cafe does.
 WORK_MEDIA_PATH = "/api/content-publications/work%3A" + "ab12" * 16 + "/media/1"
+DEMO_HTML_REF = "work:" + "aa11" * 16
+DEMO_IMG_REF = "work:" + "bb22" * 16
+DEMO_VID_REF = "work:" + "cc33" * 16
+DEMO_VID_COVER_PATH = f"/api/works/cover/image?contentRef={quote(DEMO_VID_REF, safe='')}&ownerRevision=1&coverRevision=1"
+DEMO_IMG_V1_PATH = f"/api/content-publications/{quote(DEMO_IMG_REF, safe='')}/media/1"
+DEMO_IMG_V2_PATH = f"/api/content-publications/{quote(DEMO_IMG_REF, safe='')}/media/2"
 
 
 def media_src(host_path):
@@ -363,6 +369,9 @@ class State:
         self.groups = {}              # id -> (info, [conversation ids])
         self.created_by_client_id = {}  # clientId -> Conversation
         self.full_page_cids = set()     # dev: conversations whose GET returns all messages (e.g. 250-msg scroll test)
+        self.works = {}               # contentRef -> dict with summary/revisions/contents
+        self.work_annotations = {}    # (contentRef, revision) -> [WorkAnnotation]
+        self.tasks = {}               # taskId -> TaskDetail dict
         self._seed()
 
     # -- seed -------------------------------------------------------------
@@ -435,6 +444,192 @@ class State:
         # The card in 「总」 links to this message.
         self._plant(main, "msg_demo_0150", XIANXIAN,
                     "手机 App 第一版：**网关插件做好了**，App 在写。\n\n- 配对和证书固定：好了\n- 断线重连：在测", 1795958800000)
+        self._seed_pr2_works_and_tasks()
+
+    def _seed_pr2_works_and_tasks(self):
+        t = now_ms()
+        self.media[DEMO_IMG_V1_PATH] = ("image/png", demo_png(960, 720, (248, 224, 196), (176, 95, 69)))
+        self.media[DEMO_IMG_V2_PATH] = ("image/png", demo_png(960, 720, (250, 236, 212), (192, 138, 42)))
+        self.media[DEMO_VID_COVER_PATH] = ("image/png", demo_png(960, 600, (46, 54, 68), (118, 92, 74)))
+
+        html_v1 = """<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{font-family:-apple-system,sans-serif;background:#FCF7F0;color:#141413;margin:0;padding:22px 18px;line-height:1.7}
+h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F4730}.tag{display:inline-block;background:#F3E3DA;color:#8F4730;font-size:12px;padding:2px 9px;border-radius:999px;margin-bottom:12px}
+.card{background:#FFFBF6;border:1px solid #E5DFD5;border-radius:14px;padding:14px;margin:12px 0}</style></head>
+<body><span class="tag">第 1 版草稿</span><h1>手机端信息架构（初版）</h1>
+<p>这一版先把底栏收成三格：首页、作品和总。打开首页就能看到置顶对话和等你的事项。</p>
+<div class="card"><h2>一、底栏三格</h2><p>作品格把各条对话里做出来的网页、图片和视频都收在一处，方便随时翻看和批注。</p></div></body></html>"""
+
+        html_v2 = """<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{font-family:-apple-system,sans-serif;background:#FCF7F0;color:#141413;margin:0;padding:22px 18px;line-height:1.7}
+h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F4730}.tag{display:inline-block;background:#F3E3DA;color:#8F4730;font-size:12px;padding:2px 9px;border-radius:999px;margin-bottom:12px}
+.card{background:#FFFBF6;border:1px solid #E5DFD5;border-radius:14px;padding:14px;margin:12px 0}</style></head>
+<body><span class="tag">第 2 版 · 最新</span><h1>手机端信息架构（最终稿）</h1>
+<p><strong>CatCafe</strong> 底栏保持三格：首页、作品、总。点开任意一件作品都会全屏铺开，底部保留聊这件作品的快捷条。</p>
+<div class="card"><h2>一、划字批注与红图钉</h2><p>在网页作品里长按选中任意一段文字，可以直接记下批注并在文末插上红色编号图钉，也可以把原句引用回原对话。</p></div>
+<div class="card"><h2>二、视频按需播放</h2><p>视频作品打开时先展示封面帧和播放按钮，点一下播放后才按字节区间流式加载，不浪费流量。</p></div></body></html>"""
+
+        self.works = {
+            DEMO_HTML_REF: {
+                "contentRef": DEMO_HTML_REF,
+                "title": "手机端信息架构（最终稿）",
+                "kind": "html",
+                "mime": "text/html",
+                "currentOwnerRevision": 2,
+                "revisions": [1, 2],
+                "threadId": "thread_demo_main",
+                "threadTitle": "家里的大事",
+                "cat": XIANXIAN,
+                "updatedAt": t - 180_000,
+                "placed": True,
+                "contents": {1: ("text/html; charset=utf-8", html_v1.encode("utf-8")), 2: ("text/html; charset=utf-8", html_v2.encode("utf-8"))},
+            },
+            DEMO_VID_REF: {
+                "contentRef": DEMO_VID_REF,
+                "title": "看图发图 · 演示录屏",
+                "kind": "video",
+                "mime": "video/mp4",
+                "currentOwnerRevision": 1,
+                "revisions": [1],
+                "threadId": "thread_demo_phone",
+                "threadTitle": "手机 App 第一版",
+                "cat": NAIGAI,
+                "updatedAt": t - 540_000,
+                "coverSrc": media_src(DEMO_VID_COVER_PATH),
+                "placed": False,
+                "contents": {1: ("video/mp4", b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 4096)},
+            },
+            DEMO_IMG_REF: {
+                "contentRef": DEMO_IMG_REF,
+                "title": "首页配色与卡片层次草图",
+                "kind": "image",
+                "mime": "image/png",
+                "currentOwnerRevision": 2,
+                "revisions": [1, 2],
+                "threadId": "thread_demo_learning",
+                "threadTitle": "示例模型优化",
+                "cat": NAIGAI,
+                "updatedAt": t - 1_200_000,
+                "coverSrc": media_src(DEMO_IMG_V2_PATH),
+                "placed": True,
+                "contents": {1: self.media[DEMO_IMG_V1_PATH], 2: self.media[DEMO_IMG_V2_PATH]},
+            },
+        }
+        self.work_annotations[(DEMO_HTML_REF, 2)] = [
+            {
+                "id": "ann_demo_1",
+                "index": 1,
+                "body": "红图钉要跟网页正文保持清晰对比，点开直接看原句和意见。",
+                "quote": "插上红色编号图钉",
+                "prefix": "可以直接记下批注并在文末",
+                "suffix": "，也可以把原句引用回原对话。",
+                "ownerRevision": 2,
+                "authorName": "我",
+                "authorKind": "human",
+                "createdAt": t - 120_000,
+                "resolved": False,
+            },
+            {
+                "id": "ann_demo_2",
+                "index": 2,
+                "body": "外网下这个按需加载很省流量，保留。",
+                "quote": "先展示封面帧和播放按钮",
+                "prefix": "视频作品打开时",
+                "suffix": "，点一下播放后才按字节区间流式加载",
+                "ownerRevision": 2,
+                "authorName": "宪宪",
+                "authorKind": "cat",
+                "createdAt": t - 60_000,
+                "resolved": False,
+            },
+        ]
+
+        # Plant a tappable HTML work card on the main conversation so Screen 5 shows it immediately.
+        main_msgs = self.messages.setdefault("thread_demo_main", [])
+        if not any(m["id"] == "msg_demo_work_card" for m in main_msgs):
+            main_msgs.append(message(
+                "thread_demo_main",
+                "msg_demo_work_card",
+                author(XIANXIAN),
+                "手机端信息架构的最终稿做好了，点下面卡片可以直接全屏翻看和划字批注。",
+                t - 150_000,
+                blocks=[{
+                    "kind": "work",
+                    "contentRef": DEMO_HTML_REF,
+                    "ownerRevision": 2,
+                    "title": "手机端信息架构（最终稿）",
+                    "mediaKind": "html",
+                    "mime": "text/html",
+                }],
+            ))
+
+        self.tasks = {
+            "task_demo_review": {
+                "id": "task_demo_review",
+                "title": "手机端作品格与任务页（PR2）",
+                "plan": "补齐底栏作品格、全屏查看与划字批注、视频按需播放，以及对话里的任务页和重命名。",
+                "status": "awaiting_review",
+                "statusLabel": "等你看",
+                "updatedAt": t - 90_000,
+                "threadId": "thread_demo_main",
+                "targetThreadId": "thread_demo_phone",
+                "targetThreadTitle": "手机 App 第一版",
+                "ownerCat": NAIGAI,
+                "isEntrusted": True,
+                "steps": [
+                    {"title": "网关补齐作品列表、Range 206 内容与批注读写接口", "status": "done", "at": t - 900_000},
+                    {"title": "iOS 补齐作品格、全屏网页红图钉批注与视频封面按需播放", "status": "done", "at": t - 420_000},
+                    {"title": "请确认作品页和任务页的交互是否顺手，确认后即可点收下", "status": "doing", "note": "需要你确认"},
+                ],
+                "works": [self._work_summary(DEMO_HTML_REF), self._work_summary(DEMO_VID_REF)],
+                "blocker": "请点开下面两件作品看看排布和划字批注，满意就能直接收下。",
+                "nextStep": "请确认作品页和任务页的交互是否顺手，确认后即可点收下",
+                "canAccept": True,
+                "canStop": True,
+                "entrustedRevision": 4,
+            },
+            "task_demo_doing": {
+                "id": "task_demo_doing",
+                "title": "网关唤醒后增量同步优化",
+                "plan": "合盖唤醒后只补拉有变动的线程，避免全量重扫。",
+                "status": "doing",
+                "statusLabel": "进行中",
+                "updatedAt": t - 360_000,
+                "threadId": "thread_demo_main",
+                "targetThreadId": "thread_demo_reconnect",
+                "targetThreadTitle": "示例：网关断线重连测试",
+                "ownerCat": XIAOTAIYANG,
+                "isEntrusted": True,
+                "steps": [
+                    {"title": "统计合盖唤醒后的请求分布", "status": "done"},
+                    {"title": "改按游标增量补拉最近活跃对话", "status": "doing"},
+                    {"title": "跑断线重连回归套件", "status": "todo"},
+                    {"title": "提交代码请独立审查", "status": "todo"},
+                ],
+                "works": [],
+                "canAccept": False,
+                "canStop": True,
+                "entrustedRevision": 2,
+            },
+        }
+
+    def _work_summary(self, ref):
+        w = self.works[ref]
+        out = {
+            "contentRef": w["contentRef"],
+            "ownerRevision": w["currentOwnerRevision"],
+            "currentOwnerRevision": w["currentOwnerRevision"],
+            "title": w["title"],
+            "kind": w["kind"],
+            "mime": w["mime"],
+            "threadId": w["threadId"],
+            "threadTitle": w["threadTitle"],
+            "cat": w["cat"],
+            "updatedAt": w["updatedAt"],
+        }
+        if w.get("coverSrc"):
+            out["coverSrc"] = w["coverSrc"]
+        return out
 
     def _make(self, cid, title, c, kind, text, needs_you=0, unread=0):
         status = {"kind": kind, "text": text, "at": now_ms() - 600_000}
@@ -1017,6 +1212,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, body)
         if parts == ["v1", "cats"]:
             return self.send_json(200, {"cats": MENTION_CATS})
+        if parts == ["v1", "works"]:
+            return self.list_works(query)
+        if len(parts) >= 3 and parts[:2] == ["v1", "works"]:
+            ref = parts[2]
+            if len(parts) == 3:
+                return self.work_detail(ref, query)
+            if parts[3:] == ["content"]:
+                return self.work_content(ref, query)
+            if parts[3:] == ["annotations"]:
+                return self.get_work_annotations(ref, query)
+        if len(parts) == 3 and parts[:2] == ["v1", "tasks"]:
+            return self.get_task(parts[2])
         if parts == ["v1", "events"]:
             return self.stream(self.headers.get("Last-Event-ID"))
         if parts == ["v1", "conversations"]:
@@ -1027,6 +1234,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.error(404, "conversation_not_found", "没有这条对话")
             if len(parts) == 3:
                 return self.detail(cid)
+            if parts[3:] == ["tasks"]:
+                return self.list_conversation_tasks(cid)
             if parts[3:] == ["messages"]:
                 return self.older(cid, query)
             if len(parts) == 6 and parts[3] == "messages" and parts[5] == "process":
@@ -1220,6 +1429,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_message(parts[2], body)
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "stop":
             return self.stop(parts[2], body)
+        if len(parts) == 4 and parts[:2] == ["v1", "works"] and parts[3] == "annotations":
+            return self.create_work_annotation(parts[2], body)
+        if len(parts) == 4 and parts[:2] == ["v1", "tasks"] and parts[3] == "accept":
+            return self.accept_task(parts[2], body)
+        if len(parts) == 4 and parts[:2] == ["v1", "tasks"] and parts[3] == "stop":
+            return self.stop_task(parts[2], body)
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "read":
             # What the phone showed the owner; GET /dev/requests is where a test reads it back.
             seen = body.get("seen")
@@ -1249,6 +1464,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self.set_process_view(parts[2], body)
             if parts[3] == "draft":
                 return self.save_draft(parts[2], body)
+        self.error(404, "bad_request", "没有这个口")
+
+    def do_PATCH(self):
+        if self.offline():
+            return
+        path = urlparse(self.path).path
+        parts = [unquote(p) for p in path.strip("/").split("/")]
+        body = self.body()
+        STATE.log_request("PATCH", path, body)
+        if not self.authorized():
+            return
+        if len(parts) == 3 and parts[:2] == ["v1", "conversations"]:
+            return self.rename_conversation(parts[2], body)
+        if len(parts) == 3 and parts[:2] == ["v1", "tasks"]:
+            return self.rename_task(parts[2], body)
         self.error(404, "bad_request", "没有这个口")
 
     # -- endpoints --------------------------------------------------------
@@ -1317,9 +1547,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(200, {"group": info, "conversations": [STATE.conversations[m] for m in members]})
 
     def media(self, host_path):
-        # Like the gateway: host uploads by name (kept a day), and work media (never kept: a work can be withdrawn).
+        # Like the gateway: host uploads by name (kept a day), work covers, and work media (never kept: a work can be withdrawn).
         work = re.fullmatch(r"/api/content-publications/work%3A[0-9a-f]{64}/media/[1-9][0-9]*", host_path)
-        if not work and not re.fullmatch(r"/uploads/[A-Za-z0-9._-]+", host_path):
+        cover = host_path.startswith("/api/works/cover/image?")
+        if not work and not cover and not re.fullmatch(r"/uploads/[A-Za-z0-9._-]+", host_path):
             return self.error(400, "bad_media_path", "不是能取的图")
         with STATE.lock:
             found = STATE.media.get(host_path)
@@ -1333,9 +1564,246 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "private, no-store" if work else "private, max-age=86400")
+        self.send_header("Cache-Control", "private, no-store" if (work or cover) else "private, max-age=86400")
         self.end_headers()
         self.wfile.write(data)
+
+    # -- PR2 endpoints ----------------------------------------------------
+
+    def list_works(self, query):
+        flt = query.get("filter") or "recent"
+        if flt not in ("recent", "placed", "html", "image", "video"):
+            return self.error(400, "bad_request", "filter 不对")
+        q = (query.get("q") or "").strip().lower()
+        with STATE.lock:
+            items = []
+            for ref, w in STATE.works.items():
+                if flt == "placed" and not w.get("placed"):
+                    continue
+                if flt in ("html", "image", "video") and w["kind"] != flt:
+                    continue
+                summary = STATE._work_summary(ref)
+                if q:
+                    hay = f"{summary['title']} {summary['threadTitle']} {(summary.get('cat') or {}).get('name', '')}".lower()
+                    if q not in hay:
+                        continue
+                items.append(summary)
+            items.sort(key=lambda x: -x["updatedAt"])
+        self.send_json(200, {"works": items, "complete": True})
+
+    def work_detail(self, ref, query):
+        with STATE.lock:
+            w = STATE.works.get(ref)
+            if not w:
+                return self.error(404, "work_not_found", "没有这件作品")
+            rev = int(query.get("revision") or w["currentOwnerRevision"])
+            if rev not in w["contents"]:
+                rev = w["currentOwnerRevision"]
+            detail = {
+                "contentRef": w["contentRef"],
+                "title": w["title"],
+                "kind": w["kind"],
+                "mime": w["mime"],
+                "ownerRevision": rev,
+                "currentOwnerRevision": w["currentOwnerRevision"],
+                "revisions": list(w["revisions"]),
+                "threadId": w["threadId"],
+                "threadTitle": w["threadTitle"],
+                "cat": w["cat"],
+                "contentUrl": f"/v1/works/{quote(ref, safe='')}/content?revision={rev}",
+                "updatedAt": w["updatedAt"],
+            }
+            if w["kind"] == "image":
+                detail["coverSrc"] = media_src(DEMO_IMG_V1_PATH if rev == 1 else DEMO_IMG_V2_PATH)
+            elif w.get("coverSrc"):
+                detail["coverSrc"] = w["coverSrc"]
+        self.send_json(200, {"work": detail})
+
+    def work_content(self, ref, query):
+        with STATE.lock:
+            w = STATE.works.get(ref)
+            if not w:
+                return self.error(404, "work_not_found", "没有这件作品")
+            rev = int(query.get("revision") or w["currentOwnerRevision"])
+            pair = w["contents"].get(rev)
+        if not pair:
+            return self.error(404, "work_not_found", "没有这个版本")
+        mime, data = pair
+        range_hdr = self.headers.get("Range")
+        if range_hdr:
+            m = re.fullmatch(r"bytes=(\d*)-(\d*)", range_hdr.strip())
+            if m:
+                total = len(data)
+                start = int(m.group(1)) if m.group(1) else 0
+                end = min(total - 1, int(m.group(2))) if m.group(2) else total - 1
+                if start >= total or start > end:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{total}")
+                    self.end_headers()
+                    return
+                chunk = data[start:end + 1]
+                self.send_response(206)
+                self.send_header("Content-Type", mime)
+                self.send_header("Content-Length", str(len(chunk)))
+                self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Cache-Control", "private, no-store")
+                self.end_headers()
+                self.wfile.write(chunk)
+                return
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", "private, no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def get_work_annotations(self, ref, query):
+        rev = int(query.get("revision") or 1)
+        with STATE.lock:
+            anns = copy.deepcopy(STATE.work_annotations.get((ref, rev), []))
+        self.send_json(200, {"reviewId": f"rev_demo_{rev}" if anns else None, "revision": len(anns) if anns else None,
+                             "authorCatId": None, "annotations": anns})
+
+    def create_work_annotation(self, ref, body):
+        rev = int(body.get("revision") or 1)
+        note_body = (body.get("body") or "").strip()
+        quote_text = re.sub(r"\s+", " ", (body.get("quote") or "")).strip()
+        op_id = (body.get("operationId") or "").strip() or None
+        if not note_body or not quote_text:
+            return self.error(400, "bad_request", "缺 quote 或 body")
+        with STATE.lock:
+            anns = STATE.work_annotations.setdefault((ref, rev), [])
+            if op_id:
+                existing = next((a for a in anns if a.get("operationId") == op_id), None)
+                if existing:
+                    if existing.get("body") == note_body and existing.get("quote") == quote_text:
+                        all_anns = copy.deepcopy(anns)
+                        return self.send_json(200, {"reviewId": f"rev_demo_{rev}", "revision": len(all_anns),
+                                                    "annotation": copy.deepcopy(existing), "annotations": all_anns,
+                                                    "replayed": True})
+                    return self.error(409, "operation_reused", "同一提交编号对应的批注内容已变更")
+            ann = {
+                "id": f"ann_demo_{len(anns) + 1}_{now_ms()}",
+                "operationId": op_id,
+                "index": len(anns) + 1,
+                "body": note_body,
+                "quote": quote_text,
+                "prefix": (body.get("prefix") or "").strip() or None,
+                "suffix": (body.get("suffix") or "").strip() or None,
+                "ownerRevision": rev,
+                "authorName": "我",
+                "authorKind": "human",
+                "createdAt": now_ms(),
+                "resolved": False,
+            }
+            anns.append(ann)
+            all_anns = copy.deepcopy(anns)
+        self.send_json(201, {"reviewId": f"rev_demo_{rev}", "revision": len(all_anns), "annotation": ann, "annotations": all_anns})
+
+    def rename_conversation(self, cid, body):
+        title = (body.get("title") or "").strip()
+        if not title:
+            return self.error(400, "bad_request", "标题不能为空")
+        with STATE.lock:
+            convo = STATE.conversations.get(cid)
+            if not convo:
+                return self.error(404, "conversation_not_found", "没有这条对话")
+            convo["title"] = title
+            for star in STATE.home.get("stars", []):
+                if star["id"] == cid:
+                    star["title"] = title
+            if (STATE.home.get("generalConversation") or {}).get("id") == cid:
+                STATE.home["generalConversation"]["title"] = title
+            updated = copy.deepcopy(convo)
+        STATE.emit("home", STATE.home_body())
+        self.send_json(200, {"conversation": updated})
+
+    def list_conversation_tasks(self, cid):
+        with STATE.lock:
+            items = []
+            for t in STATE.tasks.values():
+                if t["threadId"] == cid or t["targetThreadId"] == cid:
+                    items.append({k: t[k] for k in ("id", "title", "plan", "status", "statusLabel", "updatedAt",
+                                                    "threadId", "targetThreadId", "targetThreadTitle", "ownerCat", "isEntrusted")})
+            rank = {"awaiting_review": 0, "doing": 1, "todo": 2, "done": 3, "cancelled": 4}
+            items.sort(key=lambda x: (rank.get(x["status"], 9), -x["updatedAt"]))
+        self.send_json(200, {"tasks": items})
+
+    def get_task(self, tid):
+        with STATE.lock:
+            task = STATE.tasks.get(tid)
+            if not task:
+                return self.error(404, "task_not_found", "没有这个任务")
+            out = copy.deepcopy(task)
+        self.send_json(200, {"task": out})
+
+    def rename_task(self, tid, body):
+        title = (body.get("title") or "").strip()
+        if not title:
+            return self.error(400, "bad_request", "标题不能为空")
+        with STATE.lock:
+            task = STATE.tasks.get(tid)
+            if not task:
+                return self.error(404, "task_not_found", "没有这个任务")
+            task["title"] = title
+            task["updatedAt"] = now_ms()
+            out = copy.deepcopy(task)
+        self.send_json(200, {"task": out})
+
+    def accept_task(self, tid, body):
+        with STATE.lock:
+            task = STATE.tasks.get(tid)
+            if not task:
+                return self.error(404, "task_not_found", "没有这个任务")
+            if task.get("isEntrusted"):
+                expected = body.get("expectedRevision")
+                if not isinstance(expected, int) or expected < 1:
+                    return self.error(400, "missing_expected_revision", "缺少任务版本号")
+                if expected != task.get("entrustedRevision"):
+                    return self.error(409, "revision_conflict", "任务刚有更新，请刷新后再确认")
+            if not task.get("canAccept"):
+                return self.error(409, "task_running", "还在运行中，暂时不能收下")
+            task["status"] = "done"
+            task["statusLabel"] = "已完成"
+            task["canAccept"] = False
+            task["canStop"] = False
+            task["blocker"] = None
+            if task.get("entrustedRevision"):
+                task["entrustedRevision"] += 1
+            task["updatedAt"] = now_ms()
+            for s in task.get("steps", []):
+                s["status"] = "done"
+            out = copy.deepcopy(task)
+        self.send_json(200, {"task": out})
+
+    def stop_task(self, tid, body):
+        with STATE.lock:
+            task = STATE.tasks.get(tid)
+            if not task:
+                return self.error(404, "task_not_found", "没有这个任务")
+            if task.get("isEntrusted"):
+                expected = body.get("expectedRevision")
+                if not isinstance(expected, int) or expected < 1:
+                    return self.error(400, "missing_expected_revision", "缺少任务版本号")
+                if expected != task.get("entrustedRevision"):
+                    return self.error(409, "revision_conflict", "任务刚有更新，请刷新后再确认")
+            if not task.get("canStop"):
+                return self.error(409, "task_not_stoppable", "没有正在等待的操作，无法停下")
+            task["status"] = "cancelled"
+            task["statusLabel"] = "已停下"
+            task["canAccept"] = False
+            task["canStop"] = False
+            task["blocker"] = None
+            if task.get("entrustedRevision"):
+                task["entrustedRevision"] += 1
+            task["updatedAt"] = now_ms()
+            out = copy.deepcopy(task)
+        self.send_json(200, {
+            "task": out,
+            "stopOutcome": {"kind": "entrusted_cancelled", "executionStopState": "stopped"},
+        })
 
     def plant_pictures(self, cid):
         with STATE.lock:

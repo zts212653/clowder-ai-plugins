@@ -817,12 +817,33 @@ public struct Quote: Codable, Hashable, Sendable {
 /// arrives as `unsupported` and is shown as a one-line placeholder.
 public enum MessageBlock: Codable, Hashable, Sendable {
     case card(Card)
+    /// A published work (HTML page, image, or video) attached to a message. Tapping opens the full-screen viewer.
+    case work(Work)
     /// Pictures: a cat's gallery, or the pictures a message carries. Each `src` is a gateway path
     /// (`/v1/media?u=…`) read with the device key.
     case images(Images)
     /// Generic files attached to a message.
     case files(Files)
     case unsupported(title: String?)
+
+    public struct Work: Codable, Hashable, Sendable {
+        public var contentRef: String
+        public var ownerRevision: Int
+        public var title: String
+        public var mediaKind: WorkMediaKind
+        public var mime: String?
+        public var coverSrc: String?
+
+        public init(contentRef: String, ownerRevision: Int, title: String, mediaKind: WorkMediaKind,
+                    mime: String? = nil, coverSrc: String? = nil) {
+            self.contentRef = contentRef
+            self.ownerRevision = ownerRevision
+            self.title = title
+            self.mediaKind = mediaKind
+            self.mime = mime
+            self.coverSrc = coverSrc
+        }
+    }
 
     public struct Files: Codable, Hashable, Sendable {
         public var items: [Item]
@@ -905,6 +926,8 @@ public enum MessageBlock: Codable, Hashable, Sendable {
         let kind = try c.decodeIfPresent(String.self, forKey: .kind)
         if kind == "card", let card = try? Card(from: decoder) {
             self = .card(card)
+        } else if kind == "work", let work = try? Work(from: decoder), !work.contentRef.isEmpty, work.ownerRevision >= 1 {
+            self = .work(work)
         } else if kind == "images", let images = try? Images(from: decoder), !images.items.isEmpty {
             self = .images(images)
         } else if kind == "files", let files = try? Files(from: decoder), !files.items.isEmpty {
@@ -920,6 +943,9 @@ public enum MessageBlock: Codable, Hashable, Sendable {
         case .card(let card):
             try c.encode("card", forKey: .kind)
             try card.encode(to: encoder)
+        case .work(let work):
+            try c.encode("work", forKey: .kind)
+            try work.encode(to: encoder)
         case .images(let images):
             try c.encode("images", forKey: .kind)
             try images.encode(to: encoder)
@@ -1405,3 +1431,680 @@ public struct ErrorBody: Codable, Hashable, Sendable {
 }
 
 struct EmptyBody: Codable, Sendable {}
+
+// MARK: - PR2: Works, Annotations, Rename & Tasks
+
+public enum WorkMediaKind: String, Codable, Hashable, Sendable {
+    case html
+    case image
+    case video
+
+    public var label: String {
+        switch self {
+        case .html: "网页"
+        case .image: "图片"
+        case .video: "视频"
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = WorkMediaKind(rawValue: raw) ?? .html
+    }
+}
+
+public enum WorksFilter: String, Codable, Hashable, Sendable, CaseIterable, Identifiable {
+    case recent
+    case placed
+    case html
+    case image
+    case video
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .recent: "最近"
+        case .placed: "摆出来的"
+        case .html: "网页"
+        case .image: "图片"
+        case .video: "视频"
+        }
+    }
+}
+
+public struct WorkSummary: Codable, Hashable, Sendable, Identifiable {
+    public var contentRef: String
+    public var ownerRevision: Int
+    public var currentOwnerRevision: Int
+    public var title: String
+    public var kind: WorkMediaKind
+    public var mime: String?
+    public var threadId: String
+    public var threadTitle: String
+    public var cat: CatRef?
+    public var updatedAt: EpochMs
+    public var coverSrc: String?
+    public var sourceMessageId: String?
+
+    public var id: String { "\(contentRef)#\(ownerRevision)" }
+
+    public init(contentRef: String, ownerRevision: Int, currentOwnerRevision: Int? = nil, title: String,
+                kind: WorkMediaKind, mime: String? = nil, threadId: String, threadTitle: String,
+                cat: CatRef? = nil, updatedAt: EpochMs = 0, coverSrc: String? = nil, sourceMessageId: String? = nil) {
+        self.contentRef = contentRef
+        self.ownerRevision = ownerRevision
+        self.currentOwnerRevision = currentOwnerRevision ?? ownerRevision
+        self.title = title
+        self.kind = kind
+        self.mime = mime
+        self.threadId = threadId
+        self.threadTitle = threadTitle
+        self.cat = cat
+        self.updatedAt = updatedAt
+        self.coverSrc = coverSrc
+        self.sourceMessageId = sourceMessageId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case contentRef, ownerRevision, currentOwnerRevision, title, kind, mime, threadId, threadTitle, cat, updatedAt, coverSrc, sourceMessageId
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        contentRef = try c.decode(String.self, forKey: .contentRef)
+        ownerRevision = try c.decodeIfPresent(Int.self, forKey: .ownerRevision) ?? 1
+        currentOwnerRevision = try c.decodeIfPresent(Int.self, forKey: .currentOwnerRevision) ?? ownerRevision
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? "作品"
+        kind = try c.decodeIfPresent(WorkMediaKind.self, forKey: .kind) ?? .html
+        mime = try c.decodeIfPresent(String.self, forKey: .mime)
+        threadId = try c.decodeIfPresent(String.self, forKey: .threadId) ?? ""
+        threadTitle = try c.decodeIfPresent(String.self, forKey: .threadTitle) ?? ""
+        cat = try c.decodeIfPresent(CatRef.self, forKey: .cat)
+        updatedAt = try c.decodeIfPresent(EpochMs.self, forKey: .updatedAt) ?? 0
+        coverSrc = try c.decodeIfPresent(String.self, forKey: .coverSrc)
+        sourceMessageId = try c.decodeIfPresent(String.self, forKey: .sourceMessageId)
+    }
+}
+
+public struct WorksPage: Codable, Hashable, Sendable {
+    public var works: [WorkSummary]
+    public var nextCursor: String?
+    public var complete: Bool
+
+    public init(works: [WorkSummary], nextCursor: String? = nil, complete: Bool = true) {
+        self.works = works
+        self.nextCursor = nextCursor
+        self.complete = complete
+    }
+
+    enum CodingKeys: String, CodingKey { case works, nextCursor, complete }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        works = try c.decodeIfPresent([WorkSummary].self, forKey: .works) ?? []
+        nextCursor = try c.decodeIfPresent(String.self, forKey: .nextCursor)
+        complete = try c.decodeIfPresent(Bool.self, forKey: .complete) ?? (nextCursor == nil)
+    }
+}
+
+public struct WorkDetail: Codable, Hashable, Sendable, Identifiable {
+    public var contentRef: String
+    public var title: String
+    public var kind: WorkMediaKind
+    public var mime: String
+    public var ownerRevision: Int
+    public var currentOwnerRevision: Int
+    public var revisions: [Int]
+    public var threadId: String?
+    public var threadTitle: String?
+    public var cat: CatRef?
+    public var coverSrc: String?
+    public var contentUrl: String
+    public var updatedAt: EpochMs?
+
+    public var id: String { "\(contentRef)#\(ownerRevision)" }
+
+    public init(contentRef: String, title: String, kind: WorkMediaKind, mime: String,
+                ownerRevision: Int, currentOwnerRevision: Int, revisions: [Int],
+                threadId: String? = nil, threadTitle: String? = nil, cat: CatRef? = nil,
+                coverSrc: String? = nil, contentUrl: String, updatedAt: EpochMs? = nil) {
+        self.contentRef = contentRef
+        self.title = title
+        self.kind = kind
+        self.mime = mime
+        self.ownerRevision = ownerRevision
+        self.currentOwnerRevision = currentOwnerRevision
+        self.revisions = revisions
+        self.threadId = threadId
+        self.threadTitle = threadTitle
+        self.cat = cat
+        self.coverSrc = coverSrc
+        self.contentUrl = contentUrl
+        self.updatedAt = updatedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case contentRef, title, kind, mime, ownerRevision, currentOwnerRevision, revisions, threadId, threadTitle, cat, coverSrc, contentUrl, updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        contentRef = try c.decode(String.self, forKey: .contentRef)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? "作品"
+        kind = try c.decodeIfPresent(WorkMediaKind.self, forKey: .kind) ?? .html
+        mime = try c.decodeIfPresent(String.self, forKey: .mime) ?? "application/octet-stream"
+        ownerRevision = try c.decodeIfPresent(Int.self, forKey: .ownerRevision) ?? 1
+        currentOwnerRevision = try c.decodeIfPresent(Int.self, forKey: .currentOwnerRevision) ?? ownerRevision
+        revisions = try c.decodeIfPresent([Int].self, forKey: .revisions) ?? Array(1...max(1, currentOwnerRevision))
+        threadId = try c.decodeIfPresent(String.self, forKey: .threadId)
+        threadTitle = try c.decodeIfPresent(String.self, forKey: .threadTitle)
+        cat = try c.decodeIfPresent(CatRef.self, forKey: .cat)
+        coverSrc = try c.decodeIfPresent(String.self, forKey: .coverSrc)
+        contentUrl = try c.decode(String.self, forKey: .contentUrl)
+        updatedAt = try c.decodeIfPresent(EpochMs.self, forKey: .updatedAt)
+    }
+}
+
+public struct WorkDetailResponse: Codable, Hashable, Sendable {
+    public var work: WorkDetail
+}
+
+public struct WorkAnnotation: Codable, Hashable, Sendable, Identifiable {
+    public enum AuthorKind: String, Codable, Hashable, Sendable {
+        case human
+        case cat
+
+        public init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = AuthorKind(rawValue: raw) ?? .human
+        }
+    }
+
+    public var id: String
+    public var index: Int
+    public var body: String
+    public var quote: String
+    public var prefix: String?
+    public var suffix: String?
+    public var ownerRevision: Int
+    public var authorName: String
+    public var authorKind: AuthorKind
+    public var createdAt: EpochMs
+    public var resolved: Bool
+
+    public init(id: String, index: Int, body: String, quote: String, prefix: String? = nil, suffix: String? = nil,
+                ownerRevision: Int = 1, authorName: String = "我", authorKind: AuthorKind = .human,
+                createdAt: EpochMs = 0, resolved: Bool = false) {
+        self.id = id
+        self.index = index
+        self.body = body
+        self.quote = quote
+        self.prefix = prefix
+        self.suffix = suffix
+        self.ownerRevision = ownerRevision
+        self.authorName = authorName
+        self.authorKind = authorKind
+        self.createdAt = createdAt
+        self.resolved = resolved
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, index, body, quote, prefix, suffix, ownerRevision, authorName, authorKind, createdAt, resolved
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        index = try c.decodeIfPresent(Int.self, forKey: .index) ?? 1
+        body = try c.decode(String.self, forKey: .body)
+        quote = try c.decodeIfPresent(String.self, forKey: .quote) ?? ""
+        prefix = try c.decodeIfPresent(String.self, forKey: .prefix)
+        suffix = try c.decodeIfPresent(String.self, forKey: .suffix)
+        ownerRevision = try c.decodeIfPresent(Int.self, forKey: .ownerRevision) ?? 1
+        authorName = try c.decodeIfPresent(String.self, forKey: .authorName) ?? "我"
+        authorKind = try c.decodeIfPresent(AuthorKind.self, forKey: .authorKind) ?? .human
+        createdAt = try c.decodeIfPresent(EpochMs.self, forKey: .createdAt) ?? 0
+        resolved = try c.decodeIfPresent(Bool.self, forKey: .resolved) ?? false
+    }
+}
+
+public struct WorkAnnotationsResponse: Codable, Hashable, Sendable {
+    public var reviewId: String?
+    public var revision: Int?
+    public var authorCatId: String?
+    public var annotations: [WorkAnnotation]
+
+    public init(reviewId: String? = nil, revision: Int? = nil, authorCatId: String? = nil, annotations: [WorkAnnotation] = []) {
+        self.reviewId = reviewId
+        self.revision = revision
+        self.authorCatId = authorCatId
+        self.annotations = annotations
+    }
+
+    enum CodingKeys: String, CodingKey { case reviewId, revision, authorCatId, annotations }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        reviewId = try c.decodeIfPresent(String.self, forKey: .reviewId)
+        revision = try c.decodeIfPresent(Int.self, forKey: .revision)
+        authorCatId = try c.decodeIfPresent(String.self, forKey: .authorCatId)
+        annotations = try c.decodeIfPresent([WorkAnnotation].self, forKey: .annotations) ?? []
+    }
+}
+
+public struct CreateWorkAnnotationRequest: Encodable, Sendable {
+    public var revision: Int
+    public var threadId: String?
+    public var kind: WorkMediaKind?
+    public var quote: String
+    public var prefix: String?
+    public var suffix: String?
+    public var body: String
+    public var operationId: String
+}
+
+public struct CreateWorkAnnotationResponse: Codable, Hashable, Sendable {
+    public var reviewId: String
+    public var revision: Int
+    public var annotation: WorkAnnotation?
+    public var annotations: [WorkAnnotation]
+    public var replayed: Bool
+
+    enum CodingKeys: String, CodingKey { case reviewId, revision, annotation, annotations, replayed }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        reviewId = try c.decode(String.self, forKey: .reviewId)
+        revision = try c.decodeIfPresent(Int.self, forKey: .revision) ?? 1
+        annotation = try c.decodeIfPresent(WorkAnnotation.self, forKey: .annotation)
+        annotations = try c.decodeIfPresent([WorkAnnotation].self, forKey: .annotations) ?? []
+        replayed = try c.decodeIfPresent(Bool.self, forKey: .replayed) ?? false
+    }
+}
+
+/// Pure state machine for composing and submitting one work annotation:
+/// locks text while a submit is in flight so late typing is never dropped on dismiss,
+/// keeps `operationId` stable when retrying the exact failed text, and rotates
+/// `operationId` once the text is edited after a failed attempt.
+public struct AnnotationSubmissionDraft: Equatable, Sendable {
+    public private(set) var text: String
+    public private(set) var submitting: Bool = false
+    public private(set) var operationId: String
+    private var attemptedText: String?
+
+    public init(text: String = "", operationId: String = UUID().uuidString.lowercased()) {
+        self.text = text
+        self.operationId = operationId
+    }
+
+    @discardableResult
+    public mutating func setText(_ next: String, newOperationId: () -> String = { UUID().uuidString.lowercased() }) -> Bool {
+        guard !submitting else { return false }
+        text = next
+        if let attemptedText, next.trimmingCharacters(in: .whitespacesAndNewlines) != attemptedText {
+            operationId = newOperationId()
+            self.attemptedText = nil
+        }
+        return true
+    }
+
+    public mutating func beginSubmit() -> (body: String, operationId: String)? {
+        guard !submitting else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        submitting = true
+        attemptedText = trimmed
+        return (trimmed, operationId)
+    }
+
+    public mutating func finishFailure() {
+        submitting = false
+    }
+
+    public mutating func finishSuccess() {
+        submitting = false
+    }
+}
+
+/// Keeps one sticky `decisionId` per viewed entrusted-task revision across retries,
+/// rotating automatically when the task refreshes to a newer revision.
+public struct EntrustedDecisionAttempt: Equatable, Sendable {
+    public private(set) var revision: Int?
+    public private(set) var decisionId: String?
+
+    public init() {}
+
+    public mutating func token(for revision: Int?, newId: () -> String = { UUID().uuidString.lowercased() }) -> String? {
+        guard let revision else { return nil }
+        if self.revision == revision, let decisionId { return decisionId }
+        let fresh = newId()
+        self.revision = revision
+        self.decisionId = fresh
+        return fresh
+    }
+
+    public mutating func reset() {
+        revision = nil
+        decisionId = nil
+    }
+}
+
+public struct RenameConversationRequest: Encodable, Sendable {
+    public var title: String
+}
+
+public struct RenameConversationResponse: Codable, Hashable, Sendable {
+    public var conversation: Conversation
+}
+
+public enum TaskStatusKind: Hashable, Sendable, Codable {
+    case todo
+    case doing
+    case awaitingReview
+    case done
+    case cancelled
+    case unknown(String)
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "todo": self = .todo
+        case "doing": self = .doing
+        case "awaiting_review": self = .awaitingReview
+        case "done": self = .done
+        case "cancelled": self = .cancelled
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .todo: "todo"
+        case .doing: "doing"
+        case .awaitingReview: "awaiting_review"
+        case .done: "done"
+        case .cancelled: "cancelled"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+public struct TaskStep: Codable, Hashable, Sendable, Identifiable {
+    public enum Status: String, Codable, Hashable, Sendable {
+        case done, doing, todo
+
+        public init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = Status(rawValue: raw) ?? .todo
+        }
+    }
+
+    public var title: String
+    public var status: Status
+    public var note: String?
+    public var at: EpochMs?
+
+    public var id: String { "\(status.rawValue):\(title)" }
+
+    public init(title: String, status: Status, note: String? = nil, at: EpochMs? = nil) {
+        self.title = title
+        self.status = status
+        self.note = note
+        self.at = at
+    }
+}
+
+public struct TaskSummary: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var title: String
+    public var plan: String
+    public var status: TaskStatusKind
+    public var statusLabel: String
+    public var updatedAt: EpochMs
+    public var threadId: String
+    public var targetThreadId: String
+    public var targetThreadTitle: String
+    public var ownerCat: CatRef?
+    public var isEntrusted: Bool
+
+    public init(id: String, title: String, plan: String = "", status: TaskStatusKind = .doing, statusLabel: String = "进行中",
+                updatedAt: EpochMs = 0, threadId: String, targetThreadId: String, targetThreadTitle: String = "",
+                ownerCat: CatRef? = nil, isEntrusted: Bool = false) {
+        self.id = id
+        self.title = title
+        self.plan = plan
+        self.status = status
+        self.statusLabel = statusLabel
+        self.updatedAt = updatedAt
+        self.threadId = threadId
+        self.targetThreadId = targetThreadId
+        self.targetThreadTitle = targetThreadTitle
+        self.ownerCat = ownerCat
+        self.isEntrusted = isEntrusted
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, plan, status, statusLabel, updatedAt, threadId, targetThreadId, targetThreadTitle, ownerCat, isEntrusted
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? "未命名任务"
+        plan = try c.decodeIfPresent(String.self, forKey: .plan) ?? ""
+        status = try c.decodeIfPresent(TaskStatusKind.self, forKey: .status) ?? .doing
+        statusLabel = try c.decodeIfPresent(String.self, forKey: .statusLabel) ?? ""
+        updatedAt = try c.decodeIfPresent(EpochMs.self, forKey: .updatedAt) ?? 0
+        threadId = try c.decodeIfPresent(String.self, forKey: .threadId) ?? ""
+        targetThreadId = try c.decodeIfPresent(String.self, forKey: .targetThreadId) ?? threadId
+        targetThreadTitle = try c.decodeIfPresent(String.self, forKey: .targetThreadTitle) ?? ""
+        ownerCat = try c.decodeIfPresent(CatRef.self, forKey: .ownerCat)
+        isEntrusted = try c.decodeIfPresent(Bool.self, forKey: .isEntrusted) ?? false
+    }
+}
+
+public enum TaskStopActionKind: Hashable, Sendable, Codable {
+    case cancelEntrusted
+    case cancelWait
+    case unknown(String)
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "cancel_entrusted": self = .cancelEntrusted
+        case "cancel_wait": self = .cancelWait
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .cancelEntrusted: "cancel_entrusted"
+        case .cancelWait: "cancel_wait"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+public enum TaskExecutionStopState: Hashable, Sendable, Codable {
+    case notRequested
+    case notRunning
+    case preventedStart
+    case stopped
+    case notStopped
+    case unknown(String)
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "not_requested": self = .notRequested
+        case "not_running": self = .notRunning
+        case "prevented_start": self = .preventedStart
+        case "stopped": self = .stopped
+        case "not_stopped": self = .notStopped
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .notRequested: "not_requested"
+        case .notRunning: "not_running"
+        case .preventedStart: "prevented_start"
+        case .stopped: "stopped"
+        case .notStopped: "not_stopped"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+public struct TaskStopOutcome: Codable, Hashable, Sendable {
+    public var kind: String
+    public var executionStopState: TaskExecutionStopState?
+    public var executionStopReasonCode: String?
+
+    public init(kind: String, executionStopState: TaskExecutionStopState? = nil, executionStopReasonCode: String? = nil) {
+        self.kind = kind
+        self.executionStopState = executionStopState
+        self.executionStopReasonCode = executionStopReasonCode
+    }
+}
+
+public struct TaskDetail: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var title: String
+    public var plan: String
+    public var status: TaskStatusKind
+    public var statusLabel: String
+    public var updatedAt: EpochMs
+    public var threadId: String
+    public var targetThreadId: String
+    public var targetThreadTitle: String
+    public var ownerCat: CatRef?
+    public var isEntrusted: Bool
+    public var steps: [TaskStep]
+    public var works: [WorkSummary]
+    /// Works on the execution thread not explicitly attributed to this task.
+    public var threadWorks: [WorkSummary]
+    public var blocker: String?
+    public var nextStep: String?
+    public var canAccept: Bool
+    public var canStop: Bool
+    public var stopAction: TaskStopActionKind?
+    public var entrustedRevision: Int?
+
+    public init(id: String, title: String, plan: String = "", status: TaskStatusKind = .doing, statusLabel: String = "进行中",
+                updatedAt: EpochMs = 0, threadId: String, targetThreadId: String, targetThreadTitle: String = "",
+                ownerCat: CatRef? = nil, isEntrusted: Bool = false, steps: [TaskStep] = [], works: [WorkSummary] = [],
+                threadWorks: [WorkSummary] = [], blocker: String? = nil, nextStep: String? = nil,
+                canAccept: Bool = false, canStop: Bool = false, stopAction: TaskStopActionKind? = nil,
+                entrustedRevision: Int? = nil) {
+        self.id = id
+        self.title = title
+        self.plan = plan
+        self.status = status
+        self.statusLabel = statusLabel
+        self.updatedAt = updatedAt
+        self.threadId = threadId
+        self.targetThreadId = targetThreadId
+        self.targetThreadTitle = targetThreadTitle
+        self.ownerCat = ownerCat
+        self.isEntrusted = isEntrusted
+        self.steps = steps
+        self.works = works
+        self.threadWorks = threadWorks
+        self.blocker = blocker
+        self.nextStep = nextStep
+        self.canAccept = canAccept
+        self.canStop = canStop
+        self.stopAction = stopAction
+        self.entrustedRevision = entrustedRevision
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, plan, status, statusLabel, updatedAt, threadId, targetThreadId, targetThreadTitle, ownerCat, isEntrusted
+        case steps, works, threadWorks, blocker, nextStep, canAccept, canStop, stopAction, entrustedRevision
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? "未命名任务"
+        plan = try c.decodeIfPresent(String.self, forKey: .plan) ?? ""
+        status = try c.decodeIfPresent(TaskStatusKind.self, forKey: .status) ?? .doing
+        statusLabel = try c.decodeIfPresent(String.self, forKey: .statusLabel) ?? ""
+        updatedAt = try c.decodeIfPresent(EpochMs.self, forKey: .updatedAt) ?? 0
+        threadId = try c.decodeIfPresent(String.self, forKey: .threadId) ?? ""
+        targetThreadId = try c.decodeIfPresent(String.self, forKey: .targetThreadId) ?? threadId
+        targetThreadTitle = try c.decodeIfPresent(String.self, forKey: .targetThreadTitle) ?? ""
+        ownerCat = try c.decodeIfPresent(CatRef.self, forKey: .ownerCat)
+        isEntrusted = try c.decodeIfPresent(Bool.self, forKey: .isEntrusted) ?? false
+        steps = try c.decodeIfPresent([TaskStep].self, forKey: .steps) ?? []
+        works = try c.decodeIfPresent([WorkSummary].self, forKey: .works) ?? []
+        threadWorks = try c.decodeIfPresent([WorkSummary].self, forKey: .threadWorks) ?? []
+        blocker = try c.decodeIfPresent(String.self, forKey: .blocker)
+        nextStep = try c.decodeIfPresent(String.self, forKey: .nextStep)
+        canAccept = try c.decodeIfPresent(Bool.self, forKey: .canAccept) ?? false
+        canStop = try c.decodeIfPresent(Bool.self, forKey: .canStop) ?? false
+        stopAction = try c.decodeIfPresent(TaskStopActionKind.self, forKey: .stopAction)
+        entrustedRevision = try c.decodeIfPresent(Int.self, forKey: .entrustedRevision)
+    }
+}
+
+public struct TasksListResponse: Codable, Hashable, Sendable {
+    public var tasks: [TaskSummary]
+}
+
+public struct TaskDetailResponse: Codable, Hashable, Sendable {
+    public var task: TaskDetail
+}
+
+public struct StopTaskResponse: Codable, Hashable, Sendable {
+    public var task: TaskDetail
+    public var stopOutcome: TaskStopOutcome?
+
+    public init(task: TaskDetail, stopOutcome: TaskStopOutcome? = nil) {
+        self.task = task
+        self.stopOutcome = stopOutcome
+    }
+}
+
+struct RenameTaskRequest: Encodable {
+    var title: String
+}
+
+struct AcceptTaskRequest: Encodable {
+    var expectedRevision: Int?
+    var decisionId: String?
+}
+
+struct StopTaskRequest: Encodable {
+    var reason: String?
+    var expectedRevision: Int?
+    var decisionId: String?
+}

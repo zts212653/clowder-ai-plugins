@@ -22,6 +22,8 @@ import { readThreadInto, takeThreadAnswer } from '../state/thread-reads.js';
 import { createAvatarRoute, type AvatarResizer } from './avatars.js';
 import { createHomeRoutes } from './home-routes.js';
 import { serveMedia } from './media.js';
+import { createTasksRoutes } from './tasks-routes.js';
+import { createWorksRoutes } from './works-routes.js';
 import {
   buildQuoteContextAttachment,
   FILES_ONLY_TEXT,
@@ -568,6 +570,7 @@ export function createRoutes(s: RouteServices) {
     if (body.view !== 'brief' && body.view !== 'detail') throw new HttpError(400, 'bad_request', 'view must be brief or detail');
     requireNotRevoked(device);
     await requireConversation(threadId);
+    requireNotRevoked(device);
     let thread: UpstreamThread;
     const sent = s.store.threadsMark();
     try {
@@ -607,9 +610,31 @@ export function createRoutes(s: RouteServices) {
     }
   }
 
+  /** `PATCH /v1/conversations/:id` `{"title"}`: rename a conversation on the host and update home. */
+  async function renameConversation(threadId: string, device: DeviceRecord, req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await readJson(req);
+    const title = str(body.title, 200)?.trim();
+    if (!title) throw new HttpError(400, 'bad_request', 'title must be 1 to 200 non-blank characters');
+    requireNotRevoked(device);
+    await requireConversation(threadId);
+    requireNotRevoked(device);
+    let thread: UpstreamThread;
+    const sent = s.store.threadsMark();
+    try {
+      thread = await s.upstream.json<UpstreamThread>('PATCH', `/api/threads/${encodeURIComponent(threadId)}`, { title });
+    } catch (error) {
+      throw upstreamFailure(error);
+    }
+    await takeThreadAnswer(s.store, s.upstream, thread, sent);
+    s.sync.changed();
+    sendJson(res, 200, { conversation: s.sync.presenter().conversation(threadId) });
+  }
+
   const avatar = createAvatarRoute(s);
   const home = createHomeRoutes(s, { requireNotRevoked, requireConversation });
   const routingPreview = createRoutingPreviewRoute(s, requireConversation);
+  const works = createWorksRoutes(s, { requireNotRevoked });
+  const tasks = createTasksRoutes(s, { requireNotRevoked, requireConversation });
 
   async function ready(): Promise<void> {
     if (!(await s.sync.whenReady(READY_WAIT_MS))) throw new HttpError(503, 'warming_up', 'The gateway is still reading Cat Café; try again shortly');
@@ -649,6 +674,27 @@ export function createRoutes(s: RouteServices) {
     await ready();
     if (method === 'GET' && path === '/v1/home') return sendJson(res, 200, s.sync.presenter().home());
     if (method === 'GET' && path === '/v1/cats') return sendJson(res, 200, { cats: s.sync.presenter().mentionCats() });
+    if (method === 'GET' && path === '/v1/works') return works.listWorks(url, res);
+    const workMatch = path.match(/^\/v1\/works\/([^/]+)(\/(content|annotations))?$/);
+    if (workMatch) {
+      const ref = decodeURIComponent(workMatch[1]!);
+      const sub = workMatch[3];
+      if (method === 'GET' && !sub) return works.workDetail(ref, url, res);
+      if (method === 'GET' && sub === 'content') return works.workContent(ref, url, req, res);
+      if (method === 'GET' && sub === 'annotations') return works.getAnnotations(ref, url, res);
+      if (method === 'POST' && sub === 'annotations') return works.createAnnotation(ref, device, req, res);
+      throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
+    }
+    const taskMatch = path.match(/^\/v1\/tasks\/([^/]+)(\/(accept|stop))?$/);
+    if (taskMatch) {
+      const taskId = decodeURIComponent(taskMatch[1]!);
+      const sub = taskMatch[3];
+      if (method === 'GET' && !sub) return tasks.taskDetail(taskId, res);
+      if (method === 'PATCH' && !sub) return tasks.renameTask(taskId, device, req, res);
+      if (method === 'POST' && sub === 'accept') return tasks.acceptTask(taskId, device, req, res);
+      if (method === 'POST' && sub === 'stop') return tasks.stopTask(taskId, device, req, res);
+      throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
+    }
     if (method === 'POST' && path === '/v1/waiting/snooze') return home.snooze(device, req, res);
     if (method === 'POST' && path === '/v1/stale/dismiss') return home.dismiss(device, req, res);
     if (method === 'POST' && path === '/v1/ask/verdict') return home.verdict(device, req, res);
@@ -670,11 +716,13 @@ export function createRoutes(s: RouteServices) {
       if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
       return processDetail(decodeURIComponent(processMatch[1]!), decodeURIComponent(processMatch[2]!), res);
     }
-    const conv = path.match(/^\/v1\/conversations\/([^/]+)(\/(messages|stop|children|home|general|process-view|draft|routing-preview|read))?$/);
+    const conv = path.match(/^\/v1\/conversations\/([^/]+)(\/(messages|stop|children|home|general|process-view|draft|routing-preview|read|tasks))?$/);
     if (!conv) throw new HttpError(404, 'not_found', 'No such endpoint');
     const threadId = decodeURIComponent(conv[1]!);
     const sub = conv[3];
     if (method === 'GET' && !sub) return conversation(threadId, res);
+    if (method === 'PATCH' && !sub) return renameConversation(threadId, device, req, res);
+    if (method === 'GET' && sub === 'tasks') return tasks.listConversationTasks(threadId, res);
     if (method === 'GET' && sub === 'messages') {
       await requireConversation(threadId);
       const limit = Math.min(MESSAGES_PAGE_MAX, Math.max(1, Number(url.searchParams.get('limit')) || MESSAGES_PAGE_DEFAULT));

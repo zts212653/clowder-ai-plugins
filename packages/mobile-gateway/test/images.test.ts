@@ -31,13 +31,14 @@ const owner = (over: Partial<UpstreamMessage> = {}): UpstreamMessage => ({
   ...over,
 });
 
-test('servable host paths: uploads by plain file name, workspace raw files with a query, published work media', () => {
+test('servable host paths: uploads by plain file name, workspace raw files with a query, published work media and work cover', () => {
   for (const ok of [
     '/uploads/1795959800000-demo1234.png',
     '/uploads/a.b_c-d.JPG',
     '/api/workspace/file/raw?worktreeId=demo&path=docs%2Fdemo.png',
     '/api/workspace/file/raw?path=示例/图.png',
     WORK_PATH,
+    `/api/works/cover/image?contentRef=${encodeURIComponent(WORK_REF)}&ownerRevision=3&coverRevision=1`,
   ])
     assert.equal(isMediaPath(ok), true, ok);
   for (const bad of [
@@ -108,7 +109,7 @@ test('a gallery with nothing it can serve stays the one-line placeholder', () =>
   assert.deepEqual(mapBlock({ kind: 'media_gallery' }), { kind: 'unsupported', title: '图片' });
 });
 
-test('a work card of a picture or video work shows as its picture; an HTML work, or a card the host would not take, stays a card', () => {
+test('a work card maps HTML, image and video work_reference cards to tappable work blocks; invalid refs stay cards', () => {
   const work = (meta: Record<string, unknown>, over: Record<string, unknown> = {}) => ({
     kind: 'card',
     v: 1,
@@ -119,12 +120,31 @@ test('a work card of a picture or video work shows as its picture; an HTML work,
     ...over,
   });
   assert.deepEqual(mapBlock(work({})), {
-    kind: 'images',
+    kind: 'work',
+    contentRef: WORK_REF,
+    ownerRevision: 3,
     title: '示例：海报',
-    items: [{ src: `/v1/media?u=${encodeURIComponent(WORK_PATH)}`, alt: '示例：海报' }],
+    mediaKind: 'image',
+    coverSrc: `/v1/media?u=${encodeURIComponent(WORK_PATH)}`,
+  });
+  assert.deepEqual(mapBlock(work({ mediaType: 'text/html' })), {
+    kind: 'work',
+    contentRef: WORK_REF,
+    ownerRevision: 3,
+    title: '示例：海报',
+    mediaKind: 'html',
+    mime: 'text/html',
+  });
+  assert.deepEqual(mapBlock(work({ mediaType: 'video/mp4', coverUrl: `/api/works/cover/image?contentRef=${encodeURIComponent(WORK_REF)}&ownerRevision=3&coverRevision=1` })), {
+    kind: 'work',
+    contentRef: WORK_REF,
+    ownerRevision: 3,
+    title: '示例：海报',
+    mediaKind: 'video',
+    mime: 'video/mp4',
+    coverSrc: `/v1/media?u=${encodeURIComponent(`/api/works/cover/image?contentRef=${encodeURIComponent(WORK_REF)}&ownerRevision=3&coverRevision=1`)}`,
   });
   const card = { kind: 'card', title: '示例：海报', body: '示例：第三版' };
-  assert.deepEqual(mapBlock(work({ mediaType: 'text/html' })), card, 'an HTML work has no picture on the host');
   assert.deepEqual(mapBlock(work({ reference: { contentRef: 'video-project:demo', ownerRevision: 3 } })), card);
   assert.deepEqual(mapBlock(work({ reference: { contentRef: WORK_REF, ownerRevision: 0 } })), card);
   assert.deepEqual(mapBlock(work({ reference: { contentRef: WORK_REF, ownerRevision: 1.5 } })), card);

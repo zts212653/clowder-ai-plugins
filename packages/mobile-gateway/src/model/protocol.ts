@@ -195,6 +195,19 @@ export interface CardLink {
   readonly groupId?: string;
 }
 
+export type WorkMediaKind = 'html' | 'image' | 'video';
+
+export interface WorkBlock {
+  readonly kind: 'work';
+  readonly contentRef: string;
+  readonly ownerRevision: number;
+  readonly title: string;
+  readonly mediaKind: WorkMediaKind;
+  readonly mime?: string;
+  /** Optional gateway-relative cover image path (`/v1/media?u=…`). */
+  readonly coverSrc?: string;
+}
+
 export type MessageBlock =
   | {
       readonly kind: 'card';
@@ -205,9 +218,109 @@ export type MessageBlock =
       readonly links?: readonly CardLink[];
       readonly actions?: ReadonlyArray<{ readonly label: string }>;
     }
+  | WorkBlock
   | { readonly kind: 'images'; readonly title?: string; readonly items: readonly ImageItem[] }
   | { readonly kind: 'files'; readonly items: readonly FileItem[] }
   | { readonly kind: 'unsupported'; readonly title: string };
+
+export type WorksFilter = 'recent' | 'placed' | 'html' | 'image' | 'video';
+
+export interface WorkSummary {
+  readonly contentRef: string;
+  readonly ownerRevision: number;
+  readonly currentOwnerRevision: number;
+  readonly title: string;
+  readonly kind: WorkMediaKind;
+  readonly mime?: string;
+  readonly threadId: string;
+  readonly threadTitle: string;
+  readonly cat: CatRef | null;
+  readonly updatedAt: number;
+  readonly coverSrc?: string;
+  readonly sourceMessageId?: string;
+}
+
+export interface WorkDetail {
+  readonly contentRef: string;
+  readonly title: string;
+  readonly kind: WorkMediaKind;
+  readonly mime: string;
+  readonly ownerRevision: number;
+  readonly currentOwnerRevision: number;
+  readonly revisions: readonly number[];
+  readonly threadId: string | null;
+  readonly threadTitle: string | null;
+  readonly cat: CatRef | null;
+  readonly coverSrc?: string;
+  readonly contentUrl: string;
+  readonly updatedAt: number | null;
+}
+
+export interface WorkAnnotation {
+  readonly id: string;
+  readonly index: number;
+  readonly body: string;
+  readonly quote: string;
+  readonly prefix?: string;
+  readonly suffix?: string;
+  readonly ownerRevision: number;
+  readonly authorName: string;
+  readonly authorKind: 'human' | 'cat';
+  readonly createdAt: number;
+  readonly resolved: boolean;
+}
+
+export type TaskStatusKind = 'todo' | 'doing' | 'awaiting_review' | 'done' | 'cancelled';
+
+export interface TaskStep {
+  readonly title: string;
+  readonly status: 'done' | 'doing' | 'todo';
+  readonly note?: string;
+  readonly at?: number;
+}
+
+export interface TaskSummary {
+  readonly id: string;
+  readonly title: string;
+  readonly plan: string;
+  readonly status: TaskStatusKind;
+  readonly statusLabel: string;
+  readonly updatedAt: number;
+  readonly threadId: string;
+  readonly targetThreadId: string;
+  readonly targetThreadTitle: string;
+  readonly ownerCat: CatRef | null;
+  readonly isEntrusted: boolean;
+}
+
+export type TaskStopActionKind = 'cancel_entrusted' | 'cancel_wait';
+
+export type TaskExecutionStopState =
+  | 'not_requested'
+  | 'not_running'
+  | 'prevented_start'
+  | 'stopped'
+  | 'not_stopped'
+  | 'unknown';
+
+export interface TaskStopOutcome {
+  readonly kind: 'entrusted_cancelled' | 'wait_cancelled';
+  readonly executionStopState?: TaskExecutionStopState;
+  readonly executionStopReasonCode?: string;
+}
+
+export interface TaskDetail extends TaskSummary {
+  readonly steps: readonly TaskStep[];
+  readonly works: readonly WorkSummary[];
+  /** Works on the execution thread that are not explicitly attributed to this task. */
+  readonly threadWorks?: readonly WorkSummary[];
+  readonly blocker?: string;
+  readonly nextStep?: string;
+  readonly canAccept: boolean;
+  readonly canStop: boolean;
+  readonly stopAction?: TaskStopActionKind;
+  readonly entrustedRevision?: number;
+}
 
 /** One file attached to a message (`contentBlocks` file upload). */
 export interface FileItem {
