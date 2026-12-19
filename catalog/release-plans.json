@@ -924,6 +924,17 @@
       "condition": "Before activation, verify Host PR #2347 CI and exact SRI alignment, then complete isolated Windows upgrade, saved-session recovery, disable and uninstall acceptance for this exact archive."
     },
     {
+      "pluginId": "official.agent-agy",
+      "version": "0.2.0-alpha.14",
+      "integrity": "sha512-F5LdpQlgOlt2Zcmj+NAYOmscBSajEIwMow4LYJYkI2ieVmecG0bFZv643rtcbdA/woY9N1hJG5cwh3MPRhAwuQ==",
+      "disposition": "defer",
+      "owner": "codex",
+      "reviewBy": "2026-12-22T08:00:00Z",
+      "sourceRef": "https://github.com/zts212653/clowder-ai/issues/2434",
+      "reason": "Hold the ACP executor failure fix for paired Host validation.",
+      "condition": "Verify the exact published archive and isolated Host acceptance of unknown model failures and normal replies before activation."
+    },
+    {
       "pluginId": "official.agent-claude-code",
       "version": "0.2.0-alpha.13",
       "integrity": "sha512-deQ6i53CeWqeGbk95Y1kw82Z2uGEqbePzuga7hVU6zhEXyvaZPp2EDefOzPHuNw7sNSqVSvPcxeF7Ab/XXydpA==",
