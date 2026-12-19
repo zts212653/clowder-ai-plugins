@@ -10,7 +10,7 @@ struct TodoMentionRowView: View {
     let onToggleExpand: () -> Void
     let onOpenThread: (String, String?) -> Void
 
-    @State private var replyText = ""
+    @FocusState private var replyFocused: Bool
     @State private var sendingReply = false
 
     private var todo: TodoStore { app.todo }
@@ -96,12 +96,27 @@ struct TodoMentionRowView: View {
                         .strokeBorder(Palette.hairline, lineWidth: 1)
                 )
 
-                // Quick inline reply directly into the mention's conversation.
+                // Quick inline reply directly into the mention's conversation (draft & editing retained in TodoStore).
                 if let threadId = item.threadId, !threadId.isEmpty {
+                    let replyText = todo.mentionDrafts[item.id] ?? ""
+                    let replyBinding = Binding<String>(
+                        get: { todo.mentionDrafts[item.id] ?? "" },
+                        set: { next in
+                            todo.setMentionDraft(item.id, text: next)
+                            let hasText = !next.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            todo.setEditing(item.id, editing: replyFocused || hasText)
+                        }
+                    )
                     HStack(spacing: 8) {
-                        TextField(todo.t("mailboxV2Copy.replyPlaceholder"), text: $replyText, axis: .vertical)
+                        TextField(todo.t("mailboxV2Copy.replyPlaceholder"), text: replyBinding, axis: .vertical)
                             .font(.system(size: 13.5))
                             .lineLimit(1...4)
+                            .focused($replyFocused)
+                            .onChange(of: replyFocused) { _, focused in
+                                let hasText = !(todo.mentionDrafts[item.id] ?? "")
+                                    .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                todo.setEditing(item.id, editing: focused || hasText)
+                            }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 7)
                             .background(Palette.surface1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -109,6 +124,7 @@ struct TodoMentionRowView: View {
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                                     .strokeBorder(Palette.hairline, lineWidth: 1)
                             )
+                            .accessibilityIdentifier("todoMentionReplyInput-\(item.id)")
 
                         let trimmed = replyText.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !trimmed.isEmpty {
@@ -116,7 +132,8 @@ struct TodoMentionRowView: View {
                                 sendingReply = true
                                 let store = app.store(for: threadId)
                                 if store.send(trimmed) {
-                                    replyText = ""
+                                    replyFocused = false
+                                    todo.markReplied(item.id)
                                 }
                                 sendingReply = false
                             } label: {
@@ -129,6 +146,7 @@ struct TodoMentionRowView: View {
                             }
                             .buttonStyle(.plain)
                             .disabled(sendingReply)
+                            .accessibilityIdentifier("todoMentionReplySend-\(item.id)")
                         }
                     }
                 }

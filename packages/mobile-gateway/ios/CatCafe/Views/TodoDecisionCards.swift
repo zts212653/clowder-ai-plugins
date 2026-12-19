@@ -233,7 +233,12 @@ struct TodoDecisionCardView: View {
             // F128 local edits (project / memberEfforts / group / pin) when still pending & native.
             if derivation.mode == "native" && derivation.receiptKeys.isEmpty {
                 Button {
-                    withAnimation(.easeOut(duration: 0.16)) { showEditFields.toggle() }
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        showEditFields.toggle()
+                        let hasInstruction = !(todo.f128Instructions[proposalId] ?? "")
+                            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        todo.setEditing(item.id, editing: showEditFields || hasInstruction)
+                    }
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: showEditFields ? "chevron.down" : "slider.horizontal.3")
@@ -256,7 +261,11 @@ struct TodoDecisionCardView: View {
                     let askPlaceholder = todo.t("proposalCardCopy.askPrefix") + catName + todo.t("proposalCardCopy.askSuffix")
                     let binding = Binding<String>(
                         get: { todo.f128Instructions[proposalId] ?? "" },
-                        set: { todo.f128Instructions[proposalId] = $0 }
+                        set: { next in
+                            todo.f128Instructions[proposalId] = next
+                            let hasInstruction = !next.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            todo.setEditing(item.id, editing: showEditFields || hasInstruction)
+                        }
                     )
                     TextField(askPlaceholder, text: binding, axis: .vertical)
                         .font(.system(size: 13.5))

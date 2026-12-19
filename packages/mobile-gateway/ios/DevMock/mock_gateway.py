@@ -1601,29 +1601,33 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
             ]
             self.todo_undo_store = {}
             self.todo_settled_by_item_id = {}
+            self.todo_mentions_omitted = False
             ver = self.todo_snapshot_version
         self.emit("attention", {"snapshotVersion": ver, "generatedAt": now})
         return {"snapshotVersion": ver, "count": len(self.todo_items)}
 
     def todo_snapshot(self):
         with self.lock:
+            omitted = getattr(self, "todo_mentions_omitted", False)
+            visible_items = [it for it in self.todo_items if not (omitted and it.get("group") == "mentions")]
             counts = {"decisions": 0, "other": 0, "mentions": 0, "stale_mentions": 0, "drafts": 0, "reminders": 0, "quiet": 0}
-            for item in self.todo_items:
+            for item in visible_items:
                 g = item.get("group")
                 if g in counts:
                     counts[g] += 1
             badge_n = counts["decisions"] + counts["other"] + counts["mentions"]
             ok = {"status": "ok", "exhaustiveness": "exhaustive"}
+            mentions_src = {"status": "unavailable", "exhaustiveness": "unknown"} if omitted else ok
             return {
                 "v": 1,
                 "ownerUserId": "owner_demo",
                 "snapshotVersion": self.todo_snapshot_version,
                 "generatedAt": now_ms(),
-                "status": "ok",
-                "sources": {"decisions": ok, "mentions": ok, "asks": ok, "drafts": ok, "reminders": ok},
+                "status": "partial" if omitted else "ok",
+                "sources": {"decisions": ok, "mentions": mentions_src, "asks": ok, "drafts": ok, "reminders": ok},
                 "consistency": {"state": "consistent", "reasons": []},
                 "counts": {"badge": {"count": badge_n, "known": badge_n}, "groups": counts},
-                "items": copy.deepcopy(self.todo_items),
+                "items": copy.deepcopy(visible_items),
             }
 
     def todo_action(self, body):
@@ -2318,6 +2322,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, STATE.seed_polish_fixtures())
         if parts == ["dev", "todo-fixtures"]:
             return self.send_json(200, STATE.seed_todo_fixtures())
+        if parts == ["dev", "todo-partial-mentions"]:
+            with STATE.lock:
+                STATE.todo_mentions_omitted = bool(body.get("omitted"))
+                STATE.todo_snapshot_version += 1
+                ver = STATE.todo_snapshot_version
+            return self.send_json(200, {"snapshotVersion": ver, "omitted": STATE.todo_mentions_omitted})
         STATE.log_request("POST", path, body)
         if parts == ["v1", "pair"]:
             if not body.get("code"):

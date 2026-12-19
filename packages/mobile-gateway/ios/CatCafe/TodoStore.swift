@@ -83,6 +83,8 @@ final class TodoStore {
 
     /// Per-card F128 local edits (project / group / pin / memberEfforts).
     var f128Drafts: [String: ThreadApproveDraft] = [:]
+    /// Per-mention inline reply drafts keyed by `OwnerAttentionItem.id`; survives refreshes until sent or pairing resets.
+    private(set) var mentionDrafts: [String: String] = [:]
     /// Per-card F128 inline revision instructions keyed by `proposalId`.
     var f128Instructions: [String: String] = [:]
     /// Per-round F128 revision instructions keyed by `round.key`.
@@ -215,6 +217,7 @@ final class TodoStore {
         verifiedProposalIds = []
         driftedProposals = [:]
         f128Drafts = [:]
+        mentionDrafts = [:]
         f128Instructions = [:]
         roundInstructions = [:]
         roundLocalAsks = [:]
@@ -334,13 +337,43 @@ final class TodoStore {
         }
     }
 
+    /// Mirrors `setMentionDraft` in desktop `host-attention-store.ts:247-253`.
+    func setMentionDraft(_ itemId: String, text: String) {
+        if text.isEmpty {
+            mentionDrafts.removeValue(forKey: itemId)
+        } else {
+            mentionDrafts[itemId] = text
+        }
+        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            setEditing(itemId, editing: true)
+        }
+    }
+
+    /// Mirrors `markReplied` in desktop `host-attention-store.ts:315-324`.
+    func markReplied(_ itemId: String) {
+        let item = snapshot?.items.first(where: { $0.id == itemId }) ?? retainedItemsById[itemId]
+        mentionDrafts.removeValue(forKey: itemId)
+        editingItemIds.remove(itemId)
+        guard let item else { return }
+        decidedItemIds.insert(itemId)
+        noticesByItemId.removeValue(forKey: itemId)
+        retainedItemsById[itemId] = item
+        receiptsByItemId[itemId] = TodoTransientReceipt(
+            text: t("mailboxV2Copy.mentionHandled.replied"),
+            isError: false,
+            mailboxAction: "reply"
+        )
+    }
+
     /// Mirrors `onPanelClose()` in desktop `host-attention-store.ts`:
-    /// Confirmed/settled result rows leave when the panel closes; unconfirmed rows, their retained snapshots,
-    /// and their `pendingAttempts` survive across close/reopen so the user can only re-read, never double-write.
+    /// Confirmed/settled result rows leave when the panel closes; open rows with transient revision errors stay,
+    /// and unconfirmed or in-flight rows keep their retained snapshots and `pendingAttempts` across close/reopen.
     func onPanelClose() {
-        let leaving = Set(receiptsByItemId.compactMap { $0.value.isUnconfirmed ? nil : $0.key })
+        // Revision feedback may refer to a proposal that is still open: only remove genuinely decided items.
+        let leaving = decidedItemIds
         let keptReceipts = receiptsByItemId.filter { $0.value.isUnconfirmed }
-        let keptIds = Set(keptReceipts.keys)
+        // A by-id confirmation can still be in flight before the first receipt lands: preserve its attempt/seen state.
+        let keptIds = Set(keptReceipts.keys).union(writingItemIds)
         receiptsByItemId = keptReceipts
         decidedItemIds = []
         pendingAttempts = pendingAttempts.filter { keptIds.contains($0.key) }
@@ -896,6 +929,7 @@ final class TodoStore {
             pendingAttempts.removeValue(forKey: itemId)
             writeSeenByItemId.removeValue(forKey: itemId)
             noticesByItemId.removeValue(forKey: itemId)
+            editingItemIds.remove(itemId)
             decidedItemIds.insert(itemId)
             retainedItemsById[itemId] = itemSnapshot
             receiptsByItemId[itemId] = receiptForTerminalRead(read)
@@ -905,6 +939,7 @@ final class TodoStore {
             pendingAttempts.removeValue(forKey: itemId)
             writeSeenByItemId.removeValue(forKey: itemId)
             noticesByItemId.removeValue(forKey: itemId)
+            editingItemIds.remove(itemId)
             decidedItemIds.insert(itemId)
             retainedItemsById[itemId] = itemSnapshot
             let reasonKey = read.reason.map { "mailboxV2Copy.gone.\($0)" } ?? "mailboxV2Copy.gone.missing"
@@ -1378,6 +1413,7 @@ final class TodoStore {
             targets: targets
         )
         for item in items {
+            editingItemIds.remove(item.id)
             decidedItemIds.insert(item.id)
             noticesByItemId.removeValue(forKey: item.id)
             retainedItemsById[item.id] = item

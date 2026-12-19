@@ -183,6 +183,53 @@ final class PhoneTodoBilingualUITests: XCTestCase {
             "Expanding draft row must load full text from host draft endpoint"
         )
 
+        // 2a. Expand @you mention, type an inline reply draft, trigger a partial host snapshot omitting
+        //     mentions (Home temporarily unavailable), then recover full snapshot: row, typed text, and
+        //     live actions must survive both refreshes intact.
+        scrollUpTo(element("todoMention-mention:msg_demo_mention_1"), maxSwipes: 12)
+        let mentionToggle = app.buttons["todoMentionToggle-mention:msg_demo_mention_1"]
+        must(mentionToggle, 6, tag: "mention-toggle")
+        mentionToggle.tap()
+        let replyField = element("todoMentionReplyInput-mention:msg_demo_mention_1")
+        must(replyField, 6, tag: "mention-reply-input")
+        replyField.tap()
+        let draftPhrase = "Draft kept during partial refresh"
+        replyField.typeText(draftPhrase)
+
+        let seqBeforePartial = mock.lastSeq()
+        mock.call("POST", "dev/todo-partial-mentions", body: ["omitted": true])
+        app.buttons["todoRefreshButton"].tap()
+        waitForTodoRefresh(since: seqBeforePartial, timeout: 8)
+        XCTAssertTrue(
+            element("todoMention-mention:msg_demo_mention_1").exists,
+            "Actively edited mention row must stay visible during partial refresh omitting mentions"
+        )
+        XCTAssertEqual(
+            replyField.value as? String,
+            draftPhrase,
+            "Typed mention reply draft must survive partial refresh"
+        )
+        XCTAssertTrue(
+            app.buttons["todoMentionDone-mention:msg_demo_mention_1"].exists,
+            "Live actions must remain available while editing during partial refresh"
+        )
+
+        let seqBeforeRecover = mock.lastSeq()
+        mock.call("POST", "dev/todo-partial-mentions", body: ["omitted": false])
+        app.buttons["todoRefreshButton"].tap()
+        waitForTodoRefresh(since: seqBeforeRecover, timeout: 8)
+        XCTAssertTrue(
+            element("todoMention-mention:msg_demo_mention_1").exists,
+            "Edited mention row must remain visible after full snapshot recovers"
+        )
+        XCTAssertEqual(
+            replyField.value as? String,
+            draftPhrase,
+            "Typed mention reply draft must remain intact after full snapshot recovers"
+        )
+        // Collapse mention body so subsequent actions stay cleanly in view.
+        mentionToggle.tap()
+
         // 2. Ignore @you mention -> verify Undo bar -> tap Undo -> item returns.
         scrollUpTo(element("todoMention-mention:msg_demo_mention_1"), maxSwipes: 12)
         let ignoreBtn = app.buttons["todoMentionIgnore-mention:msg_demo_mention_1"]
@@ -329,6 +376,18 @@ final class PhoneTodoBilingualUITests: XCTestCase {
             usleep(150_000)
         }
         XCTAssertTrue(el.isEnabled, message, file: file, line: line)
+    }
+
+    private func waitForTodoRefresh(since seq: Int, timeout: TimeInterval, file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if mock.requests(since: seq).contains(where: { $0.method == "GET" && $0.path.hasPrefix("/v1/todo") && !$0.path.hasPrefix("/v1/todo/items") && !$0.path.hasPrefix("/v1/todo/history") }) {
+                usleep(350_000)
+                return
+            }
+            usleep(150_000)
+        }
+        XCTFail("Expected GET /v1/todo refresh after tapping Refresh", file: file, line: line)
     }
 
     private func shot(_ name: String) {
