@@ -12,7 +12,7 @@ struct HomeExecutionInspection: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                LazyVStack(alignment: .leading, spacing: 12) {
                     if let output {
                         if execution.kind == "managed_command" {
                             job(output)
@@ -131,13 +131,14 @@ struct HomeExecutionInspection: View {
     private func eventText(_ record: JSONValue) -> String? {
         guard let payload = record["event"] else { return nil }
         switch payload["type"]?.stringValue {
-        case "assistant":
-            let chunks = payload["message"]?["content"]?.arrayValue ?? payload["content"]?.arrayValue ?? []
+        case "assistant", "text", "assistant_text", "user", "context", "system", "tool_result":
+            if let content = payload["content"]?.stringValue { return content }
+            let chunks = payload["content"]?.arrayValue ?? payload["message"]?["content"]?.arrayValue ?? []
             let text = chunks.compactMap { $0["type"]?.stringValue == "text" ? $0["text"]?.stringValue : nil }
                 .joined(separator: "\n")
             return text.isEmpty ? payload["text"]?.stringValue : text
-        case "text", "assistant_text", "error":
-            return payload["text"]?.stringValue ?? payload["message"]?.stringValue
+        case "error":
+            return payload["error"]?.stringValue ?? payload["message"]?.stringValue
         case "tool_use", "tool_start":
             return payload["toolName"]?.stringValue ?? payload["name"]?.stringValue
         default:

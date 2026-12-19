@@ -46,7 +46,7 @@ struct HomeWorkingLine: View {
         HomeExecutionLine(
             execution: run, cat: cat,
             title: run.threadTitle ?? app.todo.t("threadSignalsCopy.untitled"),
-            status: app.todo.t(watching ? "happeningCopy.working.watching" : "executionRowCopy.compact.working"),
+            status: watching ? app.todo.t("happeningCopy.working.watching") : nil,
             detail: detail,
             time: HomeWords.duration(now - run.startedAt, copy: app.todo),
             controlsEnabled: controlsEnabled, stopping: stopping,
@@ -93,7 +93,7 @@ struct HomeJobLine: View {
             HomeExecutionLine(
                 execution: run, cat: cat,
                 title: run.summary ?? run.threadTitle ?? app.todo.t("threadSignalsCopy.untitled"),
-                status: app.todo.t("managedJobCopy.title"), detail: detail(elapsed, cat: cat),
+                status: nil, detail: detail(elapsed, cat: cat),
                 time: elapsed, controlsEnabled: controlsEnabled, stopping: stopping,
                 onInspect: onInspect, onStop: onStop
             )
@@ -125,7 +125,7 @@ private struct HomeExecutionLine: View {
     let execution: HomeLiveExecution
     let cat: CatRef
     let title: String
-    let status: String
+    let status: String?
     let detail: String?
     let time: String
     let controlsEnabled: Bool
@@ -143,7 +143,7 @@ private struct HomeExecutionLine: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(cat.name).font(.footnote.weight(.semibold))
                         Text(title).font(.subheadline).lineLimit(2)
-                        Text("\(status) · \(time)").font(.caption).foregroundStyle(Palette.muted)
+                        Text([status, time].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(Palette.muted)
                             .monospacedDigit()
                         if let detail { Text(detail).font(.caption).foregroundStyle(Palette.muted) }
                     }

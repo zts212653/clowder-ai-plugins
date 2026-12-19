@@ -205,6 +205,8 @@ struct HomeUpcomingSchedule: View {
     let overdue: [HomeScheduledEntry]
     let today: [HomeScheduledEntry]
     let later: [HomeScheduledEntry]
+    let controlsEnabled: Bool
+    let onCancel: (HomeHoldWait) async -> Void
 
     var body: some View {
         NavigationStack {
@@ -231,7 +233,7 @@ struct HomeUpcomingSchedule: View {
 
     private func rows(_ entries: [HomeScheduledEntry]) -> some View {
         ForEach(entries) { entry in
-            HomeScheduledLine(entry: entry, controlsEnabled: false, onOpen: { id, title in
+            HomeScheduledLine(entry: entry, controlsEnabled: controlsEnabled, onCancel: onCancel, onOpen: { id, title in
                 dismiss()
                 app.open(conversationId: id, title: title)
             })

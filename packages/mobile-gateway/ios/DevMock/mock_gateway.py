@@ -2117,7 +2117,7 @@ class Handler(BaseHTTPRequestHandler):
                 subject = {"invocationId": home_activity.CHILD, "threadId": home_activity.THREAD,
                            "sessionId": "example-session"}
                 return self.send_json(200, {"invocationId": home_activity.CHILD, "summary": subject,
-                                            "events": [{**subject, "event": {"type": "text", "text": "Example progress"}}]})
+                                            "events": [{**subject, "event": {"type": "text", "content": "Example progress"}}]})
         if parts == ["v1", "conversations", home_activity.THREAD, "trajectory", home_activity.CHILD]:
             return self.send_json(200, {"threadId": home_activity.THREAD, "invocationId": home_activity.CHILD,
                                         "sessionId": "example-session"})

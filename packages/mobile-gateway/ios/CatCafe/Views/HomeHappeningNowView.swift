@@ -81,7 +81,9 @@ struct HomeHappeningNowView: View {
                         return nil
                     },
                     today: snapshot.model.scheduledToday,
-                    later: snapshot.model.scheduledLater
+                    later: snapshot.model.scheduledLater,
+                    controlsEnabled: !failedRead,
+                    onCancel: { wait in await cancel(wait) }
                 )
             }
         }
