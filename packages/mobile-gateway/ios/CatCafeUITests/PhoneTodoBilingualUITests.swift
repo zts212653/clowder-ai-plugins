@@ -531,8 +531,15 @@ final class PhoneTodoBilingualUITests: XCTestCase {
         search.tap()
         search.typeText("example-no-such-work")
         must(app.staticTexts["No works match these filters"], 8)
-        XCTAssertFalse(app.staticTexts["All conversations"].exists, "The collection scope is not an empty-state subtitle")
         shot("original-09-en-works-empty")
+        // The heading announces the scope as its value. A subtitle would expose it as a label.
+        let scope = "All conversations"
+        let workTexts = element("worksTab").descendants(matching: .staticText)
+        let heading = workTexts.matching(NSPredicate(format: "value == %@", scope)).firstMatch
+        must(heading, 5)
+        XCTAssertEqual(heading.label, "Works")
+        XCTAssertFalse(workTexts.matching(NSPredicate(format: "label == %@", scope)).firstMatch.exists,
+                       "The collection scope must not appear as an empty-state subtitle")
     }
 
     func testConversationCopyAndNativeSelection() throws {
