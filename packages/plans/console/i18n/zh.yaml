@@ -1,0 +1,57 @@
+entry: 规划
+panelEntry: 规划
+noteMessage: 记为规划
+title: 规划工作台
+panelTitle: 当前对话规划
+loading: 正在加载规划…
+error: 规划数据加载失败
+searchPlaceholder: 搜索规划（标题 / 成员 / 对话 / 编号）…
+filterScope: 范围
+filterMember: 成员
+groupByLabel: 分组
+clearFilters: 清空筛选
+lineageCycle: 谱系图中存在循环依赖，可在对应规划中编辑前置依赖解除。
+tabLater: 规划
+tabDoing: 进行中
+tabClosed: 结项
+create: 新建规划
+importLegacy: 导入旧 Backlog
+empty: 当前筛选下没有规划
+start: 开工
+done: 标做完
+edit: 编辑规划
+setWaiting: 交接等待
+clearWaiting: 解除等待
+defer: 暂缓退回规划
+reopen: 重开
+drop: 不做了
+acceptanceLabel: 验收项
+acceptPass: 通过验收
+acceptFail: 标记未通过
+acceptReset: 退回待验
+trailLabel: 最近记录
+noThread: 请先打开一个对话以查看关联规划
+threadEmpty: 当前对话暂无符合条件的规划
+createTitle: 新建规划
+createConfirm: 登记规划
+editTitle: 编辑规划
+editConfirm: 保存修改
+waitingTitle: 声明交接等待
+waitingConfirm: 记录等待
+deferTitle: 暂缓并退回规划
+deferConfirm: 退回规划
+dropTitle: 取消规划
+dropConfirm: 确认不做了
+fieldTitle: 规划标题
+fieldDescription: 目标说明与交付内容（可选）
+fieldAssignee: 承接成员（可选）
+assigneeNone: 不指派
+fieldDependencies: 前置依赖或说明（可选，支持 plan_… 编号）
+fieldWaitOn: 等待对象
+fieldWaitWhy: 等待原因
+fieldDeferWhy: 暂缓原因
+fieldDeferWhen: 预约计划时间（可选，ISO 日期时间）
+fieldDropWhy: 不做的原因
+importLegacyTitle: 导入旧 Mission Hub Backlog
+importConfirm: 开始导入
+fieldLegacyJson: 粘贴导出的旧 Backlog JSON（数组或含 items 的对象）
