@@ -67,6 +67,13 @@ Phone streaming and WeChat reminders work independently: step 2 can be skipped, 
 - Automatic reminders on every channel contain only a category hint and a request to return to Clowder, without task names, summaries, source blocks, or secrets. Test messages add a 4-digit code.
 - UU calls only the connector's public owner-local reminder operation. It never reads the connector's botToken, raw WeChat identifiers, or private mappings, and cannot choose an arbitrary recipient. The connector rechecks authorization and the exact recipient for every test and automatic send. No plugin-message broadcast is used.
 
+## 0.2.0 checks and troubleshooting
+
+* If the phone cannot connect, verify the selected network interface, Wi-Fi client isolation, firewall rules and HTTPS proxy Host header. A running tunnel process alone does not prove external reachability.
+* Copying a link does not copy the pairing code. Closing the pairing dialog cancels its code. If a browser and Home Screen app have separate storage, pair each separately. A changed origin requires pairing again. Revoke lost devices even if their original entry is stopped.
+* Run `pnpm test` in this directory. With Playwright and Chromium installed, run `node test/access-browser.mjs` (optional module path via `PLAYWRIGHT_PATH`). Run `node test/access-soak.mjs 12` for a real-time multi-device expiry and restart cycle using temporary data and a private loopback listener. No provider deployment is needed.
+* Adapted from [mindfn/Hostlet-plugins remote-access](https://github.com/mindfn/Hostlet-plugins/tree/923fee1d811ac03d95f162ebd5ba3d8c850d3744/remote-access). See [MIT license](runtime/access/LICENSE), [QR license](runtime/access/vendor/uqr.LICENSE) and [porting notes](runtime/access/NOTICE.md). No migration of Hostlet owner credentials, terminal proxy or DNS removal operation.
+
 ## 0.1.31
 
 - Pair a private WeChat chat with a one-time code, test with a connector-issued verification code, and enable only after explicit receipt confirmation. Event delivery is idempotent and rechecks authorization at send time.

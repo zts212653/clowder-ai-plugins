@@ -19,7 +19,27 @@ const errors = [],
 const service = {
   async dispatchRpc(op, payload) {
     calls.push({ op, payload });
-    return { threads: [], decisions: [], cats: [], activeThread: { id: 'demo', title: '手机验证', messages: [] } };
+    const avatarDataUrl =
+      'data:image/png;base64,' + readFileSync(join(root, 'runtime/access/public/icon-192.png')).toString('base64');
+    return {
+      threads: [],
+      decisions: [],
+      cats: [{ name: '缅因猫', catId: 'codex', avatarDataUrl }],
+      activeThread: {
+        id: 'demo',
+        title: '手机验证',
+        messages: [
+          {
+            id: 'msg1',
+            role: 'cat',
+            catId: 'codex',
+            senderName: '缅因猫',
+            preview: '测试已通过，下一步要继续吗？',
+            avatarDataUrl,
+          },
+        ],
+      },
+    };
   },
 };
 const gateway = createGateway(
@@ -57,6 +77,7 @@ try {
     origin: gateway.origin(),
     devices: gateway.devices.list(),
     pending: gateway.devices.pendingId(),
+    remaining: gateway.devices.remaining(),
     port: 48126,
   });
   await desktop.route('**/*', async (route) => {
@@ -129,11 +150,17 @@ try {
   await shot(desktop, 'pair-desktop');
   await phone.goto(origin);
   await phone.waitForURL('**/pair');
+  await phone.fill('#code', 'AAAAAAAA' === code ? 'BBBBBBBB' : 'AAAAAAAA');
+  await phone.locator('button[type=submit]').click();
+  await desktop.getByText(/还能尝试 4 次/).waitFor();
   await phone.fill('#code', code);
   await phone.fill('#device', '测试手机');
   await shot(phone, 'pair-phone');
   await phone.locator('button[type=submit]').click();
   await phone.getByText('手机验证', { exact: true }).waitFor();
+  await phone.waitForFunction(() => document.querySelector('.msg-card img')?.naturalWidth > 0);
+  await phone.getByText('刷新', { exact: true }).click();
+  await phone.waitForFunction(() => document.querySelector('.msg-card img')?.naturalWidth > 0);
   await shot(phone, 'workbench');
   assert.equal(await phone.getByText('UU指南').count(), 0);
   await phone.locator('.composer-trigger').click();
@@ -143,8 +170,10 @@ try {
   await desktop.locator('[data-do=revoke-0]').waitFor();
   assert.ok(calls.some((c) => c.op === 'send' && c.payload.content === '测试输入'));
   await desktop.getByText('测试手机', { exact: true }).waitFor();
+  await phone.locator('.composer-trigger').click();
+  await phone.fill('#top-composer-input', '撤销时不应发送');
   await click('revoke-0');
-  await phone.getByText('刷新', { exact: true }).click();
+  await phone.evaluate(() => window.dispatchEvent(new Event('online')));
   await phone.waitForURL('**/pair');
   await click('pair');
   await phone.fill('#code', await desktop.locator('.ca-pair code').innerText());
@@ -184,8 +213,57 @@ try {
   await click('wechat');
   await desktop.locator('.uu-setup-overlay').waitFor();
   assert.equal(await desktop.evaluate(() => window.__CLOWDER_UU_SETUP__.getState().step), 3);
+  // Exercise the two HTTPS installation paths without contacting a provider.
+  for (const [platform, locale] of [
+    ['iPhone', 'zh-CN'],
+    ['Android', 'en-US'],
+  ]) {
+    const page = await browser.newPage({
+      locale,
+      userAgent: 'Mozilla/5.0 (' + platform + ')',
+      viewport: { width: 375, height: 812 },
+      isMobile: true,
+      hasTouch: true,
+      serviceWorkers: 'block',
+    });
+    page.setDefaultTimeout(4000);
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.route('**/*', (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/pair')
+        return route.fulfill({
+          contentType: 'text/html',
+          body: read('runtime/access/public/pair.html').replace('KEY_REQUIRED', 'true'),
+        });
+      const mime = {
+        '/pair.js': 'text/javascript',
+        '/access.css': 'text/css',
+        '/apple-touch-icon.png': 'image/png',
+        '/manifest.webmanifest': 'application/manifest+json',
+        '/favicon.svg': 'image/svg+xml',
+      }[path];
+      if (!mime) return route.abort();
+      return route.fulfill({
+        contentType: mime,
+        body: readFileSync(join(root, 'runtime/access/public', path.slice(1))),
+      });
+    });
+    await page.goto('https://mobile.invalid/pair#private');
+    await page.locator('#install').waitFor();
+    assert.equal(page.url(), 'https://mobile.invalid/pair');
+    assert.ok(await page.locator(platform === 'iPhone' ? '#ios-steps' : '#android-steps').isVisible());
+    assert.ok(await page.locator('#redeem').isHidden());
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.locator('#browser').click();
+    assert.ok(await page.locator('#code').isEditable());
+    assert.ok(await page.locator('#key').isVisible());
+    assert.equal(await page.locator('#key').evaluate((input) => input.required), true);
+    await page.close();
+  }
   assert.deepEqual(errors, []);
-  console.log('Chromium: chooser, Cloudflare/SSH setup, LAN pairing, chat, revoke, UU and WeChat passed');
+  console.log(
+    'Chromium: chooser, Cloudflare/SSH setup, LAN pairing, chat, revoke, UU, WeChat and iOS/Android installation guidance passed',
+  );
 } finally {
   await browser.close();
   await gateway.close();

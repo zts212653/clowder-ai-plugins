@@ -8,7 +8,7 @@ import test, { type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createAccess } from '../runtime/access/index.js';
 import { createGateway } from '../runtime/access/gateway.js';
-import { workspaceEntry } from '../runtime/access/workspace.js';
+import { mobileDashboard, workspaceEntry } from '../runtime/access/workspace.js';
 import { accessKey } from '../runtime/access/access-key.js';
 import { channels } from '../runtime/access/channels.js';
 import { sshCommand, publicHost, nginxSites, caddySites } from '../runtime/access/server.js';
@@ -342,4 +342,29 @@ test('passphrase changes persist without exposing the digest', async (t) => {
   const reopened = createAccess({ dataPath: dir, log() {} }, {}, '', '');
   assert.equal(reopened.status().protected, false);
   await reopened.close();
+});
+
+test('mobile polling deduplicates avatar data, skips unchanged snapshots and refreshes changed assets', () => {
+  const avatarDataUrl = 'data:image/png;base64,' + 'A'.repeat(100000);
+  const input = {
+    server: { nativeConsoleUrl: 'private' },
+    cats: [{ catId: 'a', avatarDataUrl }],
+    activeThread: { messages: Array.from({ length: 20 }, (_, id) => ({ id, catId: 'a', avatarDataUrl })) },
+  };
+  const first = mobileDashboard(input);
+  assert.equal(first.avatars.length, 1);
+  assert.equal(first.activeThread.messages[19].avatarIndex, 0);
+  assert.ok(JSON.stringify(first).length < 110000);
+  assert.ok(JSON.stringify(input).length > 2000000);
+  const same = mobileDashboard(input, first);
+  assert.deepEqual(same, { unchanged: true });
+  const changed = mobileDashboard({ ...input, counts: { decisions: 1 } }, first);
+  assert.notEqual(changed.snapshot, first.snapshot);
+  assert.equal(changed.avatars, undefined);
+  const newAsset = mobileDashboard(
+    { ...input, cats: [{ catId: 'b', avatarDataUrl: 'data:image/png;base64,test' }] },
+    changed,
+  );
+  assert.equal(newAsset.avatars.length, 2);
+  assert.notEqual(newAsset.avatarRevision, first.avatarRevision);
 });

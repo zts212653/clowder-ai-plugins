@@ -1428,3 +1428,108 @@ test('official.uu-remote onboarding RPC detects UU, launches the client, and tes
     await upstreamMock.close();
   }
 });
+
+test('owner panel → private gateway → Clowder services: paired actions, restart and revocation', async () => {
+  const upstream = createMockUpstreamApi();
+  const upstreamBase = await upstream.listen();
+  const dataPath = await mkdtemp(join(tmpdir(), 'uu-access-e2e-'));
+  tempDirs.push(dataPath);
+  const host = {
+    pluginInstanceId: 'gateway-test',
+    dataPath,
+    log() {},
+    config: { get: async () => undefined },
+    secrets: { get: async () => undefined },
+    storage: {},
+  };
+  // Only the interface enumerator is replaced. The panel, HTTP servers and workspace are real.
+  const start = () =>
+    createUuRemotePlugin({
+      upstreamBase,
+      listenPort: 0,
+      sessionSettler: false,
+      platform: 'linux',
+      accessProviders: { lan: () => [{ name: 'test-only', address: '127.0.0.1' }] },
+    })
+      .create()
+      .start(host);
+  const reserve = createServer();
+  await new Promise<void>((r) => reserve.listen(0, '127.0.0.1', r));
+  const address = reserve.address();
+  assert.ok(address && typeof address !== 'string');
+  await new Promise<void>((r) => reserve.close(() => r()));
+  let active = await start();
+  try {
+    async function panel(op: string, payload = {}) {
+      const response = await active.actions['uu-remote.panel'](
+        { request: { method: 'POST', path: 'panel/rpc', body: { op: 'access-' + op, payload } } },
+        null,
+        { kind: 'owner-http-request', pluginInstanceId: host.pluginInstanceId, assertCurrent() {} },
+      );
+      let raw = '';
+      for await (const chunk of response.body) raw += chunk;
+      const result = JSON.parse(raw);
+      assert.equal(result.error, undefined);
+      return result.result;
+    }
+    await panel('configure', { port: address.port });
+    const { origin } = await panel('start', { kind: 'lan', address: '127.0.0.1', confirmed: true });
+    assert.equal(origin, 'http://127.0.0.1:' + address.port);
+    const { code } = await panel('pair');
+    const pair = await realFetch(origin + '/api/pair', {
+      method: 'POST',
+      headers: { origin },
+      body: JSON.stringify({ code }),
+    });
+    assert.equal(pair.status, 200);
+    const cookie = pair.headers.get('set-cookie')!.split(';')[0];
+    const { deviceId } = await pair.json();
+    const page = async () =>
+      (await (await realFetch(origin + '/', { headers: { cookie } })).text()).match(/data-csrf="([^"]+)"/)![1];
+    let csrf = await page();
+    const post = (op: string, payload = {}) =>
+      realFetch(origin + '/remote/api/rpc', {
+        method: 'POST',
+        headers: { origin, cookie, 'x-uu-remote-csrf': csrf },
+        body: JSON.stringify({ op, payload }),
+      });
+    async function rpc(op: string, payload = {}) {
+      const res = await post(op, payload);
+      assert.equal(res.status, 200, op);
+      return (await res.json()).result;
+    }
+    const dashboard = await rpc('dashboard');
+    assert.deepEqual(dashboard.server, { state: 'paired' });
+    assert.equal(dashboard.counts.decisions, 3);
+    assert.equal(dashboard.counts.running, 1);
+    assert.equal((await post('access-stop')).status, 403);
+    assert.equal((await post('touch-keyboard')).status, 403);
+    assert.equal((await post('onboarding-wechat-login-start')).status, 403);
+    assert.equal(
+      (
+        await rpc('send', {
+          threadId: 'thread-1',
+          content: '远程验证',
+          clientId: '11111111-2222-4333-8444-555555555555',
+        })
+      ).messageId,
+      'msg-user-99',
+    );
+    await rpc('decide-approval', { proposalId: 'prop-1', sourceFeatureId: 'F128', action: 'approve' });
+    await rpc('respond-runtime', { interactionId: 'int-1', decisionId: 'allow' });
+    await rpc('resolve-mention', { threadId: 'thread-1', expectedMessageId: 'm-mention-1', expectedRevision: 2 });
+    await rpc('stop-execution', { threadId: 'thread-1', executionId: 'exec-1', invocationId: 'inv-1', catId: 'codex' });
+    await active.stop();
+    active = await start();
+    assert.equal((await panel('status')).origin, origin);
+    assert.equal((await post('dashboard')).status, 403);
+    csrf = await page();
+    await rpc('dashboard');
+    await panel('revoke', { id: deviceId });
+    assert.equal((await post('dashboard')).status, 401);
+    assert.equal((await panel('stop')).active, false);
+  } finally {
+    await active.stop();
+    await upstream.close();
+  }
+});

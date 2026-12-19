@@ -8,7 +8,7 @@ import { createGateway } from './gateway.js';
 import { HttpError } from './platform.js';
 import { workspaceEntry } from './workspace.js';
 
-export function createAccess(host, service, css, js) {
+export function createAccess(host, service, css, js, providers) {
   const dir = join(host.dataPath, 'remote-access');
   const home = { dir, log: host.log };
   const login = cloudLogin(dir);
@@ -19,7 +19,7 @@ export function createAccess(host, service, css, js) {
     changed() {},
   });
   const devices = gateway.devices;
-  const driver = channels(home, dir, gateway, () => {});
+  const driver = channels(home, dir, gateway, () => {}, providers);
   const flush = setInterval(() => {
     try {
       devices.flush();
@@ -36,6 +36,7 @@ export function createAccess(host, service, css, js) {
     login: login.status(),
     devices: devices.list(),
     pending: devices.pendingId(),
+    remaining: devices.remaining(),
   });
 
   // Only called from an asserted owner-http-request for this plugin instance.

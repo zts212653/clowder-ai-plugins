@@ -48,6 +48,7 @@ export function openDevices(home, file, changed, disconnect) {
   return {
     flush,
     cancel,
+    remaining: () => pending?.remaining,
     pendingId() {
       if (pending && Date.now() >= pending.expiresAt) cancel();
       return pending?.id;

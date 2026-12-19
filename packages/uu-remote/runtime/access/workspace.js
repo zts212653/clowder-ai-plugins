@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { buildStandaloneHtml } from '../html.js';
 import { readBoundedJson, sendJson } from '../server.js';
 
@@ -14,6 +14,36 @@ const mobileOps = new Set([
   'stop-execution',
 ]);
 
+const revision = (value) => createHash('sha256').update(JSON.stringify(value)).digest('base64url');
+
+// The local workspace embeds the same avatar on every message. Over a phone connection
+// send each image once, then only resend when the avatar set changes. No disk cache.
+export function mobileDashboard(result, known = {}) {
+  const avatars = [];
+  const indexes = new Map();
+  function compact({ avatarDataUrl, ...item }) {
+    if (!avatarDataUrl) return item;
+    if (!indexes.has(avatarDataUrl)) {
+      indexes.set(avatarDataUrl, avatars.length);
+      avatars.push(avatarDataUrl);
+    }
+    return { ...item, avatarIndex: indexes.get(avatarDataUrl) };
+  }
+  const data = {
+    ...result,
+    server: { state: 'paired' },
+    cats: result.cats?.map(compact),
+    activeThread: result.activeThread && {
+      ...result.activeThread,
+      messages: result.activeThread.messages?.map(compact),
+    },
+    avatarRevision: revision(avatars),
+  };
+  const snapshot = revision(data);
+  if (known.snapshot === snapshot && known.avatarRevision === data.avatarRevision) return { unchanged: true };
+  return { ...data, snapshot, ...(known.avatarRevision === data.avatarRevision ? {} : { avatars }) };
+}
+
 export function workspaceEntry(service, css, js) {
   const csrfToken = randomBytes(24).toString('base64url');
   const html = buildStandaloneHtml({ csrfToken, paired: true });
@@ -25,6 +55,10 @@ export function workspaceEntry(service, css, js) {
   return {
     async dispatch(req, res, authorized) {
       const path = req.url.split('?')[0];
+      if (req.method === 'HEAD' && path === '/remote/session') {
+        res.writeHead(authorized() ? 204 : 401).end();
+        return;
+      }
       if (req.method === 'GET' && assets.has(path)) {
         const [mime, body] = assets.get(path);
         res.setHeader(
@@ -49,7 +83,7 @@ export function workspaceEntry(service, css, js) {
         const result = await service.dispatchRpc(body.op, body.payload ?? {});
         if (!authorized()) return sendJson(res, 401, { error: '设备已撤销' });
         if (body.op === 'dashboard')
-          return sendJson(res, 200, { ok: true, result: { ...result, server: { state: 'paired' } } });
+          return sendJson(res, 200, { ok: true, result: mobileDashboard(result, body.payload ?? {}) });
         return sendJson(res, 200, { ok: true, result });
       } catch {
         return sendJson(res, 400, { error: '工作台请求未完成，请刷新后检查结果' });

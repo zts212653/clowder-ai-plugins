@@ -72,8 +72,7 @@
       body: JSON.stringify({ op, payload }),
     });
     if (paired && response.status === 401) {
-      rootEl.replaceChildren();
-      location.replace('/pair');
+      leaveWorkspace();
       throw new Error('请重新配对');
     }
     const body = await response.json().catch(() => ({}));
@@ -189,6 +188,13 @@
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   }
 
+  let avatarTable = [];
+  function restoreAvatars(data) {
+    if (data.avatars) avatarTable = data.avatars;
+    for (const row of [...(data.cats || []), ...(data.activeThread?.messages || [])]) {
+      if (Number.isInteger(row.avatarIndex)) row.avatarDataUrl = avatarTable[row.avatarIndex];
+    }
+  }
   let dashboardSequence = 0;
   let dashboardPending = false;
   async function refreshDashboard(silent = false) {
@@ -200,8 +206,22 @@
       render();
     }
     try {
-      const data = await rpc('dashboard', { threadId: state.selectedThreadId });
+      const data = await rpc('dashboard', {
+        threadId: state.selectedThreadId,
+        ...(paired && state.data
+          ? { avatarRevision: state.data.avatarRevision, snapshot: silent ? state.data.snapshot : undefined }
+          : {}),
+      });
       if (sequence !== dashboardSequence) return;
+      if (paired && data.unchanged) {
+        if (!state.connected || state.loading) {
+          state.connected = true;
+          state.loading = false;
+          render();
+        }
+        return;
+      }
+      if (paired) restoreAvatars(data);
       state.connected = true;
       state.data = data;
       state.selectedThreadId = data.activeThread ? data.activeThread.id : state.selectedThreadId;
@@ -218,14 +238,44 @@
     }
   }
 
+  let leaving = false;
+  function leaveWorkspace() {
+    leaving = true;
+    clearInterval(pollTimer);
+    clearTimeout(routingTimer);
+    dashboardSequence++;
+    avatarTable = [];
+    state.data = null;
+    state.draft = '';
+    rootEl.replaceChildren();
+    location.replace('/pair');
+  }
+
+  // While a sheet is open, avoid replacing the form but still enforce remote revocation.
+  let checking = false;
+  async function checkSession() {
+    if (checking || leaving) return;
+    checking = true;
+    try {
+      const response = await fetch('/remote/session', {
+        method: 'HEAD',
+        cache: 'no-store',
+        ...(typeof AbortSignal.timeout === 'function' ? { signal: AbortSignal.timeout(10000) } : {}),
+      });
+      if (response.status === 401) leaveWorkspace();
+    } catch {
+      /* The network may be offline. Retry on the next tick. */
+    } finally {
+      checking = false;
+    }
+  }
+
   async function forgetPhone() {
     if (!window.confirm('解除这台设备的配对？再次访问时需要从电脑获取新配对码。')) return;
     try {
       const res = await fetch('/api/unpair', { method: 'POST', headers: { 'x-clowder-unpair': 'self' } });
       if (!res.ok && res.status !== 401) throw new Error();
-      clearInterval(pollTimer);
-      rootEl.replaceChildren();
-      location.replace('/pair');
+      leaveWorkspace();
     } catch {
       showToast('未能解除配对，请在电脑端撤销此设备', 'error');
     }
@@ -866,7 +916,7 @@
   }
 
   function render() {
-    if (!rootEl) return;
+    if (!rootEl || leaving) return;
     const d = state.data;
     const holdMs = d?.config?.holdToApproveMs ?? 600;
     const decisionCount = d?.counts?.decisions ?? 0;
@@ -1233,13 +1283,17 @@
 
   void refreshDashboard(false);
   pollTimer = setInterval(() => {
-    if ((!paired || !document.hidden) && !state.sheet && !state.rejectingId && !state.busy) {
+    if (paired && document.hidden) return;
+    if (paired && (state.sheet || state.rejectingId || state.busy)) void checkSession();
+    else if (!state.sheet && !state.rejectingId && !state.busy) {
       void refreshDashboard(true);
     }
   }, 6000);
   if (paired) {
     const resume = () => {
-      if (!document.hidden && !state.busy && !state.sheet) void refreshDashboard(true);
+      if (document.hidden) return;
+      if (state.busy || state.sheet || state.rejectingId) void checkSession();
+      else void refreshDashboard(true);
     };
     document.addEventListener('visibilitychange', resume);
     window.addEventListener('online', resume);

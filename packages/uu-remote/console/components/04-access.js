@@ -113,11 +113,11 @@
     }
     function running() {
       return `<div class="ca-box"><h3>${esc(titles[state.channel.kind])} · 已启动</h3><p>${esc(state.origin)}</p>
-        ${button('pair', pairing ? '换一个配对码' : '配对设备', 'primary')} ${button('stop', '停止接入', 'danger')}
+        ${button('pair', pairing ? '换一个配对码' : '配对设备', 'primary')} ${button('stop', '停止接入', 'danger')} ${button('copy', '复制地址')}
         ${
           pairing
             ? `<div class="ca-pair"><img src="${esc(pairing.qr)}" alt="配对地址二维码"><div><strong>用手机浏览器扫码</strong><p>输入下方配对码${state.protected ? '和接入口令' : ''}</p>
-          <code>${esc(pairing.code)}</code><p data-time></p>${button('cancel', '取消配对')}</div></div>
+          <code>${esc(pairing.code)}</code><p data-time></p><p class="ca-warn" data-attempts role="alert" hidden></p>${button('cancel', '取消配对')}</div></div>
           <p>${esc(pairing.url)} · 请仅配对自己的设备，配对后可读写会话、停止任务和审批。</p>`
             : ''
         }</div>
@@ -138,7 +138,13 @@
         <p>修改口令会取消当前配对码。已有设备请单独撤销。已启动的通道会在插件重启后尝试恢复。</p></details>`;
       tick();
     }
-    function tick() {
+    function tick(remaining = state?.remaining) {
+      const attempts = dialog.querySelector('[data-attempts]');
+      if (attempts) {
+        attempts.hidden = !Number.isInteger(remaining) || remaining >= 5;
+        const message = attempts.hidden ? '' : '配对信息有误，还能尝试 ' + remaining + ' 次';
+        if (attempts.textContent !== message) attempts.textContent = message;
+      }
       const label = dialog.querySelector('[data-time]');
       if (label && pairing) {
         const left = Math.max(0, Math.ceil((pairing.expiresAt - Date.now()) / 1000));
@@ -163,6 +169,11 @@
           try {
             const next = await api('status');
             if (working || old !== state || !dialog.open) return;
+            if (old.protected !== next.protected && !pairing) {
+              state = next;
+              draw();
+              return;
+            }
             if (old.login === 'waiting' && next.login !== 'waiting' && view === 'named') {
               const zones = await api('cloud');
               if (working || old !== state || !dialog.open) return;
@@ -187,7 +198,7 @@
             ) {
               state = next;
               draw();
-            } else tick();
+            } else tick(next.remaining);
           } catch {
             note.textContent = '连接中断，请刷新检查';
           } finally {
@@ -204,6 +215,16 @@
         return;
       }
       if (working) return;
+      if (action === 'copy') {
+        const url = pairing?.url || state.origin;
+        try {
+          await navigator.clipboard.writeText(url);
+          note.textContent = pairing ? '已复制配对地址，不含配对码' : '已复制入口地址';
+        } catch {
+          note.textContent = '请手动复制 ' + url;
+        }
+        return;
+      }
       if (action === 'uu' || action === 'wechat') {
         dialog.close();
         wizard(action === 'uu' ? 1 : 3);
@@ -227,6 +248,7 @@
           if (pairing && state.pending !== pairing.id) pairing = null;
         } else if (action === 'pair') {
           pairing = await api('pair');
+          state.remaining = 5;
           if (!dialog.open) {
             cancelPair();
             return;

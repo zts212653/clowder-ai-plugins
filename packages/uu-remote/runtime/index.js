@@ -260,7 +260,7 @@ export function createUuRemotePlugin(options = {}) {
           try {
             await bootListener();
             try {
-              access = createAccess(host, service, cssText, jsText);
+              access = createAccess(host, service, cssText, jsText, options.accessProviders);
               await access.restore();
               activeAccess = access;
             } catch {
