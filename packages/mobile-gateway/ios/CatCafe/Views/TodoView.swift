@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Full mobile To-do sheet matching desktop `MailboxV2Panel`:
 /// - Same title, tabs (`Needs me` with authoritative host badge count, `Handled`), 7 first-layer groups in exact order,
-///   Kind filter, Clear expired, grouped Rounds, F128/F139/F221 native cards, read-only fallback cards,
+///   Kind filter, Clear expired, grouped Rounds, version-matched native cards, read-only fallback cards,
 ///   `@you` + folded week-old asks, Drafts full-text expand, Reminders, Quiet, and Handled/Ignored pagination.
 /// - All shared words come from runtime `ShellCopyStore` (zh + en); mobile-only strings come from `MobileOnlyCopy`.
 struct TodoPanelSheet: View {
@@ -889,6 +889,7 @@ struct TodoPanelSheet: View {
     private func kindLabel(_ key: String) -> String {
         if key.hasPrefix("approval:") {
             let pid = String(key.dropFirst("approval:".count))
+            if OriginalApprovalProducer(rawValue: pid) != nil { return todo.t("originalApprovalCopy.kind.\(pid)") }
             if let entry = todo.manifest.first(where: { $0.id == pid }) {
                 let lbl = todo.language == .en ? (entry.badgeLabel ?? entry.label) : (entry.label ?? entry.badgeLabel)
                 if let lbl, !lbl.isEmpty { return lbl }

@@ -67,6 +67,18 @@ struct TodoTransientReceipt: Equatable {
     }
 }
 
+/// One rejected handoff's edits belong to the exact published revision, across presentations.
+@MainActor
+@Observable
+final class HandoffRejectionDraft: Identifiable {
+    let item: OwnerAttentionItem
+    var reason = ""
+    var detail = ""
+
+    init(item: OwnerAttentionItem) { self.item = item }
+    var feedback: JSONValue? { HandoffFeedback.make(reason: reason, detail: detail) }
+}
+
 private struct DecisionWriteSeen {
     let lost: Bool
     let status: Int?
@@ -85,6 +97,7 @@ private struct DecisionWriteSeen {
 @Observable
 final class TodoStore {
     let copyStore: ShellCopyStore
+    private var runtimeCopyVersion: String?
 
     var language: ShellLanguage {
         didSet {
@@ -112,6 +125,7 @@ final class TodoStore {
     var f128Drafts: [String: ThreadApproveDraft] = [:]
     /// Per-mention inline reply drafts keyed by `OwnerAttentionItem.id`; survives refreshes until sent or pairing resets.
     private(set) var mentionDrafts: [String: String] = [:]
+    private(set) var handoffRejections: [String: HandoffRejectionDraft] = [:]
     /// Per-card F128 inline revision instructions keyed by `proposalId`.
     var f128Instructions: [String: String] = [:]
     /// Per-round F128 revision instructions keyed by `round.key`.
@@ -196,7 +210,9 @@ final class TodoStore {
     // MARK: - Copy Helpers
 
     func t(_ key: String, args: [JSONValue?] = []) -> String {
-        copyStore.text(key, args: args, language: language)
+        // Observe an arriving host table even on screens that have no dependency on the To-do snapshot.
+        _ = runtimeCopyVersion
+        return copyStore.text(key, args: args, language: language)
     }
 
     func mobileText(_ key: String) -> String {
@@ -247,6 +263,7 @@ final class TodoStore {
         driftedProposals = [:]
         f128Drafts = [:]
         mentionDrafts = [:]
+        handoffRejections = [:]
         f128Instructions = [:]
         roundInstructions = [:]
         roundLocalAsks = [:]
@@ -550,6 +567,7 @@ final class TodoStore {
             switch result {
             case .updated(let table, let etag):
                 copyStore.updateRuntime(table, etag: etag)
+                runtimeCopyVersion = table.version
                 hostCopyOlderFallback = false
             case .notModified:
                 hostCopyOlderFallback = false
@@ -661,7 +679,7 @@ final class TodoStore {
         }
     }
 
-    /// Re-reads original producer GET records for Batch 1 approvals (F128 / F139 / F221)
+    /// Re-reads the enabled producers' own GET records
     /// so write buttons are never authorized from Hub summaries alone.
     func verifyOriginalProducers(for items: [OwnerAttentionItem], client: GatewayClient) async {
         let epoch = ensurePairingScope(for: client)
@@ -686,13 +704,17 @@ final class TodoStore {
                 if ApprovalCardVersionGate.canRenderNatively(producerId: a.sourceFeatureId, manifest: manifest) {
                     out.append((a.sourceFeatureId, a.proposalId))
                 } else {
-                    disallowedIds.insert(a.proposalId)
+                    disallowedIds.insert(Self.recordKey(a.sourceFeatureId, a.proposalId))
                 }
             }
             return out
         }()
 
         if expectedEpoch == pairingEpoch && (expectedSeq == nil || expectedSeq == refreshSeq) {
+            // Original cards must bind the current proof to this read, even if a previous read was pending.
+            for entry in uniqueByKey where OriginalApprovalProducer(rawValue: entry.producerId) != nil {
+                verifiedProposalIds.remove(Self.recordKey(entry.producerId, entry.proposalId))
+            }
             for id in disallowedIds {
                 verifiedProposalIds.remove(id)
             }
@@ -701,22 +723,27 @@ final class TodoStore {
         await withTaskGroup(of: (String, JSONValue?)?.self) { group in
             for entry in uniqueByKey {
                 group.addTask {
+                    let key = Self.recordKey(entry.producerId, entry.proposalId)
                     do {
+                        if let producer = OriginalApprovalProducer(rawValue: entry.producerId) {
+                            let record = try await client.fetchOriginalProposal(producer, id: entry.proposalId)
+                            return (key, record)
+                        }
                         switch entry.producerId {
                         case "F128":
                             let record = try await client.fetchThreadProposal(id: entry.proposalId)
-                            return (entry.proposalId, record)
+                            return (key, record)
                         case "F139":
                             let record = try await client.fetchScheduleProposal(id: entry.proposalId)
-                            return (entry.proposalId, record)
+                            return (key, record)
                         case "F221":
                             let record = try await client.fetchTasteProposal(id: entry.proposalId)
-                            return (entry.proposalId, record)
+                            return (key, record)
                         default:
                             return nil
                         }
                     } catch {
-                        return (entry.proposalId, nil)
+                        return (key, nil)
                     }
                 }
             }
@@ -741,6 +768,11 @@ final class TodoStore {
         }
     }
 
+    // Original proposals come from separate stores whose IDs are scoped to the producer.
+    private nonisolated static func recordKey(_ producer: String, _ id: String) -> String {
+        OriginalApprovalProducer(rawValue: producer) == nil ? id : producer + "/" + id
+    }
+
     // MARK: - Unified Card & Round Derivation
 
     /// Rebinds the outer trusted snapshot's `ownerUserId` onto a host-projected `decision.approval`
@@ -751,11 +783,14 @@ final class TodoStore {
         return approval.withBoundOwner(owner)
     }
 
-    func deriveCard(for item: OwnerAttentionItem, nowMs: Int64, knownHandles: [String]) -> ApprovalCardDerivation? {
+    func deriveCard(
+        for item: OwnerAttentionItem, nowMs: Int64, knownHandles: [String], feedback: JSONValue? = nil
+    ) -> ApprovalCardDerivation? {
         guard let approval = boundApproval(for: item) else { return nil }
         let proposalId = approval.proposalId
-        let original = originalRecords[proposalId]
-        let verified = verifiedProposalIds.contains(proposalId)
+        let recordKey = Self.recordKey(approval.sourceFeatureId, proposalId)
+        let original = originalRecords[recordKey]
+        let verified = verifiedProposalIds.contains(recordKey) && approval.ownerUserId == snapshot?.ownerUserId
         let isUnconfirmed = receiptsByItemId[item.id]?.isUnconfirmed == true
         let ui = ApprovalCardUIState(
             verified: verified,
@@ -773,7 +808,9 @@ final class TodoStore {
             item: approval,
             original: original,
             ui: ui,
-            draft: f128Drafts[proposalId]
+            draft: f128Drafts[proposalId],
+            originalCard: item.decision?.raw["originalApprovalCard"],
+            feedback: feedback
         )
         return ApprovalCardContract.deriveForApp(input: input, manifest: manifest)
     }
@@ -838,15 +875,22 @@ final class TodoStore {
 
     // MARK: - Single Card & Round Execution
 
-    func executeCardAction(_ action: ApprovalContractAction, for item: OwnerAttentionItem, client: GatewayClient?) async {
+    func executeCardAction(
+        _ action: ApprovalContractAction, for item: OwnerAttentionItem, client: GatewayClient?, feedback: JSONValue? = nil
+    ) async {
         guard let client, action.enabled, let approval = boundApproval(for: item) else { return }
         let epoch = ensurePairingScope(for: client)
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         // Re-verify live eligibility from current manifest + verified original before sending.
-        guard let liveDerivation = deriveCard(for: item, nowMs: nowMs, knownHandles: []),
+        let originalProducer = OriginalApprovalProducer(rawValue: approval.sourceFeatureId)
+        if originalProducer != nil && !isCurrentOriginal(item) {
+            noticesByItemId[item.id] = t("originalApprovalCopy.changed")
+            return
+        }
+        guard let liveDerivation = deriveCard(for: item, nowMs: nowMs, knownHandles: [], feedback: feedback),
               !liveDerivation.isVersionFallback,
               liveDerivation.mode == "native",
-              liveDerivation.actions.contains(where: { $0.id == action.id && $0.enabled })
+              let currentAction = liveDerivation.actions.first(where: { $0.id == action.id && $0.enabled })
         else { return }
 
         let proposalId = approval.proposalId
@@ -887,7 +931,7 @@ final class TodoStore {
             sourceFeatureId: approval.sourceFeatureId,
             proposalId: proposalId,
             actionId: action.id,
-            body: action.request.body,
+            body: originalProducer == nil ? action.request.body : currentAction.request.body,
             item: item,
             client: client,
             epoch: epoch
@@ -912,6 +956,33 @@ final class TodoStore {
             epoch: epoch,
             refreshAfter: true
         )
+    }
+
+    /// A retained row or an open feedback sheet may predate the current published card.
+    func isCurrentOriginal(_ item: OwnerAttentionItem) -> Bool {
+        guard let current = snapshot?.items.first(where: { $0.id == item.id }) else { return false }
+        return Self.sameOriginal(current, item)
+    }
+
+    private static func sameOriginal(_ current: OwnerAttentionItem, _ item: OwnerAttentionItem) -> Bool {
+        current.id == item.id && current.version == item.version && current.decision?.approval == item.decision?.approval
+            && current.decision?.raw["originalApprovalCard"] == item.decision?.raw["originalApprovalCard"]
+    }
+
+    func handoffRejection(for item: OwnerAttentionItem) -> HandoffRejectionDraft? {
+        guard item.decision?.approval?.sourceFeatureId == "F225", isCurrentOriginal(item),
+              !decidedItemIds.contains(item.id) else { return nil }
+        if let draft = handoffRejections[item.id], Self.sameOriginal(draft.item, item) { return draft }
+        let draft = HandoffRejectionDraft(item: item)
+        handoffRejections[item.id] = draft
+        return draft
+    }
+
+    func cancelHandoffRejection(_ draft: HandoffRejectionDraft) {
+        // A delayed dismissal cannot erase edits for a newer revision.
+        if handoffRejections[draft.item.id] === draft {
+            handoffRejections.removeValue(forKey: draft.item.id)
+        }
     }
 
     private struct ProducerSendResult {
@@ -944,7 +1015,10 @@ final class TodoStore {
             case ("F221", "reject"):
                 _ = try await client.rejectTasteProposal(id: proposalId)
             default:
-                return ProducerSendResult(writeSeen: DecisionWriteSeen(lost: false, status: nil), isScheduleDrift: false)
+                guard let producer = OriginalApprovalProducer(rawValue: sourceFeatureId),
+                      let decision = OriginalApprovalDecision(rawValue: actionId), isCurrentOriginal(item)
+                else { return ProducerSendResult(writeSeen: DecisionWriteSeen(lost: false, status: nil), isScheduleDrift: false) }
+                try await client.decideOriginalProposal(producer, id: proposalId, decision: decision, body: body ?? .object([:]))
             }
             return ProducerSendResult(writeSeen: DecisionWriteSeen(lost: false, status: 200), isScheduleDrift: false)
         } catch let error as GatewayError {
@@ -1027,6 +1101,7 @@ final class TodoStore {
                     await verifyOriginalProducers(for: [snapshotItem], client: client, expectedEpoch: epoch, expectedSeq: nil)
                 }
             } else if read.state == "settled" || read.state == "gone" {
+                handoffRejections.removeValue(forKey: itemId)
                 decidedItemIds.insert(itemId)
                 pendingAttempts.removeValue(forKey: itemId)
                 writeSeenByItemId.removeValue(forKey: itemId)
@@ -1055,6 +1130,9 @@ final class TodoStore {
         let previouslyUnconfirmed = prior?.isUnconfirmed == true
         let ownAction = previouslyUnconfirmed && prior?.mailboxAction != nil
         let lost = seen?.lost == true || previouslyUnconfirmed
+        if read.state == "settled" || read.state == "gone" {
+            handoffRejections.removeValue(forKey: itemId)
+        }
 
         switch read.state {
         case "settled":
@@ -1167,6 +1245,11 @@ final class TodoStore {
             if kind == "approval" || settled["approval"] != nil {
                 let approval = settled["approval"]
                 let resolution = approval?["resolution"]?.stringValue
+                if let producer = approval?["sourceFeatureId"]?.stringValue.flatMap(OriginalApprovalProducer.init(rawValue:)) {
+                    let status = resolution == "accepted" && approval?["materialization"]?["state"] == .string("succeeded")
+                        ? "approved" : resolution == "rejected" ? "rejected" : approval?["closedReason"]?.stringValue
+                    if let status, let key = producer.receiptKey(status) { return t(key) }
+                }
                 if resolution == "accepted" {
                     let matState = approval?["materialization"]?["state"]?.stringValue
                     let base = t("decisionResultCopy.approved")

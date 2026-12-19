@@ -30,7 +30,7 @@ struct ConversationScreen: View {
     @State private var showTasks = false
     @State private var showRenameAlert = false
     @State private var renameText = ""
-    /// "看原对话": a lead conversation shown in the plain presentation on this screen.
+    /// These layouts present the same group conversation. Neither applies a single-cat filter.
     @State private var showOriginal = false
     @State private var afterSheet: Route?
     @State private var atBottom = true
@@ -47,6 +47,10 @@ struct ConversationScreen: View {
 
     /// What this screen shows now.
     private var presentation: Presentation { isLead && !showOriginal ? .lead : .plain }
+
+    private var nextLayoutTitle: String {
+        app.todo.t(showOriginal ? "replyLayersCopy.record.title" : "conversationViewCopy.group")
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -157,10 +161,10 @@ struct ConversationScreen: View {
                 showTasks = false
             }
         }
-        .alert("重命名对话", isPresented: $showRenameAlert) {
-            TextField("新名字", text: $renameText)
-            Button("取消", role: .cancel) {}
-            Button("保存") {
+        .alert(app.todo.t("threadActionsCopy.rename"), isPresented: $showRenameAlert) {
+            TextField(app.todo.t("threadActionsCopy.rename"), text: $renameText)
+            Button(app.todo.t("composerContextCopy.cancel"), role: .cancel) {}
+            Button(app.todo.t("composerContextCopy.save")) {
                 let next = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !next.isEmpty else { return }
                 Task { _ = await app.renameConversation(store.id, title: next) }
@@ -208,9 +212,9 @@ struct ConversationScreen: View {
     }
 
     private var composerPlaceholder: String {
-        let separator = String(localized: "、")
+        let separator = app.todo.language == .en ? ", " : "、"
         if let names = ConversationPlaceholder.joinedNames(from: store.defaultRecipients, separator: separator) {
-            return String(localized: "发给 \(names)…")
+            return app.todo.t("composerRoutingCopy.sendTo") + " " + names + "…"
         }
         return String(localized: "输入消息…")
     }
@@ -219,7 +223,7 @@ struct ConversationScreen: View {
 
     private var generalTopBar: some View {
         HStack(spacing: 12) {
-            HeaderCircleButton(systemName: "line.3.horizontal", accessibilityLabel: "打开抽屉", identifier: "drawerButton") {
+            HeaderCircleButton(systemName: "line.3.horizontal", accessibilityLabel: app.todo.t("newConversationCopy.expandSidebar"), identifier: "drawerButton") {
                 composerFocused = false
                 withAnimation(.easeOut(duration: 0.22)) { app.drawerOpen = true }
             }
@@ -228,10 +232,10 @@ struct ConversationScreen: View {
 
             Menu {
                 if let status = store.conversation?.status, status.stoppableRun != nil {
-                    Button("停止这一轮", systemImage: "stop.fill") { Task { await store.stop() } }
+                    Button(app.todo.t("chatComposerCopy.stop"), systemImage: "stop.fill") { Task { await store.stop() } }
                 }
                 if isLead {
-                    Button(showOriginal ? "回到气泡和过程卡" : "看原对话", systemImage: "text.alignleft") {
+                    Button(nextLayoutTitle, systemImage: "text.alignleft") {
                         withAnimation(.easeOut(duration: 0.2)) { showOriginal.toggle() }
                     }
                 }
@@ -241,17 +245,17 @@ struct ConversationScreen: View {
                         showChildren = true
                     }
                 }
-                Button("这条线里的任务", systemImage: "checklist") {
+                Button(app.todo.t("headerCountsCopy.tasks"), systemImage: "checklist") {
                     composerFocused = false
                     showTasks = true
                 }
-                Button("重命名", systemImage: "pencil") {
+                Button(app.todo.t("threadActionsCopy.rename"), systemImage: "pencil") {
                     composerFocused = false
                     renameText = store.conversation?.title ?? ""
                     showRenameAlert = true
                 }
                 let pinned = store.conversation?.homePinned ?? false
-                Button(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.slash" : "pin") {
+                Button(app.todo.t(pinned ? "homeConstellationCopy.unpin" : "homeConstellationCopy.pin"), systemImage: pinned ? "pin.slash" : "pin") {
                     Task { await app.setHomePinned(store.id, !pinned) }
                 }
             } label: {
@@ -271,7 +275,7 @@ struct ConversationScreen: View {
 
             Spacer(minLength: 4)
 
-            HeaderCircleButton(systemName: "square.and.pencil", accessibilityLabel: "新对话", identifier: "newConversationButton") {
+            HeaderCircleButton(systemName: "square.and.pencil", accessibilityLabel: app.todo.t("newConversationCopy.pageTitle"), identifier: "newConversationButton") {
                 composerFocused = false
                 app.openNewConversation()
             }
@@ -292,18 +296,18 @@ struct ConversationScreen: View {
 
     private var moreMenuButton: some View {
         Menu {
-            Button("这条线里的任务", systemImage: "checklist") {
+            Button(app.todo.t("headerCountsCopy.tasks"), systemImage: "checklist") {
                 composerFocused = false
                 showTasks = true
             }
-            Button("重命名", systemImage: "pencil") {
+            Button(app.todo.t("threadActionsCopy.rename"), systemImage: "pencil") {
                 composerFocused = false
                 renameText = store.conversation?.title ?? ""
                 showRenameAlert = true
             }
             Divider()
             let pinned = store.conversation?.homePinned ?? false
-            Button(pinned ? "取消置顶" : "置顶", systemImage: pinned ? "pin.slash" : "pin") {
+            Button(app.todo.t(pinned ? "homeConstellationCopy.unpin" : "homeConstellationCopy.pin"), systemImage: pinned ? "pin.slash" : "pin") {
                 Task { await app.setHomePinned(store.id, !pinned) }
             }
             let isGeneral = store.conversation?.isGeneral ?? (app.home?.generalConversationId == store.id)
@@ -328,7 +332,7 @@ struct ConversationScreen: View {
                 }
             }
             if isLead {
-                Button(showOriginal ? "回到气泡和过程卡" : "看原对话", systemImage: "text.alignleft") {
+                Button(nextLayoutTitle, systemImage: "text.alignleft") {
                     withAnimation(.easeOut(duration: 0.2)) { showOriginal.toggle() }
                 }
             }
@@ -337,7 +341,7 @@ struct ConversationScreen: View {
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(Palette.ink)
         }
-        .accessibilityLabel("更多操作")
+        .accessibilityLabel(app.todo.t("threadActionsCopy.menu"))
         .accessibilityIdentifier("conversationMore")
     }
 
@@ -372,7 +376,7 @@ struct ConversationScreen: View {
     }
 
     private var headerTitle: String {
-        store.headerCat?.nameWithModel ?? store.conversation?.title ?? "对话"
+        store.headerCat?.nameWithModel ?? store.conversation?.title ?? app.todo.t("conversationViewCopy.untitledConversation")
     }
 
     private var stopButton: some View {
@@ -385,19 +389,19 @@ struct ConversationScreen: View {
                 } else {
                     RoundedRectangle(cornerRadius: 2).fill(Palette.info).frame(width: 8, height: 8)
                 }
-                Text("停止").font(.system(size: 14, weight: .medium))
+                Text(app.todo.t("chatComposerCopy.stop")).font(.system(size: 14, weight: .medium))
             }
             .foregroundStyle(Palette.body)
             .padding(.horizontal, 4)
         }
         .disabled(store.stopping)
-        .accessibilityLabel("停止这一轮")
+        .accessibilityLabel(app.todo.t("chatComposerCopy.stop"))
         .accessibilityIdentifier("stopButton")
     }
 
     // MARK: Strips
 
-    /// Which conversation this is, and on a lead conversation the "看原对话" switch.
+    /// The conversation title and the layout switch for grouped replies.
     @ViewBuilder private var titleStrip: some View {
         if let title = store.conversation?.title, !title.isEmpty {
             HStack(spacing: 10) {
@@ -421,10 +425,8 @@ struct ConversationScreen: View {
             withAnimation(.easeOut(duration: 0.2)) { showOriginal.toggle() }
         } label: {
             HStack(spacing: 4) {
-                if showOriginal {
-                    Image(systemName: "checkmark").font(.system(size: 10.5, weight: .bold))
-                }
-                Text("看原对话")
+                Image(systemName: showOriginal ? "list.bullet.rectangle" : "bubble.left.and.bubble.right")
+                Text(nextLayoutTitle)
             }
             .font(.system(size: 12.5, weight: .medium))
             .foregroundStyle(showOriginal ? Palette.primaryActive : Palette.body)
@@ -436,7 +438,7 @@ struct ConversationScreen: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(showOriginal ? .isSelected : [])
-        .accessibilityHint(showOriginal ? "回到气泡和过程卡" : "每条回复的全部过程")
+        .accessibilityHint(app.todo.t("conversationViewCopy.menuLabel"))
         .accessibilityIdentifier("originalToggle")
     }
 
@@ -599,12 +601,12 @@ struct ConversationScreen: View {
         case .failed(let reason):
             VStack(spacing: 10) {
                 Text(reason).font(.system(size: 14)).foregroundStyle(Palette.muted)
-                Button("重试") { Task { await store.refresh() } }
+                Button(app.todo.t("messageReadingCopy.retry")) { Task { await store.refresh() } }
                     .buttonStyle(.bordered)
                     .tint(Palette.primary)
             }
         case .loaded:
-            Text("还没有消息").font(.system(size: 14)).foregroundStyle(Palette.muted)
+            Text(app.todo.t("conversationViewCopy.emptyMessages")).font(.system(size: 14)).foregroundStyle(Palette.muted)
         }
     }
 

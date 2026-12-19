@@ -261,6 +261,9 @@ takes the key it handed out with it); revoking the watch leaves the phone.
   `brief` has one line per earlier part, which is what the cat itself wrote between tool calls,
   shortened to its first line; when the reply has tool calls but no earlier parts, `brief` is
   one mechanical line counting the tools by kind (for example 「运行命令 ×5 · 读文件 ×3」).
+  For a generated line only, optional `briefTools` supplies up to four ordered `{tool, count, toolCopyKey?}`
+  entries. Built-in labels use desktop copy keys. The detail steps may carry the same `toolCopyKey`.
+  Clients keep authored lines and unrecognized tool names verbatim. On a prior gateway they display `brief` as supplied.
   The detail is fetched separately (`.../process`) so opening a conversation stays fast.
 - `blocks` carries what is attached to the message: cards and pictures. A card is
   `{"kind": "card", "title", "body" (Markdown), "tone"?, "fields"?: [{"label", "value"}],
@@ -527,4 +530,7 @@ All routes below are explicitly allowlisted (never a generic reverse proxy), req
 - `GET /v1/conversations/:id/draft` → `GET /api/threads/:id/composer-draft` (full draft text for the To-do Drafts group).
 - **F128 Thread Proposals**: `GET /v1/proposals/:id`, `POST /v1/proposals/:id/approve`, `POST /v1/proposals/:id/reject`, `POST /v1/proposals/:id/request-revision`, `POST /v1/proposals/request-revision`.
 - **F139 Schedule Mutation Proposals**: `GET /v1/schedule-proposals/:id`, `POST /v1/schedule-proposals/:id/approve`, `POST /v1/schedule-proposals/:id/reject`.
+- **F225 Session handoff** — `GET /v1/session-handoff/:id`, `POST /v1/session-handoff/:id/approve` and `POST /v1/session-handoff/:id/reject`. The read returns a nested `proposal`. Rejection optionally includes `feedback`.
+- **F231 Profile updates** — `GET /v1/profile-updates/:id`, `POST /v1/profile-updates/:id/approve` and `POST /v1/profile-updates/:id/reject`. The read returns the proposal status directly.
+- Both original cards require manifest version 2, the matching published `decision.originalApprovalCard` and a verified pending producer record before a write. Read the attention item again to confirm the result.
 - **F221 Taste Proposals**: `GET /v1/taste-proposals/:id`, `GET /v1/taste-proposals/:id/decision-preview`, `POST /v1/taste-proposals/:id/approve`, `POST /v1/taste-proposals/:id/reject`.

@@ -65,7 +65,7 @@ struct MarkdownView: View {
     /// Takes the full width (messages, cards); false hugs the text (bubbles).
     var fill = true
     /// When set on settled (non-streaming) text, uses a read-only `UITextView` so selecting characters
-    /// surfaces 「引用」 directly beside 「拷贝」 in the native iOS edit menu.
+    /// surfaces 「引用回复」 directly beside 「拷贝」 in the native iOS edit menu.
     var onQuote: ((String) -> Void)? = nil
 
     var body: some View {
@@ -183,6 +183,7 @@ private struct TextSelectionFallback: ViewModifier {
 }
 
 struct OwnerBubble: View {
+    @Environment(AppModel.self) private var app
     enum Meta: Equatable {
         case none
         case time(EpochMs, delivered: Bool)
@@ -219,14 +220,7 @@ struct OwnerBubble: View {
             }
             if quote != nil || !text.isEmpty {
                 bubble
-                    .contextMenu {
-                        if let onQuote, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Button("引用", systemImage: "quote.opening") { onQuote(text) }
-                        }
-                        if !text.isEmpty {
-                            Button("拷贝", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
-                        }
-                    }
+                    .contextMenu { MessageTextActions(text: text, onQuote: onQuote) }
             }
             metaLine
         }
@@ -283,7 +277,6 @@ struct OwnerBubble: View {
             HStack(spacing: 4) {
                 Text(TimeText.short(at))
                 if delivered {
-                    Text("· 已送到")
                     Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.success)
                 }
             }
@@ -293,7 +286,7 @@ struct OwnerBubble: View {
         case .sending:
             HStack(spacing: 5) {
                 ProgressView().controlSize(.mini)
-                Text("发送中…")
+                Text(app.todo.t("workConversationCopy.sending"))
             }
             .font(Fonts.meta)
             .foregroundStyle(Palette.muted)
@@ -304,7 +297,8 @@ struct OwnerBubble: View {
             } label: {
                 HStack(spacing: 5) {
                     Circle().fill(Palette.critical).frame(width: 7, height: 7)
-                    Text(notSent ? "没发出去 · 重试" : "没确认送到 · 重试")
+                    Text(app.todo.t(notSent ? "workConversationCopy.notDelivered" : "workConversationCopy.unknown")
+                         + " · " + app.todo.t("messageReadingCopy.retry"))
                 }
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Palette.criticalText)
@@ -313,6 +307,22 @@ struct OwnerBubble: View {
             .buttonStyle(.plain)
             .accessibilityHint(reason)
             .accessibilityIdentifier("retryFailed")
+        }
+    }
+}
+
+/// Shared by the owner's bubble, plain replies, other-cat folds and grouped bubbles.
+struct MessageTextActions: View {
+    @Environment(AppModel.self) private var app
+    let text: String
+    let onQuote: ((String) -> Void)?
+
+    var body: some View {
+        if let onQuote, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            Button(app.todo.t("messageActionsCopy.reply"), systemImage: "quote.opening") { onQuote(text) }
+        }
+        if !text.isEmpty {
+            Button(app.todo.t("clipboardCopy.copyMessageBody"), systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
         }
     }
 }
@@ -383,14 +393,7 @@ struct CatMessageView: View {
         }
         .padding(.horizontal, -10)
         .padding(.vertical, -6)
-        .contextMenu {
-            if let onQuote, !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Button("引用", systemImage: "quote.opening") { onQuote(message.text) }
-            }
-            if !message.text.isEmpty {
-                Button("拷贝", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
-            }
-        }
+        .contextMenu { MessageTextActions(text: message.text, onQuote: onQuote) }
     }
 }
 
@@ -427,6 +430,7 @@ struct MessageContent: View {
 /// A reply's earlier parts behind 「前面还有 N 段话 ›」, expanding inline: the lead presentation's
 /// fold for replies that carry no process card (from gateways older than the process card).
 struct EarlierFold: View {
+    @Environment(AppModel.self) private var app
     let message: Message
     var fontSize: CGFloat = 16
     @State private var earlierOpen = false
@@ -452,7 +456,8 @@ struct EarlierFold: View {
             withAnimation(.easeOut(duration: 0.18)) { earlierOpen.toggle() }
         } label: {
             HStack(spacing: 4) {
-                Text(earlierOpen ? "收起前面 \(message.earlier.count) 段话" : "前面还有 \(message.earlier.count) 段话")
+                Text(earlierOpen ? app.todo.t("messageReadingCopy.collapse")
+                     : app.todo.t("processTalkCopy.earlier", args: [.int(message.earlier.count)]))
                 Image(systemName: earlierOpen ? "chevron.up" : "chevron.right")
                     .font(.system(size: 10.5, weight: .semibold))
             }
@@ -513,14 +518,7 @@ struct OtherCatFold: View {
         .background(Palette.surface2, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(highlighted ? Palette.warning : Palette.hairline, lineWidth: highlighted ? 1.5 : 1))
         .onAppear { if highlighted { expanded = true } }
-        .contextMenu {
-            if let onQuote, !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Button("引用", systemImage: "quote.opening") { onQuote(message.text) }
-            }
-            if !message.text.isEmpty {
-                Button("拷贝", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
-            }
-        }
+        .contextMenu { MessageTextActions(text: message.text, onQuote: onQuote) }
     }
 
     private static func blockTitle(_ block: MessageBlock) -> String {
@@ -628,6 +626,7 @@ struct UnsupportedLine: View {
 /// that write the draft and the links read 「依据：…」; in the plain one the actions are shown
 /// but not pressable.
 struct CardView: View {
+    @Environment(AppModel.self) private var app
     let card: MessageBlock.Card
     var onLink: (InAppLink) -> Void
     var choices: Choices?
@@ -758,7 +757,7 @@ struct CardView: View {
                     Button {
                         onLink(.conversation(id: threadId, messageId: nil))
                     } label: {
-                        Text("打开 ›")
+                        Text(app.todo.t("proposalResultCopy.open"))
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(Palette.primaryActive)
                     }
@@ -768,7 +767,7 @@ struct CardView: View {
                 Spacer(minLength: 0)
             }
             if resolution.status == .rejected, let reason = resolution.reason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
-                Text("理由：\(reason)")
+                Text(app.todo.t("proposalResultCopy.reason") + reason)
                     .font(.system(size: 13))
                     .foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -792,19 +791,19 @@ struct CardView: View {
         switch resolution.status {
         case .approved:
             if let threadId = resolution.threadId, !threadId.isEmpty {
-                return String(localized: "已同意 · 对话已开")
+                return app.todo.t("proposalResultCopy.approved") + " · " + app.todo.t("proposalResultCopy.opened")
             }
-            return String(localized: "已同意")
+            return app.todo.t("proposalResultCopy.approved")
         case .rejected:
-            return String(localized: "已拒绝")
+            return app.todo.t("proposalResultCopy.declined")
         case .withdrawn:
-            return String(localized: "已撤回")
+            return app.todo.t("proposalCardCopy.withdrawn")
         case .expired:
-            return String(localized: "已过期")
+            return app.todo.t("originalApprovalCopy.expired")
         case .superseded:
-            return String(localized: "已被新提议替代")
+            return app.todo.t("proposalResultCopy.superseded")
         case .unknown:
-            return String(localized: "结果待确认")
+            return app.todo.t("mailboxV2Copy.outcome.unconfirmed")
         }
     }
 

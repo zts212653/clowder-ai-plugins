@@ -6,7 +6,7 @@ import XCTest
 /// 2. F128 2-card grouped round (`新版`/`New`, `改了`/`Changed`, `全部同意`/`Approve all`, round revision box).
 /// 3. F139 schedule update card (before -> after diff + native buttons).
 /// 4. F221 taste card (`takeaway`, quotes, `decisionDigest` carried on approve).
-/// 5. Unsupported producer (`F225`) read-only fallback card (`这一类暂时到电脑上处理` / `Handle this one on desktop for now`) with 0 write buttons.
+/// 5. Prior manifest (`F225` v1) read-only fallback card (`这一类暂时到电脑上处理` / `Handle this one on desktop for now`) with 0 write buttons.
 /// 6. `@you` mention (`@你` / `@you`), week-old fold (`放了一周以上` / `Waiting over a week`), Drafts full-text expand, Reminders, Quiet, and Handled history.
 /// 7. Real write flows: Draft full-text fetch, `@you` Ignore + Undo, F221 approve carrying `decisionDigest`, and F128 Round Approve all.
 final class PhoneTodoBilingualUITests: XCTestCase {
@@ -86,8 +86,8 @@ final class PhoneTodoBilingualUITests: XCTestCase {
         let zhFallbackNotice = element("todoFallbackNotice-handoff_demo_1")
         must(zhFallbackNotice, 5, tag: "zh-f225-fallback-notice")
         XCTAssertTrue(zhFallbackNotice.label.contains("这一类暂时到电脑上处理"), "F225 fallback notice in zh, saw: \(zhFallbackNotice.label)")
-        XCTAssertFalse(app.buttons["todoAction-handoff_demo_1-approve"].exists, "Unsupported F225 must render 0 approve buttons")
-        XCTAssertFalse(app.buttons["todoAction-handoff_demo_1-reject"].exists, "Unsupported F225 must render 0 reject buttons")
+        XCTAssertFalse(app.buttons["todoAction-handoff_demo_1-approve"].exists, "Prior F225 v1 must render 0 approve buttons")
+        XCTAssertFalse(app.buttons["todoAction-handoff_demo_1-reject"].exists, "Prior F225 v1 must render 0 reject buttons")
         // Non-approval decision renders full untruncated `decision.summary` (ending in END MARKER), not 80-char clipped `ask`.
         scrollTo(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "END MARKER")).firstMatch, maxSwipes: 6)
         XCTAssertTrue(
@@ -151,7 +151,7 @@ final class PhoneTodoBilingualUITests: XCTestCase {
         let enFallbackNotice = element("todoFallbackNotice-handoff_demo_1")
         must(enFallbackNotice, 5, tag: "en-f225-fallback-notice")
         XCTAssertTrue(enFallbackNotice.label.contains("Handle this one on desktop for now"), "F225 fallback notice in en, saw: \(enFallbackNotice.label)")
-        XCTAssertFalse(app.buttons["todoAction-handoff_demo_1-approve"].exists, "Unsupported F225 must still render 0 approve buttons in en")
+        XCTAssertFalse(app.buttons["todoAction-handoff_demo_1-approve"].exists, "Prior F225 v1 must still render 0 approve buttons in en")
         shot("todo-06-en-cards-and-fallback")
 
         scrollTo(app.staticTexts["Drafts"], maxSwipes: 12)
@@ -394,7 +394,213 @@ final class PhoneTodoBilingualUITests: XCTestCase {
         XCTAssertTrue(childrenRow.label.contains("Sub-threads"), "Sub-threads strip must switch to English desktop copy, saw: \(childrenRow.label)")
     }
 
+    /// The same fixture content must go from read-only on v1 to actionable on v2.
+    func testOriginalApprovalsAndWorksInBothLanguages() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let link = env["CATCAFE_PAIR_LINK"], !link.isEmpty else {
+            throw XCTSkip("Set TEST_RUNNER_CATCAFE_PAIR_LINK to a running DevMock.")
+        }
+        screenshotDir = env["CATCAFE_SCREENSHOT_DIR"]
+        continueAfterFailure = false
+        mock = try XCTUnwrap(MockGateway(link: link))
+        mock.call("POST", "dev/original-approvals", body: ["version": 1])
+        app = XCUIApplication()
+        app.launchEnvironment["CATCAFE_UI_LANGUAGE"] = "zh"
+        app.launch()
+        if element("pairLinkField").waitForExistence(timeout: 5) { pair(with: link) }
+        must(app.buttons["openTodoButton"], 20)
+        app.buttons["tabWorks"].tap()
+        must(app.buttons["worksFilter-recent"], 8)
+        XCTAssertEqual(app.buttons["worksFilter-recent"].label, "全部")
+        XCTAssertEqual(app.buttons["worksFilter-placed"].label, "在首页显示")
+        XCTAssertEqual(app.buttons["worksFilter-html"].label, "页面")
+        shot("original-01-zh-works")
+        checkVideoMetadata("视频 · 第 1 版")
+        app.buttons["tabHome"].tap()
+        app.buttons["openTodoButton"].tap()
+        for id in ["example-f225", "example-f231"] {
+            must(element("todoFallbackNotice-\(id)"), 10)
+            XCTAssertFalse(app.buttons["todoAction-\(id)-approve"].exists)
+            XCTAssertFalse(app.buttons["todoAction-\(id)-reject"].exists)
+        }
+        shot("original-02-prior-manifest")
+
+        let seq = mock.lastSeq()
+        mock.call("POST", "dev/original-approvals", body: ["version": 2, "failFirstRejection": true])
+        app.buttons["todoRefreshButton"].tap()
+        let handoff = app.buttons["todoAction-example-f225-approve"]
+        let reject = app.buttons["todoAction-example-f225-reject"]
+        let profile = app.buttons["todoAction-example-f231-approve"]
+        waitUntilEnabled(handoff, timeout: 12, message: "A bound handoff requires a successful producer read")
+        waitUntilEnabled(profile, timeout: 12, message: "A bound profile requires a successful producer read")
+        XCTAssertEqual(handoff.label, "批准并接力")
+        XCTAssertEqual(profile.label, "批准并写入")
+        must(app.staticTexts["封印当前会话并接力"], 5)
+        must(app.staticTexts["更新关于你的档案"], 5)
+        must(app.staticTexts["猫主动提出"], 5)
+        let reads = mock.requests(since: seq).filter { $0.method == "GET" }.map(\.path)
+        XCTAssertTrue(reads.contains("/v1/session-handoff/example-f225"))
+        XCTAssertTrue(reads.contains("/v1/profile-updates/example-f231"))
+        shot("original-03-zh-cards")
+        let details = element("handoffDetails-example-f225")
+        must(details, 5)
+        details.tap()
+        must(app.staticTexts["Keep the original notes."], 6)
+        details.tap()
+        let full = element("profileDetails-example-f231")
+        scrollTo(full, maxSwipes: 5)
+        full.tap()
+        must(app.staticTexts["Short examples."], 5)
+        must(app.staticTexts["Clear examples."], 5)
+        shot("original-04-zh-diff")
+        full.tap()
+        scrollUpTo(reject, maxSwipes: 5)
+        reject.tap()
+        must(app.buttons["handoffSkip"], 6)
+        XCTAssertEqual(app.buttons["handoffSkip"].label, "跳过原因")
+        XCTAssertFalse(app.buttons["handoffSubmit"].isEnabled)
+        shot("original-05-zh-reasons")
+        app.buttons["取消"].tap()
+        must(app.buttons["todoLanguageToggle"], 6)
+        app.buttons["todoLanguageToggle"].tap()
+        must(app.staticTexts["Session handoff"], 6)
+        XCTAssertEqual(handoff.label, "Approve and hand off")
+        XCTAssertEqual(profile.label, "Approve and write")
+        must(app.staticTexts["Proposed by the cat"], 6)
+        shot("original-06-en-cards")
+
+        let before = mock.lastSeq()
+        reject.tap()
+        let other = app.buttons["handoffReason-other"]
+        must(other, 8)
+        other.tap()
+        let submit = app.buttons["handoffSubmit"]
+        XCTAssertFalse(submit.isEnabled, "Other needs a detail")
+        let field = element("handoffFeedbackDetail")
+        must(field, 5)
+        field.tap()
+        field.typeText("Keep the current checkpoint.")
+        waitUntilEnabled(submit, timeout: 4, message: "Valid detail enables submit")
+        if !submit.isHittable { app.swipeUp() }
+        shot("original-07-en-reasons")
+        submit.tap()
+        // The POST and the first confirmation both fail. Only an explicit retry may write again.
+        let reread = app.buttons["handoffReread"]
+        must(reread, 12)
+        XCTAssertFalse(submit.isEnabled)
+        XCTAssertFalse(app.buttons["handoffSkip"].isEnabled)
+        XCTAssertTrue(other.isSelected)
+        XCTAssertEqual(field.value as? String, "Keep the current checkpoint.")
+        let beforeRead = mock.lastSeq()
+        if !reread.isHittable { app.swipeUp() }
+        reread.tap()
+        waitUntilEnabled(submit, timeout: 12, message: "A not_done result reopens this revision")
+        let recovery = mock.requests(since: beforeRead)
+        XCTAssertTrue(recovery.contains { $0.method == "GET" && $0.path.hasPrefix("/v1/todo/items/") })
+        XCTAssertFalse(recovery.contains { $0.method == "POST" && $0.path.hasPrefix("/v1/session-handoff/") })
+        XCTAssertTrue(other.isSelected)
+        XCTAssertEqual(field.value as? String, "Keep the current checkpoint.")
+        if !submit.isHittable { app.swipeUp() }
+        submit.tap()
+        must(app.staticTexts["Declined · the current session continues"], 12)
+        scrollTo(profile, maxSwipes: 6)
+        profile.tap()
+        must(app.staticTexts["Approved · written to your profile"], 12)
+        shot("original-08-en-receipts")
+        let writes = mock.requests(since: before).filter {
+            $0.method == "POST" && ($0.path.hasPrefix("/v1/session-handoff/") || $0.path.hasPrefix("/v1/profile-updates/"))
+        }
+        let rejectPath = "/v1/session-handoff/example-f225/reject"
+        XCTAssertEqual(writes.map(\.path), [rejectPath, rejectPath, "/v1/profile-updates/example-f231/approve"])
+        for write in writes.prefix(2) {
+            let feedback = try XCTUnwrap(write.body?["feedback"] as? [String: String])
+            XCTAssertEqual(feedback, ["reasonCode": "other", "detail": "Keep the current checkpoint."])
+        }
+        XCTAssertTrue(writes.last?.body?.isEmpty == true)
+        app.buttons["todoCloseButton"].tap()
+        must(app.buttons["tabWorks"], 8)
+        app.buttons["tabWorks"].tap()
+        must(app.buttons["worksFilter-recent"], 8)
+        XCTAssertEqual(app.buttons["worksFilter-recent"].label, "All")
+        XCTAssertEqual(app.buttons["worksFilter-placed"].label, "Show on Home")
+        XCTAssertEqual(app.buttons["worksFilter-html"].label, "Pages")
+        checkVideoMetadata("Videos · Version 1")
+        app.buttons["worksSearchButton"].tap()
+        let search = element("worksSearchField")
+        must(search, 5)
+        search.tap()
+        search.typeText("example-no-such-work")
+        must(app.staticTexts["No works match these filters"], 8)
+        shot("original-09-en-works-empty")
+        // The heading announces the scope as its value. A subtitle would expose it as a label.
+        let scope = "All conversations"
+        let workTexts = element("worksTab").descendants(matching: .staticText)
+        let heading = workTexts.matching(NSPredicate(format: "value == %@", scope)).firstMatch
+        must(heading, 5)
+        XCTAssertEqual(heading.label, "Works")
+        XCTAssertFalse(workTexts.matching(NSPredicate(format: "label == %@", scope)).firstMatch.exists,
+                       "The collection scope must not appear as an empty-state subtitle")
+    }
+
+    func testConversationCopyAndNativeSelection() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let link = env["CATCAFE_PAIR_LINK"], !link.isEmpty else {
+            throw XCTSkip("Set TEST_RUNNER_CATCAFE_PAIR_LINK to a running DevMock.")
+        }
+        continueAfterFailure = false
+        screenshotDir = env["CATCAFE_SCREENSHOT_DIR"]
+        mock = try XCTUnwrap(MockGateway(link: link))
+        app = XCUIApplication()
+        for language in ["zh", "en"] {
+            let zh = language == "zh"
+            app.launchEnvironment["CATCAFE_UI_LANGUAGE"] = language
+            app.launch()
+            if element("pairLinkField").waitForExistence(timeout: 5) { pair(with: link) }
+            let conversation = element("star-thread_demo_main")
+            must(conversation, 20)
+            conversation.tap()
+            let group = app.buttons["originalToggle"]
+            must(group, 10)
+            XCTAssertEqual(group.label, zh ? "群聊" : "Group chat")
+            let collapsed = app.buttons["processBrief-msg_demo_0203"]
+            let expanded = app.buttons["processDetail-msg_demo_0203"]
+            must(collapsed, 10)
+            XCTAssertEqual(collapsed.label, zh ? "收起" : "Collapsed")
+            XCTAssertEqual(expanded.label, zh ? "展开" : "Expanded")
+            must(app.staticTexts[zh ? "4 次工具调用 · 42 秒" : "4 tool calls · 42s"], 8)
+            shot("conversation-\(language)-activity")
+            group.tap()
+            XCTAssertEqual(group.label, zh ? "执行记录" : "Activity")
+            let text = app.textViews.matching(NSPredicate(format: "value CONTAINS %@", "目标是单卡")).firstMatch
+            must(text, 8)
+            text.doubleTap()
+            let quoteTitle = zh ? "引用回复" : "Reply"
+            let quote = app.menuItems[quoteTitle]
+            if !quote.waitForExistence(timeout: 4) { text.press(forDuration: 1) }
+            let button = quote.exists ? quote : app.buttons[quoteTitle]
+            must(button, 6)
+            shot("conversation-\(language)-quote")
+            let seq = mock.lastSeq()
+            button.tap()
+            must(element("composerQuoteBar"), 6)
+            XCTAssertEqual(app.buttons["composerSend"].label, zh ? "发送消息" : "Send message")
+            XCTAssertFalse(mock.requests(since: seq).contains { $0.method == "POST" && $0.path.hasSuffix("/messages") })
+            app.buttons["clearQuoteButton"].tap()
+            app.terminate()
+        }
+    }
+
     // MARK: - Helpers
+
+    private func checkVideoMetadata(_ expected: String) {
+        let video = element("workRow-work:" + String(repeating: "cc33", count: 16))
+        must(video, 8)
+        video.tap()
+        must(app.staticTexts["workViewerMetadata"], 8)
+        XCTAssertEqual(app.staticTexts["workViewerMetadata"].label, expected)
+        app.buttons["workViewerClose"].tap()
+        must(element("worksTab"), 8)
+    }
 
     private func scrollHandledTo(_ target: XCUIElement, maxSwipes: Int) {
         let scroll = app.scrollViews["todoHandledScroll"]

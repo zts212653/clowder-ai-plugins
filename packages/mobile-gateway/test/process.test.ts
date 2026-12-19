@@ -48,7 +48,16 @@ test('tool calls without earlier parts: one line counting the kinds, most first,
     use(9, 'Edit', T0 + 9000),
     result(9, T0 + 9500, 'ok', { endTimeMs: T0 + 12000 }),
   ];
-  assert.deepEqual(processOf([], events), { toolCalls: 9, durationMs: 11000, brief: ['运行命令 ×5 · 读文件 ×3 · 改文件 ×1'] });
+  assert.deepEqual(processOf([], events), {
+    toolCalls: 9, durationMs: 11000, brief: ['运行命令 ×5 · 读文件 ×3 · 改文件 ×1'],
+    briefTools: [
+      { tool: '运行命令', toolCopyKey: 'replyLayersCopy.status.compact.run', count: 5 },
+      { tool: '读文件', toolCopyKey: 'replyLayersCopy.status.compact.read', count: 3 },
+      { tool: '改文件', toolCopyKey: 'replyLayersCopy.status.compact.edit', count: 1 },
+    ],
+  });
+  assert.equal(processOf([{ text: '读文件 ×1' }], events)?.briefTools, undefined, 'written text is never localized');
+  assert.deepEqual(processOf([], [use(1, 'mcp__demo__lookup', T0)])?.briefTools, [{ tool: 'lookup', count: 1 }]);
   const many = ['Bash', 'Read', 'Read', 'Grep', 'Grep', 'Grep', 'WebFetch', 'mcp__demo__lookup'].map((n, i) => use(i, n, T0 + i));
   assert.equal(kindsLine(many), '搜索 ×3 · 读文件 ×2 · 运行命令 ×1 · 查网页 ×1 · …');
 });
@@ -65,9 +74,9 @@ test('steps: one per call in time order, results paired by call id, running unti
   const { steps, more } = processSteps(events);
   assert.equal(more, 0);
   assert.deepEqual(steps, [
-    { tool: '运行命令', summary: 'exit 1', status: 'error', at: T0 + 1000 },
-    { tool: '读文件', summary: '1123 lines, 249193 bytes', status: 'ok', at: T0 + 2000 },
-    { tool: '搜索', summary: '', status: 'running', at: T0 + 3000 },
+    { tool: '运行命令', toolCopyKey: 'replyLayersCopy.status.compact.run', summary: 'exit 1', status: 'error', at: T0 + 1000 },
+    { tool: '读文件', toolCopyKey: 'replyLayersCopy.status.compact.read', summary: '1123 lines, 249193 bytes', status: 'ok', at: T0 + 2000 },
+    { tool: '搜索', toolCopyKey: 'replyLayersCopy.status.compact.search', summary: '', status: 'running', at: T0 + 3000 },
   ]);
   assert.ok(!JSON.stringify(steps).includes('不该出现'), 'call arguments never reach the phone');
 });

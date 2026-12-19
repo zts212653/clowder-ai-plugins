@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 /// The floating input at the bottom: paper on the work surface, with `+` attachment sheet
 /// (相册 / 拍照 / 文件), floating `@` cat mention picker, grey quote bar, and send button.
 struct ComposerBar: View {
+    @Environment(AppModel.self) private var app
     @Binding var text: String
     let placeholder: String
     var offline: Bool
@@ -256,13 +257,13 @@ struct ComposerBar: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!canSend)
-                .accessibilityLabel("发送")
+                .accessibilityLabel(app.todo.t("chatComposerCopy.send"))
                 .accessibilityIdentifier("composerSend")
             }
             if busy {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.mini)
-                    Text(busyText ?? "正在发送…")
+                    Text(busyText ?? app.todo.t("workConversationCopy.sending"))
                 }
                 .font(Fonts.meta)
                 .foregroundStyle(Palette.muted)
@@ -270,7 +271,7 @@ struct ComposerBar: View {
                 .padding(.bottom, 2)
                 .accessibilityIdentifier("composerBusy")
             } else if offline {
-                Text(hasContent ? "草稿已保存在本机，连上即可发送" : "连上家里才能发送")
+                Text(app.todo.mobileText(hasContent ? "mobile.offline.localDraft" : "mobile.offline.connectToSend"))
                     .font(Fonts.meta)
                     .foregroundStyle(Palette.muted)
                     .padding(.leading, 8)
@@ -323,7 +324,7 @@ struct ComposerBar: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("添加图片或文件")
+        .accessibilityLabel(app.todo.t("chatComposerCopy.upload"))
         .accessibilityIdentifier("composerPlus")
     }
 
@@ -467,8 +468,8 @@ struct ComposerBar: View {
     @ViewBuilder private func routingLine(_ line: ConversationStore.RoutingLine) -> some View {
         switch line {
         case .ready(let preview): previewLine(preview)
-        case .checking: quietLine("paperplane", String(localized: "正在确认发给谁…"))
-        case .unknown: quietLine("questionmark.circle", String(localized: "暂时看不到会发给谁：照这条线平常的规则发"))
+        case .checking: quietLine("paperplane", app.todo.t("composerRoutingCopy.confirming"))
+        case .unknown: quietLine("questionmark.circle", app.todo.t("composerRoutingCopy.unavailable"))
         }
     }
 
@@ -487,43 +488,38 @@ struct ComposerBar: View {
     }
 
     private func previewLine(_ routing: RoutingPreview) -> some View {
-        let names = routing.targets.map(\.name).joined(separator: "、")
-        let blocked = routing.unavailable.map(\.name).joined(separator: "、")
+        let separator = app.todo.language == .en ? ", " : "、"
+        let names = routing.targets.map(\.name).joined(separator: separator)
+        let blocked = routing.unavailable.map(\.name).joined(separator: separator)
+        let target = app.todo.t("composerRoutingCopy.sendTo") + " " + names
+        let explanation = routing.reasonCopyKey.map { app.todo.t($0, args: [.string(names)]) }
         return HStack(alignment: .firstTextBaseline, spacing: 5) {
             Image(systemName: blocked.isEmpty ? "paperplane" : "exclamationmark.circle").font(.system(size: 11))
             if !blocked.isEmpty {
-                Text(routing.requiresConfirmation ? "\(blocked) 现在叫不到，这样发不出去" : "\(blocked) 现在叫不到")
+                let redirected = !routing.requiresConfirmation && !names.isEmpty
+                Text(redirected
+                     ? app.todo.t("composerRoutingCopy.unavailableRedirect", args: [.string(blocked), .string(names)])
+                     : app.todo.t("composerRoutingCopy.unavailablePluginOnly", args: [.string(blocked)]))
                     .foregroundStyle(Palette.warningText)
-            }
-            if !names.isEmpty {
-                Text("发给 \(names)").foregroundStyle(Palette.muted)
-                if let why = Self.why(routing.reason) {
-                    Text(verbatim: "· " + why).foregroundStyle(Palette.faint)
+            } else if !names.isEmpty {
+                Text(target).foregroundStyle(Palette.muted)
+                if let explanation {
+                    Text(verbatim: "· " + explanation).foregroundStyle(Palette.faint)
                 }
             }
         }
         .font(Fonts.meta)
-        .lineLimit(1)
+        .lineLimit(2)
         .padding(.leading, 8)
         .padding(.top, 2)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("composerRecipient")
     }
-
-    static func why(_ reason: String) -> String? {
-        switch reason {
-        case "previous_user_mentions": String(localized: "你上一次 @ 的")
-        case "recent_replier": String(localized: "最近回过你")
-        case "preferred_cat", "preferred_parallel", "concierge_preferred": String(localized: "这条线的首选猫")
-        case "default_cat": String(localized: "默认猫")
-        case "available_participant": String(localized: "这条线里能接的猫")
-        default: nil
-        }
-    }
 }
 
 /// Grey warm quote strip sitting directly above the composer while quoting a message excerpt.
 struct QuoteComposerBar: View {
+    @Environment(AppModel.self) private var app
     let quote: DraftQuote
     var onClear: () -> Void
 
@@ -531,7 +527,7 @@ struct QuoteComposerBar: View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 if let author = quote.authorName, !author.isEmpty {
-                    Text("引用 \(author)")
+                    Text(app.todo.t("replyBodyCopy.replyBy", args: [.string(author)]))
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(Palette.primaryActive)
                 }
@@ -557,7 +553,7 @@ struct QuoteComposerBar: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("取消引用")
+            .accessibilityLabel(app.todo.t("replyBodyCopy.remove", args: [.string(app.todo.t("replyBodyCopy.quote"))]))
             .accessibilityIdentifier("clearQuoteButton")
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -708,20 +704,21 @@ struct ComposerBackdrop: View {
 /// Above the composer when another device changed the host draft while this one held its own
 /// edit: nothing is saved over either until the owner picks one.
 struct DraftConflictBar: View {
+    @Environment(AppModel.self) private var app
     var onUseHost: () -> Void
     var onUseLocal: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
             Circle().fill(Palette.warning).frame(width: 7, height: 7)
-            Text("电脑上也改了草稿")
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(Palette.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-            Spacer(minLength: 4)
-            choice("用电脑上的", id: "useHostDraft", action: onUseHost)
-            choice("用这里的", id: "useLocalDraft", action: onUseLocal)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(app.todo.t("chatComposerCopy.draftConflictTitle"))
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                choice(app.todo.t("chatComposerCopy.draftConflictRemoteLabel"), id: "useHostDraft", action: onUseHost)
+                choice(app.todo.t("chatComposerCopy.draftConflictLocalLabel"), id: "useLocalDraft", action: onUseLocal)
+            }
         }
         .padding(.leading, 12)
         .padding(.trailing, 8)
@@ -740,11 +737,11 @@ struct DraftConflictBar: View {
             .font(.system(size: 13, weight: .medium))
             .foregroundStyle(Palette.primaryActive)
             .padding(.horizontal, 10)
-            .frame(height: 28)
+            .frame(minHeight: 30)
             .background(Palette.canvas, in: RoundedRectangle(cornerRadius: 7))
             .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Palette.hairlineStrong))
             .buttonStyle(.plain)
-            .fixedSize()
+            .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier(id)
     }
 }

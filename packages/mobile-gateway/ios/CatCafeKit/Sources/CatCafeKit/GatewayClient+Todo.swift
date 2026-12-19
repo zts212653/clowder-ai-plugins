@@ -1,5 +1,9 @@
 import Foundation
 
+public enum OriginalApprovalDecision: String, CaseIterable, Sendable {
+    case approve, reject
+}
+
 public enum ShellCopyFetchResult: Sendable {
     case updated(table: ShellCopyTableV1, etag: String?)
     case notModified
@@ -182,6 +186,24 @@ public extension GatewayClient {
         let encoded = try encoder.encode(body)
         let (data, _) = try await perform("POST", path: ["v1", "schedule-proposals", id, "reject"], body: encoded, timeout: 15)
         return try decode(JSONValue.self, data)
+    }
+
+    // A handoff read wraps its status, a profile read returns the record directly.
+    func fetchOriginalProposal(_ producer: OriginalApprovalProducer, id: String) async throws -> JSONValue {
+        let (data, _) = try await perform("GET", path: ["v1", producer.route, id])
+        let response = try decode(JSONValue.self, data)
+        let record = producer == .handoff ? response["proposal"] : response
+        guard let record, record["proposalId"] == .string(id), record["status"]?.stringValue != nil else {
+            throw GatewayError.decoding("Invalid original approval status")
+        }
+        return record
+    }
+
+    func decideOriginalProposal(
+        _ producer: OriginalApprovalProducer, id: String, decision: OriginalApprovalDecision, body: JSONValue
+    ) async throws {
+        _ = try await perform("POST", path: ["v1", producer.route, id, decision.rawValue],
+                              body: try encoder.encode(body), timeout: 20)
     }
 
     // MARK: - Producer F221 (Taste Proposals)

@@ -781,6 +781,17 @@ export function createRoutes(s: RouteServices) {
       if (method === 'POST' && action) return todo.decideScheduleProposal(proposalId, action, device, req, res);
       throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
     }
+    const original = path.match(/^\/v1\/(session-handoff|profile-updates)\/([^/]+)(?:\/(approve|reject))?$/);
+    if (original) {
+      const producer = original[1] as 'session-handoff' | 'profile-updates';
+      const id = decodeSegment(original[2]!);
+      const verb = original[3];
+      if (method === 'GET' && !verb) return todo.getOriginalProposal(producer, id, res);
+      if (method === 'POST' && (verb === 'approve' || verb === 'reject')) {
+        return todo.decideOriginalProposal(producer, id, verb, device, req, res);
+      }
+      throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
+    }
     const tasteProposalMatch = path.match(/^\/v1\/taste-proposals\/([^/]+)(\/(decision-preview|approve|reject))?$/);
     if (tasteProposalMatch) {
       const proposalId = decodeSegment(tasteProposalMatch[1]!);
