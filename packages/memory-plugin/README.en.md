@@ -16,7 +16,9 @@ The Host loads the memory plugin with Node.js 24 or 25, corresponding to native 
 - **Memory business**: retrieval, fusion, degradation, filtering and paging, plus write rules and receipts for matter, person, profile and taste.
 - **Background processing**: indexing, rebuilds, the embedding lifecycle and memory task cursors.
 
-The Host keeps the HTTP, MCP and PDL entries, request identity, source authorization and general approvals. The plugin opens private SQLite in its own data directory.
+The plugin declares its workbench, six commands and chat cards in `console/pdl.yaml`. The package also builds HTTP and MCP adapters from `integration/`. The Host verifies identity, source access and general approvals. The plugin opens private SQLite in its own data directory.
+
+This candidate needs a paired Host review. The Host must support plugin-declared navigation and commands and verify the adapters. Installing only the archive cannot complete the transition. Keep the current version until catalog activation.
 
 ## Protocol
 
