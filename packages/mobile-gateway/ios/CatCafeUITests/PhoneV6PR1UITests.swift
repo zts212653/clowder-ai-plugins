@@ -5,7 +5,7 @@ import XCTest
 /// 2. Left Drawer (search, 「更多」, 置顶/全部, bottom 新对话 + 设置) & Settings
 /// 3. 「总」 tab (picker when untagged without title guessing, tagging via PUT /general, live Screen 3)
 /// 4. New Conversation + `@` mention picker (desktop order + pinyin) + `+` attachment menu
-/// 5. Conversation + Quote (native UITextView character selection 「引用」 + long-press + grey bar + wire payload)
+/// 5. Conversation + Quote (native UITextView character selection 「引用回复」 + long-press + grey bar + wire payload)
 /// 6. 250-message conversation scroll performance with read-only UITextView cells
 /// 7. Works placeholder tab
 final class PhoneV6PR1UITests: XCTestCase {
@@ -169,18 +169,18 @@ final class PhoneV6PR1UITests: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap()
         sleep(1)
 
-        // Select text inside a read-only UITextView message bubble -> native edit menu must include 「引用」.
+        // Select text inside a read-only UITextView message bubble -> native edit menu must include 「引用回复」.
         let msgTextView = app.textViews.matching(NSPredicate(format: "value CONTAINS %@", "今天推进了两件")).firstMatch
         let fallbackTextView = app.textViews.firstMatch
         let targetTV = msgTextView.waitForExistence(timeout: 5) ? msgTextView : fallbackTextView
         must(targetTV, 5)
         targetTV.doubleTap()
-        let quoteMenuItem = app.menuItems["引用"]
+        let quoteMenuItem = app.menuItems["引用回复"]
         if !quoteMenuItem.waitForExistence(timeout: 4) {
             // Fallback: long-press whole message context menu if doubleTap didn't open edit menu on this line.
             targetTV.press(forDuration: 1.0)
         }
-        let quoteBtn = quoteMenuItem.exists ? quoteMenuItem : app.buttons["引用"]
+        let quoteBtn = quoteMenuItem.exists ? quoteMenuItem : app.buttons["引用回复"]
         must(quoteBtn, 5)
         shot("v6-05c-quote-menu")
         quoteBtn.tap()

@@ -2,10 +2,11 @@ import CatCafeKit
 import SwiftUI
 import UIKit
 
-/// Read-only `UITextView` that supports native character-level text selection with a custom 「引用」
+/// Read-only `UITextView` that supports native character-level text selection with a custom 「引用回复」
 /// action inserted right beside 「拷贝」 in the iOS edit menu (`UITextViewDelegate.editMenuForTextIn`),
 /// while matching `MarkdownView` / `OwnerBubble` typography and routing tapped links through `openURL`.
 struct SelectableTextView: UIViewRepresentable {
+    @Environment(AppModel.self) private var app
     let attributedText: NSAttributedString
     let cacheKey: String
     /// True fills the available width (plain messages); false hugs its text width (chat bubbles).
@@ -14,7 +15,7 @@ struct SelectableTextView: UIViewRepresentable {
     var onOpenURL: ((URL) -> Void)?
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onQuote: onQuote, onOpenURL: onOpenURL)
+        Coordinator(quoteTitle: app.todo.t("messageActionsCopy.reply"), onQuote: onQuote, onOpenURL: onOpenURL)
     }
 
     func makeUIView(context: Context) -> QuoteTextView {
@@ -40,6 +41,7 @@ struct SelectableTextView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: QuoteTextView, context: Context) {
+        context.coordinator.quoteTitle = app.todo.t("messageActionsCopy.reply")
         context.coordinator.onQuote = onQuote
         context.coordinator.onOpenURL = onOpenURL
         uiView.setContentHuggingPriority(fill ? .defaultLow : .required, for: .horizontal)
@@ -72,7 +74,10 @@ struct SelectableTextView: UIViewRepresentable {
         var onQuote: ((String) -> Void)?
         var onOpenURL: ((URL) -> Void)?
 
-        init(onQuote: ((String) -> Void)?, onOpenURL: ((URL) -> Void)?) {
+        var quoteTitle: String
+
+        init(quoteTitle: String, onQuote: ((String) -> Void)?, onOpenURL: ((URL) -> Void)?) {
+            self.quoteTitle = quoteTitle
             self.onQuote = onQuote
             self.onOpenURL = onOpenURL
         }
@@ -89,7 +94,7 @@ struct SelectableTextView: UIViewRepresentable {
             }
             let selected = full.substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !selected.isEmpty else { return UIMenu(children: suggestedActions) }
-            let quoteAction = UIAction(title: "引用", image: UIImage(systemName: "quote.opening")) { _ in
+            let quoteAction = UIAction(title: quoteTitle, image: UIImage(systemName: "quote.opening")) { _ in
                 textView.selectedRange = NSRange(location: 0, length: 0)
                 onQuote(selected)
             }

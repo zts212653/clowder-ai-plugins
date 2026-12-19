@@ -278,7 +278,28 @@ export function createTodoRoutes(s: RouteServices, guards: TodoRouteGuards) {
     return forwardPost(`/api/taste-proposals/${encodeURIComponent(id)}/${action}`, device, req, res);
   }
 
+  type OriginalProducer = 'session-handoff' | 'profile-updates';
+
+  function getOriginalProposal(producer: OriginalProducer, rawId: string, res: ServerResponse): Promise<void> {
+    const id = safeId(rawId, 'original proposal id');
+    return forwardGet(`/api/${producer}/${encodeURIComponent(id)}`, res);
+  }
+
+  function decideOriginalProposal(
+    producer: OriginalProducer,
+    rawId: string,
+    action: 'approve' | 'reject',
+    device: DeviceRecord,
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    const id = safeId(rawId, 'original proposal id');
+    return forwardPost(`/api/${producer}/${encodeURIComponent(id)}/${action}`, device, req, res);
+  }
+
   return {
+    getOriginalProposal,
+    decideOriginalProposal,
     ownerAttention,
     ownerAttentionItem,
     ownerAttentionActions,

@@ -831,7 +831,7 @@ final class ConversationStore: TodoMentionReplySender {
                 // words go back to the owner, who may send them again (a new message).
                 if returnToComposerOnRefusal {
                     giveBack(message)
-                    toast = String(localized: "这条在别处取消了，猫没收到。原话放回输入框了")
+                    toast = app?.todo.mobileText("mobile.outbox.canceled")
                 } else {
                     dropPending(clientId)
                 }
@@ -856,9 +856,10 @@ final class ConversationStore: TodoMentionReplySender {
             let notice = serverMessage?.trimmingCharacters(in: .whitespacesAndNewlines)
             if returnToComposerOnRefusal {
                 giveBack(message)
-                toast = code == "recipients_changed"
-                    ? String(localized: "没发出去：收件的猫变了。原话放回输入框了，看一眼上面写的发给谁再发")
-                    : String(localized: "没发出去：要发给的猫现在叫不到。原话放回输入框了，改一下 @ 再发")
+                if let todo = app?.todo {
+                    let reason = code == "recipients_changed" ? "mobile.outbox.recipientsChanged" : "mobile.outbox.targetUnavailable"
+                    toast = todo.t("workConversationCopy.notDelivered") + " · " + todo.mobileText(reason)
+                }
             } else {
                 dropPending(clientId)
             }

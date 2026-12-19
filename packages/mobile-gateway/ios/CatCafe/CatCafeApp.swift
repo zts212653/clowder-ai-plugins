@@ -143,7 +143,7 @@ struct BottomTabBar: View {
                     .font(.system(size: 18, weight: .regular))
                     .foregroundStyle(active ? Palette.ink : Palette.faint)
             }
-            tabButton(.works, title: "作品", id: "tabWorks") { active in
+            tabButton(.works, title: app.todo.t("worksPanelCopy.title"), id: "tabWorks") { active in
                 Image(systemName: active ? "square.grid.2x2.fill" : "square.grid.2x2")
                     .font(.system(size: 18, weight: .regular))
                     .foregroundStyle(active ? Palette.ink : Palette.faint)

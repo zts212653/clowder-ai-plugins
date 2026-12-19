@@ -788,7 +788,7 @@ final class FirstVersionFlowTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: backInBox, evaluatedWith: element("composerField"))], timeout: 5), .completed,
                        "the refused words are back in the composer")
         XCTAssertFalse(app.buttons["retryFailed"].exists, "no stuck failed bubble")
-        XCTAssertTrue(waitFor(element("composerRecipient"), labelContaining: "现在叫不到"), "the preview says so too")
+        XCTAssertTrue(waitFor(element("composerRecipient"), labelContaining: "当前无法接收"), "the preview says so too")
         shot("32h2-refused-back-in-box")
         back()
 

@@ -1,0 +1,2823 @@
+{
+  "v": 1,
+  "producerId": "F225",
+  "cardContractVersion": 2,
+  "cases": [
+    {
+      "input": {
+        "name": "F225-pending",
+        "item": {
+          "proposalId": "example-f225",
+          "sourceFeatureId": "F225",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "expiresAt": 1700086400000,
+          "inlineApprovable": false,
+          "summary": "Example session handoff",
+          "detail": {
+            "rationale": "Keep the complete example",
+            "targetLayer": "primer",
+            "targetPath": "example/profile.md"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "example-source"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-card-F225"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-f225",
+          "status": "pending"
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        },
+        "originalCard": {
+          "cardRef": {
+            "threadId": "example-origin",
+            "messageId": "example-card-F225",
+            "blockId": "handoff-example-f225"
+          },
+          "block": {
+            "v": 1,
+            "kind": "card",
+            "id": "handoff-example-f225",
+            "title": "Example session handoff",
+            "bodyMarkdown": "Continue the example from a clean checkpoint.",
+            "fields": [
+              {
+                "label": "封印 session",
+                "value": "example-session"
+              },
+              {
+                "label": "本线程交接",
+                "value": "Example history fact"
+              },
+              {
+                "label": "本会话压缩",
+                "value": "Example compression fact"
+              },
+              {
+                "label": "已完成",
+                "value": "Read the **complete** synthetic example."
+              },
+              {
+                "label": "下一步",
+                "value": "Verify the next result."
+              },
+              {
+                "label": "gotchas",
+                "value": "Keep the original notes."
+              },
+              {
+                "label": "worktree",
+                "value": "/example/project"
+              },
+              {
+                "label": "commits",
+                "value": "abc123, def456"
+              }
+            ],
+            "meta": {
+              "approval": {
+                "producerId": "F225",
+                "canonicalProposalId": "example-f225"
+              }
+            },
+            "actions": [
+              {
+                "label": "approve",
+                "action": "handoff:approve",
+                "payload": {
+                  "proposalId": "example-f225"
+                }
+              },
+              {
+                "label": "reject",
+                "action": "handoff:reject",
+                "payload": {
+                  "proposalId": "example-f225"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "producerId": "F225",
+        "cardContractVersion": 2,
+        "proposalId": "example-f225",
+        "title": "Example session handoff",
+        "mode": "native",
+        "read": "/api/session-handoff/example-f225",
+        "fields": [
+          {
+            "copyKey": "originalApprovalCopy.done",
+            "value": "Read the **complete** synthetic example."
+          },
+          {
+            "copyKey": "originalApprovalCopy.next",
+            "value": "Verify the next result."
+          },
+          {
+            "copyKey": "originalApprovalCopy.gotchas",
+            "value": "Keep the original notes."
+          }
+        ],
+        "content": {
+          "bodyMarkdown": "Continue the example from a clean checkpoint.",
+          "handoff": {
+            "session": {
+              "label": "封印 session",
+              "value": "example-session"
+            },
+            "history": {
+              "label": "本线程交接",
+              "value": "Example history fact"
+            },
+            "compression": {
+              "label": "本会话压缩",
+              "value": "Example compression fact"
+            },
+            "worktree": {
+              "label": "worktree",
+              "value": "/example/project"
+            },
+            "commits": {
+              "label": "commits",
+              "value": "abc123, def456"
+            },
+            "content": [
+              {
+                "label": "已完成",
+                "value": "Read the **complete** synthetic example."
+              },
+              {
+                "label": "下一步",
+                "value": "Verify the next result."
+              },
+              {
+                "label": "gotchas",
+                "value": "Keep the original notes."
+              }
+            ]
+          },
+          "originalFields": [
+            {
+              "label": "封印 session",
+              "value": "example-session"
+            },
+            {
+              "label": "本线程交接",
+              "value": "Example history fact"
+            },
+            {
+              "label": "本会话压缩",
+              "value": "Example compression fact"
+            },
+            {
+              "label": "已完成",
+              "value": "Read the **complete** synthetic example."
+            },
+            {
+              "label": "下一步",
+              "value": "Verify the next result."
+            },
+            {
+              "label": "gotchas",
+              "value": "Keep the original notes."
+            },
+            {
+              "label": "worktree",
+              "value": "/example/project"
+            },
+            {
+              "label": "commits",
+              "value": "abc123, def456"
+            }
+          ],
+          "rejection": {
+            "reasonCodes": ["not_important", "wrong_lane", "bad_evidence", "not_now", "wrong", "other"],
+            "copyPrefix": "humanDispositionCopy",
+            "maxDetailLength": 500,
+            "otherRequiresDetail": true,
+            "allowSkip": true
+          }
+        },
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": true,
+            "copyKey": "originalApprovalCopy.approveHandoff",
+            "request": {
+              "method": "POST",
+              "path": "/api/session-handoff/example-f225/approve",
+              "body": {}
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": true,
+            "copyKey": "originalApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/session-handoff/example-f225/reject",
+              "body": {}
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "F225-approving",
+        "item": {
+          "proposalId": "example-f225",
+          "sourceFeatureId": "F225",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "expiresAt": 1700086400000,
+          "inlineApprovable": false,
+          "summary": "Example session handoff",
+          "detail": {
+            "rationale": "Keep the complete example",
+            "targetLayer": "primer",
+            "targetPath": "example/profile.md"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "example-source"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-card-F225"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-f225",
+          "status": "approving"
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        },
+        "originalCard": {
+          "cardRef": {
+            "threadId": "example-origin",
+            "messageId": "example-card-F225",
+            "blockId": "handoff-example-f225"
+          },
+          "block": {
+            "v": 1,
+            "kind": "card",
+            "id": "handoff-example-f225",
+            "title": "Example session handoff",
+            "bodyMarkdown": "Continue the example from a clean checkpoint.",
+            "fields": [
+              {
+                "label": "封印 session",
+                "value": "example-session"
+              },
+              {
+                "label": "本线程交接",
+                "value": "Example history fact"
+              },
+              {
+                "label": "本会话压缩",
+                "value": "Example compression fact"
+              },
+              {
+                "label": "已完成",
+                "value": "Read the **complete** synthetic example."
+              },
+              {
+                "label": "下一步",
+                "value": "Verify the next result."
+              },
+              {
+                "label": "gotchas",
+                "value": "Keep the original notes."
+              },
+              {
+                "label": "worktree",
+                "value": "/example/project"
+              },
+              {
+                "label": "commits",
+                "value": "abc123, def456"
+              }
+            ],
+            "meta": {
+              "approval": {
+                "producerId": "F225",
+                "canonicalProposalId": "example-f225"
+              }
+            },
+            "actions": [
+              {
+                "label": "approve",
+                "action": "handoff:approve",
+                "payload": {
+                  "proposalId": "example-f225"
+                }
+              },
+              {
+                "label": "reject",
+                "action": "handoff:reject",
+                "payload": {
+                  "proposalId": "example-f225"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "producerId": "F225",
+        "cardContractVersion": 2,
+        "proposalId": "example-f225",
+        "title": "Example session handoff",
+        "mode": "native",
+        "read": "/api/session-handoff/example-f225",
+        "fields": [
+          {
+            "copyKey": "originalApprovalCopy.done",
+            "value": "Read the **complete** synthetic example."
+          },
+          {
+            "copyKey": "originalApprovalCopy.next",
+            "value": "Verify the next result."
+          },
+          {
+            "copyKey": "originalApprovalCopy.gotchas",
+            "value": "Keep the original notes."
+          }
+        ],
+        "content": {
+          "bodyMarkdown": "Continue the example from a clean checkpoint.",
+          "handoff": {
+            "session": {
+              "label": "封印 session",
+              "value": "example-session"
+            },
+            "history": {
+              "label": "本线程交接",
+              "value": "Example history fact"
+            },
+            "compression": {
+              "label": "本会话压缩",
+              "value": "Example compression fact"
+            },
+            "worktree": {
+              "label": "worktree",
+              "value": "/example/project"
+            },
+            "commits": {
+              "label": "commits",
+              "value": "abc123, def456"
+            },
+            "content": [
+              {
+                "label": "已完成",
+                "value": "Read the **complete** synthetic example."
+              },
+              {
+                "label": "下一步",
+                "value": "Verify the next result."
+              },
+              {
+                "label": "gotchas",
+                "value": "Keep the original notes."
+              }
+            ]
+          },
+          "originalFields": [
+            {
+              "label": "封印 session",
+              "value": "example-session"
+            },
+            {
+              "label": "本线程交接",
+              "value": "Example history fact"
+            },
+            {
+              "label": "本会话压缩",
+              "value": "Example compression fact"
+            },
+            {
+              "label": "已完成",
+              "value": "Read the **complete** synthetic example."
+            },
+            {
+              "label": "下一步",
+              "value": "Verify the next result."
+            },
+            {
+              "label": "gotchas",
+              "value": "Keep the original notes."
+            },
+            {
+              "label": "worktree",
+              "value": "/example/project"
+            },
+            {
+              "label": "commits",
+              "value": "abc123, def456"
+            }
+          ],
+          "rejection": {
+            "reasonCodes": ["not_important", "wrong_lane", "bad_evidence", "not_now", "wrong", "other"],
+            "copyPrefix": "humanDispositionCopy",
+            "maxDetailLength": 500,
+            "otherRequiresDetail": true,
+            "allowSkip": true
+          }
+        },
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": false,
+            "copyKey": "originalApprovalCopy.approveHandoff",
+            "request": {
+              "method": "POST",
+              "path": "/api/session-handoff/example-f225/approve",
+              "body": {}
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": false,
+            "copyKey": "originalApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/session-handoff/example-f225/reject",
+              "body": {}
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "F225-approved",
+        "item": {
+          "proposalId": "example-f225",
+          "sourceFeatureId": "F225",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "expiresAt": 1700086400000,
+          "inlineApprovable": false,
+          "summary": "Example session handoff",
+          "detail": {
+            "rationale": "Keep the complete example",
+            "targetLayer": "primer",
+            "targetPath": "example/profile.md"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "example-source"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-card-F225"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-f225",
+          "status": "approved"
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        },
+        "originalCard": {
+          "cardRef": {
+            "threadId": "example-origin",
+            "messageId": "example-card-F225",
+            "blockId": "handoff-example-f225"
+          },
+          "block": {
+            "v": 1,
+            "kind": "card",
+            "id": "handoff-example-f225",
+            "title": "Example session handoff",
+            "bodyMarkdown": "Continue the example from a clean checkpoint.",
+            "fields": [
+              {
+                "label": "封印 session",
+                "value": "example-session"
+              },
+              {
+                "label": "本线程交接",
+                "value": "Example history fact"
+              },
+              {
+                "label": "本会话压缩",
+                "value": "Example compression fact"
+              },
+              {
+                "label": "已完成",
+                "value": "Read the **complete** synthetic example."
+              },
+              {
+                "label": "下一步",
+                "value": "Verify the next result."
+              },
+              {
+                "label": "gotchas",
+                "value": "Keep the original notes."
+              },
+              {
+                "label": "worktree",
+                "value": "/example/project"
+              },
+              {
+                "label": "commits",
+                "value": "abc123, def456"
+              }
+            ],
+            "meta": {
+              "approval": {
+                "producerId": "F225",
+                "canonicalProposalId": "example-f225"
+              }
+            },
+            "actions": [
+              {
+                "label": "approve",
+                "action": "handoff:approve",
+                "payload": {
+                  "proposalId": "example-f225"
+                }
+              },
+              {
+                "label": "reject",
+                "action": "handoff:reject",
+                "payload": {
+                  "proposalId": "example-f225"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "producerId": "F225",
+        "cardContractVersion": 2,
+        "proposalId": "example-f225",
+        "title": "Example session handoff",
+        "mode": "native",
+        "read": "/api/session-handoff/example-f225",
+        "fields": [
+          {
+            "copyKey": "originalApprovalCopy.done",
+            "value": "Read the **complete** synthetic example."
+          },
+          {
+            "copyKey": "originalApprovalCopy.next",
+            "value": "Verify the next result."
+          },
+          {
+            "copyKey": "originalApprovalCopy.gotchas",
+            "value": "Keep the original notes."
+          }
+        ],
+        "content": {
+          "bodyMarkdown": "Continue the example from a clean checkpoint.",
+          "handoff": {
+            "session": {
+              "label": "封印 session",
+              "value": "example-session"
+            },
+            "history": {
+              "label": "本线程交接",
+              "value": "Example history fact"
+            },
+            "compression": {
+              "label": "本会话压缩",
+              "value": "Example compression fact"
+            },
+            "worktree": {
+              "label": "worktree",
+              "value": "/example/project"
+            },
+            "commits": {
+              "label": "commits",
+              "value": "abc123, def456"
+            },
+            "content": [
+              {
+                "label": "已完成",
+                "value": "Read the **complete** synthetic example."
+              },
+              {
+                "label": "下一步",
+                "value": "Verify the next result."
+              },
+              {
+                "label": "gotchas",
+                "value": "Keep the original notes."
+              }
+            ]
+          },
+          "originalFields": [
+            {
+              "label": "封印 session",
+              "value": "example-session"
+            },
+            {
+              "label": "本线程交接",
+              "value": "Example history fact"
+            },
+            {
+              "label": "本会话压缩",
+              "value": "Example compression fact"
+            },
+            {
+              "label": "已完成",
+              "value": "Read the **complete** synthetic example."
+            },
+            {
+              "label": "下一步",
+              "value": "Verify the next result."
+            },
+            {
+              "label": "gotchas",
+              "value": "Keep the original notes."
+            },
+            {
+              "label": "worktree",
+              "value": "/example/project"
+            },
+            {
+              "label": "commits",
+              "value": "abc123, def456"
+            }
+          ],
+          "rejection": {
+            "reasonCodes": ["not_important", "wrong_lane", "bad_evidence", "not_now", "wrong", "other"],
+            "copyPrefix": "humanDispositionCopy",
+            "maxDetailLength": 500,
+            "otherRequiresDetail": true,
+            "allowSkip": true
+          }
+        },
+        "actions": [],
+        "receiptKeys": ["originalApprovalCopy.handoffApproved"]
+      }
+    },
+    {
+      "input": {
+        "name": "F225-rejected",
+        "item": {
+          "proposalId": "example-f225",
+          "sourceFeatureId": "F225",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "expiresAt": 1700086400000,
+          "inlineApprovable": false,
+          "summary": "Example session handoff",
+          "detail": {
+            "rationale": "Keep the complete example",
+            "targetLayer": "primer",
+            "targetPath": "example/profile.md"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "example-source"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-card-F225"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-f225",
+          "status": "rejected"
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        },
+        "originalCard": {
+          "cardRef": {
+            "threadId": "example-origin",
+            "messageId": "example-card-F225",
+            "blockId": "handoff-example-f225"
+          },
+          "block": {
+            "v": 1,
+            "kind": "card",
+            "id": "handoff-example-f225",
+            "title": "Example session handoff",
+            "bodyMarkdown": "Continue the example from a clean checkpoint.",
+            "fields": [
+              {
+                "label": "封印 session",
+                "value": "example-session"
+              },
+              {
+                "label": "本线程交接",
+                "value": "Example history fact"
+              },
+              {
+                "label": "本会话压缩",
+                "value": "Example compression fact"
+              },
+              {
+                "label": "已完成",
+                "value": "Read the **complete** synthetic example."
+              },
+              {
+                "label": "下一步",
+                "value": "Verify the next result."
+              },
+              {
+                "label": "gotchas",
+                "value": "Keep the original notes."
+              },
+              {
+                "label": "worktree",
+                "value": "/example/project"
+              },
+              {
+                "label": "commits",
+                "value": "abc123, def456"
+              }
+            ],
+            "meta": {
+              "approval": {
+                "producerId": "F225",
+                "canonicalProposalId": "example-f225"
+              }
+            },
+            "actions": [
+              {
+                "label": "approve",
+                "action": "handoff:approve",
+                "payload": {
+                  "proposalId": "example-f225"
+                }
+              },
+              {
+                "label": "reject",
+                "action": "handoff:reject",
+                "payload": {
+                  "proposalId": "example-f225"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "producerId": "F225",
+        "cardContractVersion": 2,
+        "proposalId": "example-f225",
+        "title": "Example session handoff",
+        "mode": "native",
+        "read": "/api/session-handoff/example-f225",
+        "fields": [
+          {
+            "copyKey": "originalApprovalCopy.done",
+            "value": "Read the **complete** synthetic example."
+          },
+          {
+            "copyKey": "originalApprovalCopy.next",
+            "value": "Verify the next result."
+          },
+          {
+            "copyKey": "originalApprovalCopy.gotchas",
+            "value": "Keep the original notes."
+          }
+        ],
+        "content": {
+          "bodyMarkdown": "Continue the example from a clean checkpoint.",
+          "handoff": {
+            "session": {
+              "label": "封印 session",
+              "value": "example-session"
+            },
+            "history": {
+              "label": "本线程交接",
+              "value": "Example history fact"
+            },
+            "compression": {
+              "label": "本会话压缩",
+              "value": "Example compression fact"
+            },
+            "worktree": {
+              "label": "worktree",
+              "value": "/example/project"
+            },
+            "commits": {
+              "label": "commits",
+              "value": "abc123, def456"
+            },
+            "content": [
+              {
+                "label": "已完成",
+                "value": "Read the **complete** synthetic example."
+              },
+              {
+                "label": "下一步",
+                "value": "Verify the next result."
+              },
+              {
+                "label": "gotchas",
+                "value": "Keep the original notes."
+              }
+            ]
+          },
+          "originalFields": [
+            {
+              "label": "封印 session",
+              "value": "example-session"
+            },
+            {
+              "label": "本线程交接",
+              "value": "Example history fact"
+            },
+            {
+              "label": "本会话压缩",
+              "value": "Example compression fact"
+            },
+            {
+              "label": "已完成",
+              "value": "Read the **complete** synthetic example."
+            },
+            {
+              "label": "下一步",
+              "value": "Verify the next result."
+            },
+            {
+              "label": "gotchas",
+              "value": "Keep the original notes."
+            },
+            {
+              "label": "worktree",
+              "value": "/example/project"
+            },
+            {
+              "label": "commits",
+              "value": "abc123, def456"
+            }
+          ],
+          "rejection": {
+            "reasonCodes": ["not_important", "wrong_lane", "bad_evidence", "not_now", "wrong", "other"],
+            "copyPrefix": "humanDispositionCopy",
+            "maxDetailLength": 500,
+            "otherRequiresDetail": true,
+            "allowSkip": true
+          }
+        },
+        "actions": [],
+        "receiptKeys": ["originalApprovalCopy.handoffRejected"]
+      }
+    },
+    {
+      "input": {
+        "name": "F225-expired",
+        "item": {
+          "proposalId": "example-f225",
+          "sourceFeatureId": "F225",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "expiresAt": 1700086400000,
+          "inlineApprovable": false,
+          "summary": "Example session handoff",
+          "detail": {
+            "rationale": "Keep the complete example",
+            "targetLayer": "primer",
+            "targetPath": "example/profile.md"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "example-source"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-card-F225"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-f225",
+          "status": "expired"
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        },
+        "originalCard": {
+          "cardRef": {
+            "threadId": "example-origin",
+            "messageId": "example-card-F225",
+            "blockId": "handoff-example-f225"
+          },
+          "block": {
+            "v": 1,
+            "kind": "card",
+            "id": "handoff-example-f225",
+            "title": "Example session handoff",
+            "bodyMarkdown": "Continue the example from a clean checkpoint.",
+            "fields": [
+              {
+                "label": "封印 session",
+                "value": "example-session"
+              },
+              {
+                "label": "本线程交接",
+                "value": "Example history fact"
+              },
+              {
+                "label": "本会话压缩",
+                "value": "Example compression fact"
+              },
+              {
+                "label": "已完成",
+                "value": "Read the **complete** synthetic example."
+              },
+              {
+                "label": "下一步",
+                "value": "Verify the next result."
+              },
+              {
+                "label": "gotchas",
+                "value": "Keep the original notes."
+              },
+              {
+                "label": "worktree",
+                "value": "/example/project"
+              },
+              {
+                "label": "commits",
+                "value": "abc123, def456"
+              }
+            ],
+            "meta": {
+              "approval": {
+                "producerId": "F225",
+                "canonicalProposalId": "example-f225"
+              }
+            },
+            "actions": [
+              {
+                "label": "approve",
+                "action": "handoff:approve",
+                "payload": {
+                  "proposalId": "example-f225"
+                }
+              },
+              {
+                "label": "reject",
+                "action": "handoff:reject",
+                "payload": {
+                  "proposalId": "example-f225"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "producerId": "F225",
+        "cardContractVersion": 2,
+        "proposalId": "example-f225",
+        "title": "Example session handoff",
+        "mode": "native",
+        "read": "/api/session-handoff/example-f225",
+        "fields": [
+          {
+            "copyKey": "originalApprovalCopy.done",
+            "value": "Read the **complete** synthetic example."
+          },
+          {
+            "copyKey": "originalApprovalCopy.next",
+            "value": "Verify the next result."
+          },
+          {
+            "copyKey": "originalApprovalCopy.gotchas",
+            "value": "Keep the original notes."
+          }
+        ],
+        "content": {
+          "bodyMarkdown": "Continue the example from a clean checkpoint.",
+          "handoff": {
+            "session": {
+              "label": "封印 session",
+              "value": "example-session"
+            },
+            "history": {
+              "label": "本线程交接",
+              "value": "Example history fact"
+            },
+            "compression": {
+              "label": "本会话压缩",
+              "value": "Example compression fact"
+            },
+            "worktree": {
+              "label": "worktree",
+              "value": "/example/project"
+            },
+            "commits": {
+              "label": "commits",
+              "value": "abc123, def456"
+            },
+            "content": [
+              {
+                "label": "已完成",
+                "value": "Read the **complete** synthetic example."
+              },
+              {
+                "label": "下一步",
+                "value": "Verify the next result."
+              },
+              {
+                "label": "gotchas",
+                "value": "Keep the original notes."
+              }
+            ]
+          },
+          "originalFields": [
+            {
+              "label": "封印 session",
+              "value": "example-session"
+            },
+            {
+              "label": "本线程交接",
+              "value": "Example history fact"
+            },
+            {
+              "label": "本会话压缩",
+              "value": "Example compression fact"
+            },
+            {
+              "label": "已完成",
+              "value": "Read the **complete** synthetic example."
+            },
+            {
+              "label": "下一步",
+              "value": "Verify the next result."
+            },
+            {
+              "label": "gotchas",
+              "value": "Keep the original notes."
+            },
+            {
+              "label": "worktree",
+              "value": "/example/project"
+            },
+            {
+              "label": "commits",
+              "value": "abc123, def456"
+            }
+          ],
+          "rejection": {
+            "reasonCodes": ["not_important", "wrong_lane", "bad_evidence", "not_now", "wrong", "other"],
+            "copyPrefix": "humanDispositionCopy",
+            "maxDetailLength": 500,
+            "otherRequiresDetail": true,
+            "allowSkip": true
+          }
+        },
+        "actions": [],
+        "receiptKeys": ["originalApprovalCopy.expired"]
+      }
+    },
+    {
+      "input": {
+        "name": "F225-pending-unverified",
+        "item": {
+          "proposalId": "example-f225",
+          "sourceFeatureId": "F225",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "expiresAt": 1700086400000,
+          "inlineApprovable": false,
+          "summary": "Example session handoff",
+          "detail": {
+            "rationale": "Keep the complete example",
+            "targetLayer": "primer",
+            "targetPath": "example/profile.md"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "example-source"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-card-F225"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-f225",
+          "status": "pending"
+        },
+        "ui": {
+          "verified": false,
+          "now": 1700000001000
+        },
+        "originalCard": {
+          "cardRef": {
+            "threadId": "example-origin",
+            "messageId": "example-card-F225",
+            "blockId": "handoff-example-f225"
+          },
+          "block": {
+            "v": 1,
+            "kind": "card",
+            "id": "handoff-example-f225",
+            "title": "Example session handoff",
+            "bodyMarkdown": "Continue the example from a clean checkpoint.",
+            "fields": [
+              {
+                "label": "封印 session",
+                "value": "example-session"
+              },
+              {
+                "label": "本线程交接",
+                "value": "Example history fact"
+              },
+              {
+                "label": "本会话压缩",
+                "value": "Example compression fact"
+              },
+              {
+                "label": "已完成",
+                "value": "Read the **complete** synthetic example."
+              },
+              {
+                "label": "下一步",
+                "value": "Verify the next result."
+              },
+              {
+                "label": "gotchas",
+                "value": "Keep the original notes."
+              },
+              {
+                "label": "worktree",
+                "value": "/example/project"
+              },
+              {
+                "label": "commits",
+                "value": "abc123, def456"
+              }
+            ],
+            "meta": {
+              "approval": {
+                "producerId": "F225",
+                "canonicalProposalId": "example-f225"
+              }
+            },
+            "actions": [
+              {
+                "label": "approve",
+                "action": "handoff:approve",
+                "payload": {
+                  "proposalId": "example-f225"
+                }
+              },
+              {
+                "label": "reject",
+                "action": "handoff:reject",
+                "payload": {
+                  "proposalId": "example-f225"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "producerId": "F225",
+        "cardContractVersion": 2,
+        "proposalId": "example-f225",
+        "title": "Example session handoff",
+        "mode": "read-only",
+        "read": "/api/session-handoff/example-f225",
+        "fields": [
+          {
+            "copyKey": "originalApprovalCopy.done",
+            "value": "Read the **complete** synthetic example."
+          },
+          {
+            "copyKey": "originalApprovalCopy.next",
+            "value": "Verify the next result."
+          },
+          {
+            "copyKey": "originalApprovalCopy.gotchas",
+            "value": "Keep the original notes."
+          }
+        ],
+        "content": {
+          "bodyMarkdown": "Continue the example from a clean checkpoint.",
+          "handoff": {
+            "session": {
+              "label": "封印 session",
+              "value": "example-session"
+            },
+            "history": {
+              "label": "本线程交接",
+              "value": "Example history fact"
+            },
+            "compression": {
+              "label": "本会话压缩",
+              "value": "Example compression fact"
+            },
+            "worktree": {
+              "label": "worktree",
+              "value": "/example/project"
+            },
+            "commits": {
+              "label": "commits",
+              "value": "abc123, def456"
+            },
+            "content": [
+              {
+                "label": "已完成",
+                "value": "Read the **complete** synthetic example."
+              },
+              {
+                "label": "下一步",
+                "value": "Verify the next result."
+              },
+              {
+                "label": "gotchas",
+                "value": "Keep the original notes."
+              }
+            ]
+          },
+          "originalFields": [
+            {
+              "label": "封印 session",
+              "value": "example-session"
+            },
+            {
+              "label": "本线程交接",
+              "value": "Example history fact"
+            },
+            {
+              "label": "本会话压缩",
+              "value": "Example compression fact"
+            },
+            {
+              "label": "已完成",
+              "value": "Read the **complete** synthetic example."
+            },
+            {
+              "label": "下一步",
+              "value": "Verify the next result."
+            },
+            {
+              "label": "gotchas",
+              "value": "Keep the original notes."
+            },
+            {
+              "label": "worktree",
+              "value": "/example/project"
+            },
+            {
+              "label": "commits",
+              "value": "abc123, def456"
+            }
+          ],
+          "rejection": {
+            "reasonCodes": ["not_important", "wrong_lane", "bad_evidence", "not_now", "wrong", "other"],
+            "copyPrefix": "humanDispositionCopy",
+            "maxDetailLength": 500,
+            "otherRequiresDetail": true,
+            "allowSkip": true
+          }
+        },
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": false,
+            "copyKey": "originalApprovalCopy.approveHandoff",
+            "request": {
+              "method": "POST",
+              "path": "/api/session-handoff/example-f225/approve",
+              "body": {}
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": false,
+            "copyKey": "originalApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/session-handoff/example-f225/reject",
+              "body": {}
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "F225-pending-busy",
+        "item": {
+          "proposalId": "example-f225",
+          "sourceFeatureId": "F225",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "expiresAt": 1700086400000,
+          "inlineApprovable": false,
+          "summary": "Example session handoff",
+          "detail": {
+            "rationale": "Keep the complete example",
+            "targetLayer": "primer",
+            "targetPath": "example/profile.md"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "example-source"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-card-F225"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-f225",
+          "status": "pending"
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000,
+          "busy": true
+        },
+        "originalCard": {
+          "cardRef": {
+            "threadId": "example-origin",
+            "messageId": "example-card-F225",
+            "blockId": "handoff-example-f225"
+          },
+          "block": {
+            "v": 1,
+            "kind": "card",
+            "id": "handoff-example-f225",
+            "title": "Example session handoff",
+            "bodyMarkdown": "Continue the example from a clean checkpoint.",
+            "fields": [
+              {
+                "label": "封印 session",
+                "value": "example-session"
+              },
+              {
+                "label": "本线程交接",
+                "value": "Example history fact"
+              },
+              {
+                "label": "本会话压缩",
+                "value": "Example compression fact"
+              },
+              {
+                "label": "已完成",
+                "value": "Read the **complete** synthetic example."
+              },
+              {
+                "label": "下一步",
+                "value": "Verify the next result."
+              },
+              {
+                "label": "gotchas",
+                "value": "Keep the original notes."
+              },
+              {
+                "label": "worktree",
+                "value": "/example/project"
+              },
+              {
+                "label": "commits",
+                "value": "abc123, def456"
+              }
+            ],
+            "meta": {
+              "approval": {
+                "producerId": "F225",
+                "canonicalProposalId": "example-f225"
+              }
+            },
+            "actions": [
+              {
+                "label": "approve",
+                "action": "handoff:approve",
+                "payload": {
+                  "proposalId": "example-f225"
+                }
+              },
+              {
+                "label": "reject",
+                "action": "handoff:reject",
+                "payload": {
+                  "proposalId": "example-f225"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "producerId": "F225",
+        "cardContractVersion": 2,
+        "proposalId": "example-f225",
+        "title": "Example session handoff",
+        "mode": "native",
+        "read": "/api/session-handoff/example-f225",
+        "fields": [
+          {
+            "copyKey": "originalApprovalCopy.done",
+            "value": "Read the **complete** synthetic example."
+          },
+          {
+            "copyKey": "originalApprovalCopy.next",
+            "value": "Verify the next result."
+          },
+          {
+            "copyKey": "originalApprovalCopy.gotchas",
+            "value": "Keep the original notes."
+          }
+        ],
+        "content": {
+          "bodyMarkdown": "Continue the example from a clean checkpoint.",
+          "handoff": {
+            "session": {
+              "label": "封印 session",
+              "value": "example-session"
+            },
+            "history": {
+              "label": "本线程交接",
+              "value": "Example history fact"
+            },
+            "compression": {
+              "label": "本会话压缩",
+              "value": "Example compression fact"
+            },
+            "worktree": {
+              "label": "worktree",
+              "value": "/example/project"
+            },
+            "commits": {
+              "label": "commits",
+              "value": "abc123, def456"
+            },
+            "content": [
+              {
+                "label": "已完成",
+                "value": "Read the **complete** synthetic example."
+              },
+              {
+                "label": "下一步",
+                "value": "Verify the next result."
+              },
+              {
+                "label": "gotchas",
+                "value": "Keep the original notes."
+              }
+            ]
+          },
+          "originalFields": [
+            {
+              "label": "封印 session",
+              "value": "example-session"
+            },
+            {
+              "label": "本线程交接",
+              "value": "Example history fact"
+            },
+            {
+              "label": "本会话压缩",
+              "value": "Example compression fact"
+            },
+            {
+              "label": "已完成",
+              "value": "Read the **complete** synthetic example."
+            },
+            {
+              "label": "下一步",
+              "value": "Verify the next result."
+            },
+            {
+              "label": "gotchas",
+              "value": "Keep the original notes."
+            },
+            {
+              "label": "worktree",
+              "value": "/example/project"
+            },
+            {
+              "label": "commits",
+              "value": "abc123, def456"
+            }
+          ],
+          "rejection": {
+            "reasonCodes": ["not_important", "wrong_lane", "bad_evidence", "not_now", "wrong", "other"],
+            "copyPrefix": "humanDispositionCopy",
+            "maxDetailLength": 500,
+            "otherRequiresDetail": true,
+            "allowSkip": true
+          }
+        },
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": false,
+            "copyKey": "originalApprovalCopy.processing",
+            "request": {
+              "method": "POST",
+              "path": "/api/session-handoff/example-f225/approve",
+              "body": {}
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": false,
+            "copyKey": "originalApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/session-handoff/example-f225/reject",
+              "body": {}
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "F225-pending-write-blocked",
+        "item": {
+          "proposalId": "example-f225",
+          "sourceFeatureId": "F225",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "expiresAt": 1700086400000,
+          "inlineApprovable": false,
+          "summary": "Example session handoff",
+          "detail": {
+            "rationale": "Keep the complete example",
+            "targetLayer": "primer",
+            "targetPath": "example/profile.md"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "example-source"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-card-F225"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-f225",
+          "status": "pending"
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000,
+          "writeBlocked": true
+        },
+        "originalCard": {
+          "cardRef": {
+            "threadId": "example-origin",
+            "messageId": "example-card-F225",
+            "blockId": "handoff-example-f225"
+          },
+          "block": {
+            "v": 1,
+            "kind": "card",
+            "id": "handoff-example-f225",
+            "title": "Example session handoff",
+            "bodyMarkdown": "Continue the example from a clean checkpoint.",
+            "fields": [
+              {
+                "label": "封印 session",
+                "value": "example-session"
+              },
+              {
+                "label": "本线程交接",
+                "value": "Example history fact"
+              },
+              {
+                "label": "本会话压缩",
+                "value": "Example compression fact"
+              },
+              {
+                "label": "已完成",
+                "value": "Read the **complete** synthetic example."
+              },
+              {
+                "label": "下一步",
+                "value": "Verify the next result."
+              },
+              {
+                "label": "gotchas",
+                "value": "Keep the original notes."
+              },
+              {
+                "label": "worktree",
+                "value": "/example/project"
+              },
+              {
+                "label": "commits",
+                "value": "abc123, def456"
+              }
+            ],
+            "meta": {
+              "approval": {
+                "producerId": "F225",
+                "canonicalProposalId": "example-f225"
+              }
+            },
+            "actions": [
+              {
+                "label": "approve",
+                "action": "handoff:approve",
+                "payload": {
+                  "proposalId": "example-f225"
+                }
+              },
+              {
+                "label": "reject",
+                "action": "handoff:reject",
+                "payload": {
+                  "proposalId": "example-f225"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "producerId": "F225",
+        "cardContractVersion": 2,
+        "proposalId": "example-f225",
+        "title": "Example session handoff",
+        "mode": "native",
+        "read": "/api/session-handoff/example-f225",
+        "fields": [
+          {
+            "copyKey": "originalApprovalCopy.done",
+            "value": "Read the **complete** synthetic example."
+          },
+          {
+            "copyKey": "originalApprovalCopy.next",
+            "value": "Verify the next result."
+          },
+          {
+            "copyKey": "originalApprovalCopy.gotchas",
+            "value": "Keep the original notes."
+          }
+        ],
+        "content": {
+          "bodyMarkdown": "Continue the example from a clean checkpoint.",
+          "handoff": {
+            "session": {
+              "label": "封印 session",
+              "value": "example-session"
+            },
+            "history": {
+              "label": "本线程交接",
+              "value": "Example history fact"
+            },
+            "compression": {
+              "label": "本会话压缩",
+              "value": "Example compression fact"
+            },
+            "worktree": {
+              "label": "worktree",
+              "value": "/example/project"
+            },
+            "commits": {
+              "label": "commits",
+              "value": "abc123, def456"
+            },
+            "content": [
+              {
+                "label": "已完成",
+                "value": "Read the **complete** synthetic example."
+              },
+              {
+                "label": "下一步",
+                "value": "Verify the next result."
+              },
+              {
+                "label": "gotchas",
+                "value": "Keep the original notes."
+              }
+            ]
+          },
+          "originalFields": [
+            {
+              "label": "封印 session",
+              "value": "example-session"
+            },
+            {
+              "label": "本线程交接",
+              "value": "Example history fact"
+            },
+            {
+              "label": "本会话压缩",
+              "value": "Example compression fact"
+            },
+            {
+              "label": "已完成",
+              "value": "Read the **complete** synthetic example."
+            },
+            {
+              "label": "下一步",
+              "value": "Verify the next result."
+            },
+            {
+              "label": "gotchas",
+              "value": "Keep the original notes."
+            },
+            {
+              "label": "worktree",
+              "value": "/example/project"
+            },
+            {
+              "label": "commits",
+              "value": "abc123, def456"
+            }
+          ],
+          "rejection": {
+            "reasonCodes": ["not_important", "wrong_lane", "bad_evidence", "not_now", "wrong", "other"],
+            "copyPrefix": "humanDispositionCopy",
+            "maxDetailLength": 500,
+            "otherRequiresDetail": true,
+            "allowSkip": true
+          }
+        },
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": false,
+            "copyKey": "originalApprovalCopy.approveHandoff",
+            "request": {
+              "method": "POST",
+              "path": "/api/session-handoff/example-f225/approve",
+              "body": {}
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": false,
+            "copyKey": "originalApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/session-handoff/example-f225/reject",
+              "body": {}
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "F225-pending-unknown",
+        "item": {
+          "proposalId": "example-f225",
+          "sourceFeatureId": "F225",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "expiresAt": 1700086400000,
+          "inlineApprovable": false,
+          "summary": "Example session handoff",
+          "detail": {
+            "rationale": "Keep the complete example",
+            "targetLayer": "primer",
+            "targetPath": "example/profile.md"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "example-source"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-card-F225"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": null,
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        },
+        "originalCard": {
+          "cardRef": {
+            "threadId": "example-origin",
+            "messageId": "example-card-F225",
+            "blockId": "handoff-example-f225"
+          },
+          "block": {
+            "v": 1,
+            "kind": "card",
+            "id": "handoff-example-f225",
+            "title": "Example session handoff",
+            "bodyMarkdown": "Continue the example from a clean checkpoint.",
+            "fields": [
+              {
+                "label": "封印 session",
+                "value": "example-session"
+              },
+              {
+                "label": "本线程交接",
+                "value": "Example history fact"
+              },
+              {
+                "label": "本会话压缩",
+                "value": "Example compression fact"
+              },
+              {
+                "label": "已完成",
+                "value": "Read the **complete** synthetic example."
+              },
+              {
+                "label": "下一步",
+                "value": "Verify the next result."
+              },
+              {
+                "label": "gotchas",
+                "value": "Keep the original notes."
+              },
+              {
+                "label": "worktree",
+                "value": "/example/project"
+              },
+              {
+                "label": "commits",
+                "value": "abc123, def456"
+              }
+            ],
+            "meta": {
+              "approval": {
+                "producerId": "F225",
+                "canonicalProposalId": "example-f225"
+              }
+            },
+            "actions": [
+              {
+                "label": "approve",
+                "action": "handoff:approve",
+                "payload": {
+                  "proposalId": "example-f225"
+                }
+              },
+              {
+                "label": "reject",
+                "action": "handoff:reject",
+                "payload": {
+                  "proposalId": "example-f225"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "producerId": "F225",
+        "cardContractVersion": 2,
+        "proposalId": "example-f225",
+        "title": "Example session handoff",
+        "mode": "read-only",
+        "read": "/api/session-handoff/example-f225",
+        "fields": [
+          {
+            "copyKey": "originalApprovalCopy.done",
+            "value": "Read the **complete** synthetic example."
+          },
+          {
+            "copyKey": "originalApprovalCopy.next",
+            "value": "Verify the next result."
+          },
+          {
+            "copyKey": "originalApprovalCopy.gotchas",
+            "value": "Keep the original notes."
+          }
+        ],
+        "content": {
+          "bodyMarkdown": "Continue the example from a clean checkpoint.",
+          "handoff": {
+            "session": {
+              "label": "封印 session",
+              "value": "example-session"
+            },
+            "history": {
+              "label": "本线程交接",
+              "value": "Example history fact"
+            },
+            "compression": {
+              "label": "本会话压缩",
+              "value": "Example compression fact"
+            },
+            "worktree": {
+              "label": "worktree",
+              "value": "/example/project"
+            },
+            "commits": {
+              "label": "commits",
+              "value": "abc123, def456"
+            },
+            "content": [
+              {
+                "label": "已完成",
+                "value": "Read the **complete** synthetic example."
+              },
+              {
+                "label": "下一步",
+                "value": "Verify the next result."
+              },
+              {
+                "label": "gotchas",
+                "value": "Keep the original notes."
+              }
+            ]
+          },
+          "originalFields": [
+            {
+              "label": "封印 session",
+              "value": "example-session"
+            },
+            {
+              "label": "本线程交接",
+              "value": "Example history fact"
+            },
+            {
+              "label": "本会话压缩",
+              "value": "Example compression fact"
+            },
+            {
+              "label": "已完成",
+              "value": "Read the **complete** synthetic example."
+            },
+            {
+              "label": "下一步",
+              "value": "Verify the next result."
+            },
+            {
+              "label": "gotchas",
+              "value": "Keep the original notes."
+            },
+            {
+              "label": "worktree",
+              "value": "/example/project"
+            },
+            {
+              "label": "commits",
+              "value": "abc123, def456"
+            }
+          ],
+          "rejection": {
+            "reasonCodes": ["not_important", "wrong_lane", "bad_evidence", "not_now", "wrong", "other"],
+            "copyPrefix": "humanDispositionCopy",
+            "maxDetailLength": 500,
+            "otherRequiresDetail": true,
+            "allowSkip": true
+          }
+        },
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": false,
+            "copyKey": "originalApprovalCopy.approveHandoff",
+            "request": {
+              "method": "POST",
+              "path": "/api/session-handoff/example-f225/approve",
+              "body": {}
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": false,
+            "copyKey": "originalApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/session-handoff/example-f225/reject",
+              "body": {}
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "F225-pending-foreign-card",
+        "item": {
+          "proposalId": "example-f225",
+          "sourceFeatureId": "F225",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "expiresAt": 1700086400000,
+          "inlineApprovable": false,
+          "summary": "Example session handoff",
+          "detail": {
+            "rationale": "Keep the complete example",
+            "targetLayer": "primer",
+            "targetPath": "example/profile.md"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "example-source"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-card-F225"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-f225",
+          "status": "pending"
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        },
+        "originalCard": {
+          "cardRef": {
+            "threadId": "example-origin",
+            "messageId": "example-foreign-message",
+            "blockId": "handoff-example-f225"
+          },
+          "block": {
+            "v": 1,
+            "kind": "card",
+            "id": "handoff-example-f225",
+            "title": "Example session handoff",
+            "bodyMarkdown": "Continue the example from a clean checkpoint.",
+            "fields": [
+              {
+                "label": "封印 session",
+                "value": "example-session"
+              },
+              {
+                "label": "本线程交接",
+                "value": "Example history fact"
+              },
+              {
+                "label": "本会话压缩",
+                "value": "Example compression fact"
+              },
+              {
+                "label": "已完成",
+                "value": "Read the **complete** synthetic example."
+              },
+              {
+                "label": "下一步",
+                "value": "Verify the next result."
+              },
+              {
+                "label": "gotchas",
+                "value": "Keep the original notes."
+              },
+              {
+                "label": "worktree",
+                "value": "/example/project"
+              },
+              {
+                "label": "commits",
+                "value": "abc123, def456"
+              }
+            ],
+            "meta": {
+              "approval": {
+                "producerId": "F225",
+                "canonicalProposalId": "example-f225"
+              }
+            },
+            "actions": [
+              {
+                "label": "approve",
+                "action": "handoff:approve",
+                "payload": {
+                  "proposalId": "example-f225"
+                }
+              },
+              {
+                "label": "reject",
+                "action": "handoff:reject",
+                "payload": {
+                  "proposalId": "example-f225"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "producerId": "F225",
+        "cardContractVersion": 2,
+        "proposalId": "example-f225",
+        "title": "Example session handoff",
+        "mode": "read-only",
+        "read": "/api/session-handoff/example-f225",
+        "fields": [
+          {
+            "copyKey": "originalApprovalCopy.done",
+            "value": "Read the **complete** synthetic example."
+          },
+          {
+            "copyKey": "originalApprovalCopy.next",
+            "value": "Verify the next result."
+          },
+          {
+            "copyKey": "originalApprovalCopy.gotchas",
+            "value": "Keep the original notes."
+          }
+        ],
+        "content": {
+          "bodyMarkdown": "Continue the example from a clean checkpoint.",
+          "handoff": {
+            "session": {
+              "label": "封印 session",
+              "value": "example-session"
+            },
+            "history": {
+              "label": "本线程交接",
+              "value": "Example history fact"
+            },
+            "compression": {
+              "label": "本会话压缩",
+              "value": "Example compression fact"
+            },
+            "worktree": {
+              "label": "worktree",
+              "value": "/example/project"
+            },
+            "commits": {
+              "label": "commits",
+              "value": "abc123, def456"
+            },
+            "content": [
+              {
+                "label": "已完成",
+                "value": "Read the **complete** synthetic example."
+              },
+              {
+                "label": "下一步",
+                "value": "Verify the next result."
+              },
+              {
+                "label": "gotchas",
+                "value": "Keep the original notes."
+              }
+            ]
+          },
+          "originalFields": [
+            {
+              "label": "封印 session",
+              "value": "example-session"
+            },
+            {
+              "label": "本线程交接",
+              "value": "Example history fact"
+            },
+            {
+              "label": "本会话压缩",
+              "value": "Example compression fact"
+            },
+            {
+              "label": "已完成",
+              "value": "Read the **complete** synthetic example."
+            },
+            {
+              "label": "下一步",
+              "value": "Verify the next result."
+            },
+            {
+              "label": "gotchas",
+              "value": "Keep the original notes."
+            },
+            {
+              "label": "worktree",
+              "value": "/example/project"
+            },
+            {
+              "label": "commits",
+              "value": "abc123, def456"
+            }
+          ],
+          "rejection": {
+            "reasonCodes": ["not_important", "wrong_lane", "bad_evidence", "not_now", "wrong", "other"],
+            "copyPrefix": "humanDispositionCopy",
+            "maxDetailLength": 500,
+            "otherRequiresDetail": true,
+            "allowSkip": true
+          }
+        },
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": false,
+            "copyKey": "originalApprovalCopy.approveHandoff",
+            "request": {
+              "method": "POST",
+              "path": "/api/session-handoff/example-f225/approve",
+              "body": {}
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": false,
+            "copyKey": "originalApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/session-handoff/example-f225/reject",
+              "body": {}
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "F225-pending-canonical-copy",
+        "item": {
+          "proposalId": "example-f225",
+          "sourceFeatureId": "F225",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "expiresAt": 1700086400000,
+          "inlineApprovable": false,
+          "summary": "Example session handoff",
+          "detail": {
+            "rationale": "Keep the complete example",
+            "targetLayer": "primer",
+            "targetPath": "example/profile.md"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "example-source"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-card-F225"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-f225",
+          "status": "pending"
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        },
+        "originalCard": {
+          "cardRef": {
+            "threadId": "example-origin",
+            "messageId": "example-card-F225",
+            "blockId": "handoff-example-f225"
+          },
+          "block": {
+            "v": 1,
+            "kind": "card",
+            "id": "handoff-example-f225",
+            "title": "提议 session 接力（封印当前 → 续接 fresh 自己）",
+            "bodyMarkdown": "example-cat 想在干净断点封印当前 session，把这份亲手写的交接带给续接的自己。",
+            "fields": [
+              {
+                "label": "封印 session",
+                "value": "example-session"
+              },
+              {
+                "label": "本线程交接",
+                "value": "Example history fact"
+              },
+              {
+                "label": "本会话压缩",
+                "value": "Example compression fact"
+              },
+              {
+                "label": "已完成",
+                "value": "Read the **complete** synthetic example."
+              },
+              {
+                "label": "下一步",
+                "value": "Verify the next result."
+              },
+              {
+                "label": "gotchas",
+                "value": "Keep the original notes."
+              },
+              {
+                "label": "worktree",
+                "value": "/example/project"
+              },
+              {
+                "label": "commits",
+                "value": "abc123, def456"
+              }
+            ],
+            "meta": {
+              "approval": {
+                "producerId": "F225",
+                "canonicalProposalId": "example-f225"
+              }
+            },
+            "actions": [
+              {
+                "label": "approve",
+                "action": "handoff:approve",
+                "payload": {
+                  "proposalId": "example-f225"
+                }
+              },
+              {
+                "label": "reject",
+                "action": "handoff:reject",
+                "payload": {
+                  "proposalId": "example-f225"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "producerId": "F225",
+        "cardContractVersion": 2,
+        "proposalId": "example-f225",
+        "title": "提议 session 接力（封印当前 → 续接 fresh 自己）",
+        "mode": "native",
+        "read": "/api/session-handoff/example-f225",
+        "fields": [
+          {
+            "copyKey": "originalApprovalCopy.done",
+            "value": "Read the **complete** synthetic example."
+          },
+          {
+            "copyKey": "originalApprovalCopy.next",
+            "value": "Verify the next result."
+          },
+          {
+            "copyKey": "originalApprovalCopy.gotchas",
+            "value": "Keep the original notes."
+          }
+        ],
+        "content": {
+          "bodyMarkdown": "example-cat 想在干净断点封印当前 session，把这份亲手写的交接带给续接的自己。",
+          "handoff": {
+            "session": {
+              "label": "封印 session",
+              "value": "example-session"
+            },
+            "history": {
+              "label": "本线程交接",
+              "value": "Example history fact"
+            },
+            "compression": {
+              "label": "本会话压缩",
+              "value": "Example compression fact"
+            },
+            "worktree": {
+              "label": "worktree",
+              "value": "/example/project"
+            },
+            "commits": {
+              "label": "commits",
+              "value": "abc123, def456"
+            },
+            "content": [
+              {
+                "label": "已完成",
+                "value": "Read the **complete** synthetic example."
+              },
+              {
+                "label": "下一步",
+                "value": "Verify the next result."
+              },
+              {
+                "label": "gotchas",
+                "value": "Keep the original notes."
+              }
+            ]
+          },
+          "originalFields": [
+            {
+              "label": "封印 session",
+              "value": "example-session"
+            },
+            {
+              "label": "本线程交接",
+              "value": "Example history fact"
+            },
+            {
+              "label": "本会话压缩",
+              "value": "Example compression fact"
+            },
+            {
+              "label": "已完成",
+              "value": "Read the **complete** synthetic example."
+            },
+            {
+              "label": "下一步",
+              "value": "Verify the next result."
+            },
+            {
+              "label": "gotchas",
+              "value": "Keep the original notes."
+            },
+            {
+              "label": "worktree",
+              "value": "/example/project"
+            },
+            {
+              "label": "commits",
+              "value": "abc123, def456"
+            }
+          ],
+          "rejection": {
+            "reasonCodes": ["not_important", "wrong_lane", "bad_evidence", "not_now", "wrong", "other"],
+            "copyPrefix": "humanDispositionCopy",
+            "maxDetailLength": 500,
+            "otherRequiresDetail": true,
+            "allowSkip": true
+          },
+          "titleKey": "originalApprovalCopy.handoffTitle",
+          "bodyCopyKey": "originalApprovalCopy.handoffReason"
+        },
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": true,
+            "copyKey": "originalApprovalCopy.approveHandoff",
+            "request": {
+              "method": "POST",
+              "path": "/api/session-handoff/example-f225/approve",
+              "body": {}
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": true,
+            "copyKey": "originalApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/session-handoff/example-f225/reject",
+              "body": {}
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "F225-pending-feedback",
+        "item": {
+          "proposalId": "example-f225",
+          "sourceFeatureId": "F225",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "expiresAt": 1700086400000,
+          "inlineApprovable": false,
+          "summary": "Example session handoff",
+          "detail": {
+            "rationale": "Keep the complete example",
+            "targetLayer": "primer",
+            "targetPath": "example/profile.md"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "example-source"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-card-F225"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-f225",
+          "status": "pending"
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        },
+        "originalCard": {
+          "cardRef": {
+            "threadId": "example-origin",
+            "messageId": "example-card-F225",
+            "blockId": "handoff-example-f225"
+          },
+          "block": {
+            "v": 1,
+            "kind": "card",
+            "id": "handoff-example-f225",
+            "title": "Example session handoff",
+            "bodyMarkdown": "Continue the example from a clean checkpoint.",
+            "fields": [
+              {
+                "label": "封印 session",
+                "value": "example-session"
+              },
+              {
+                "label": "本线程交接",
+                "value": "Example history fact"
+              },
+              {
+                "label": "本会话压缩",
+                "value": "Example compression fact"
+              },
+              {
+                "label": "已完成",
+                "value": "Read the **complete** synthetic example."
+              },
+              {
+                "label": "下一步",
+                "value": "Verify the next result."
+              },
+              {
+                "label": "gotchas",
+                "value": "Keep the original notes."
+              },
+              {
+                "label": "worktree",
+                "value": "/example/project"
+              },
+              {
+                "label": "commits",
+                "value": "abc123, def456"
+              }
+            ],
+            "meta": {
+              "approval": {
+                "producerId": "F225",
+                "canonicalProposalId": "example-f225"
+              }
+            },
+            "actions": [
+              {
+                "label": "approve",
+                "action": "handoff:approve",
+                "payload": {
+                  "proposalId": "example-f225"
+                }
+              },
+              {
+                "label": "reject",
+                "action": "handoff:reject",
+                "payload": {
+                  "proposalId": "example-f225"
+                }
+              }
+            ]
+          }
+        },
+        "feedback": {
+          "reasonCode": "other",
+          "detail": "Keep the current checkpoint."
+        }
+      },
+      "expected": {
+        "producerId": "F225",
+        "cardContractVersion": 2,
+        "proposalId": "example-f225",
+        "title": "Example session handoff",
+        "mode": "native",
+        "read": "/api/session-handoff/example-f225",
+        "fields": [
+          {
+            "copyKey": "originalApprovalCopy.done",
+            "value": "Read the **complete** synthetic example."
+          },
+          {
+            "copyKey": "originalApprovalCopy.next",
+            "value": "Verify the next result."
+          },
+          {
+            "copyKey": "originalApprovalCopy.gotchas",
+            "value": "Keep the original notes."
+          }
+        ],
+        "content": {
+          "bodyMarkdown": "Continue the example from a clean checkpoint.",
+          "handoff": {
+            "session": {
+              "label": "封印 session",
+              "value": "example-session"
+            },
+            "history": {
+              "label": "本线程交接",
+              "value": "Example history fact"
+            },
+            "compression": {
+              "label": "本会话压缩",
+              "value": "Example compression fact"
+            },
+            "worktree": {
+              "label": "worktree",
+              "value": "/example/project"
+            },
+            "commits": {
+              "label": "commits",
+              "value": "abc123, def456"
+            },
+            "content": [
+              {
+                "label": "已完成",
+                "value": "Read the **complete** synthetic example."
+              },
+              {
+                "label": "下一步",
+                "value": "Verify the next result."
+              },
+              {
+                "label": "gotchas",
+                "value": "Keep the original notes."
+              }
+            ]
+          },
+          "originalFields": [
+            {
+              "label": "封印 session",
+              "value": "example-session"
+            },
+            {
+              "label": "本线程交接",
+              "value": "Example history fact"
+            },
+            {
+              "label": "本会话压缩",
+              "value": "Example compression fact"
+            },
+            {
+              "label": "已完成",
+              "value": "Read the **complete** synthetic example."
+            },
+            {
+              "label": "下一步",
+              "value": "Verify the next result."
+            },
+            {
+              "label": "gotchas",
+              "value": "Keep the original notes."
+            },
+            {
+              "label": "worktree",
+              "value": "/example/project"
+            },
+            {
+              "label": "commits",
+              "value": "abc123, def456"
+            }
+          ],
+          "rejection": {
+            "reasonCodes": ["not_important", "wrong_lane", "bad_evidence", "not_now", "wrong", "other"],
+            "copyPrefix": "humanDispositionCopy",
+            "maxDetailLength": 500,
+            "otherRequiresDetail": true,
+            "allowSkip": true
+          }
+        },
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": true,
+            "copyKey": "originalApprovalCopy.approveHandoff",
+            "request": {
+              "method": "POST",
+              "path": "/api/session-handoff/example-f225/approve",
+              "body": {}
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": true,
+            "copyKey": "originalApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/session-handoff/example-f225/reject",
+              "body": {
+                "feedback": {
+                  "reasonCode": "other",
+                  "detail": "Keep the current checkpoint."
+                }
+              }
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    }
+  ],
+  "rounds": []
+}

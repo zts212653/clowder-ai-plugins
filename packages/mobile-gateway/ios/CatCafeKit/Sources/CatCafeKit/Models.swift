@@ -1374,6 +1374,22 @@ public struct RoutingPreview: Codable, Hashable, Sendable {
         requiresConfirmation = try c.decodeIfPresent(Bool.self, forKey: .requiresConfirmation) ?? false
     }
 
+    /// Desktop ComposerRoutingPreview uses the host's reason, independent of the cat in the header.
+    public var reasonCopyKey: String? {
+        switch reason {
+        case "current_message_mentions": "composerRoutingCopy.currentMentions"
+        case "previous_user_mentions": "composerRoutingCopy.previousMentions"
+        case "recent_replier": "composerRoutingCopy.recentReplier"
+        case "preferred_cat": "composerRoutingCopy.preferredReason"
+        case "preferred_parallel": "composerRoutingCopy.preferredParallel"
+        case "concierge_preferred": "composerRoutingCopy.conciergePreferred"
+        case "default_cat": "composerRoutingCopy.defaultReason"
+        case "available_participant": "composerRoutingCopy.availableParticipant"
+        case "thread_policy": "composerRoutingCopy.threadPolicy"
+        default: nil
+        }
+    }
+
     /// The text's own @s decide it (no fallback to the conversation's rule).
     public var byMention: Bool { reason == "current_message_mentions" }
 }
@@ -1530,11 +1546,11 @@ public enum WorkMediaKind: String, Codable, Hashable, Sendable {
     case image
     case video
 
-    public var label: String {
+    public var copyKey: String {
         switch self {
-        case .html: "网页"
-        case .image: "图片"
-        case .video: "视频"
+        case .html: WorksFilter.html.copyKey
+        case .image: WorksFilter.image.copyKey
+        case .video: WorksFilter.video.copyKey
         }
     }
 
@@ -1553,13 +1569,14 @@ public enum WorksFilter: String, Codable, Hashable, Sendable, CaseIterable, Iden
 
     public var id: String { rawValue }
 
-    public var label: String {
+    /// Desktop key for the same filter; wire values stay independent of the interface language.
+    public var copyKey: String {
         switch self {
-        case .recent: "最近"
-        case .placed: "摆出来的"
-        case .html: "网页"
-        case .image: "图片"
-        case .video: "视频"
+        case .recent: "worksPanelCopy.filters.all"
+        case .placed: "worksPanelCopy.onHome"
+        case .html: "worksPanelCopy.filters.widget"
+        case .image: "worksPanelCopy.filters.image"
+        case .video: "worksPanelCopy.filters.video"
         }
     }
 }

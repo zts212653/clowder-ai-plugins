@@ -10,6 +10,8 @@ public enum ApprovalCardVersionGate {
         "F128": 2,
         "F139": 2,
         "F221": 1,
+        "F225": 2,
+        "F231": 2,
     ]
 
     public static func supportedVersion(for producerId: String) -> Int? {
@@ -91,19 +93,25 @@ public struct ApprovalCardContractInput: Codable, Sendable {
     public let original: JSONValue?
     public let ui: ApprovalCardUIState
     public let draft: ThreadApproveDraft?
+    public let originalCard: JSONValue?
+    public let feedback: JSONValue?
 
     public init(
         name: String = "",
         item: ApprovalHubItem,
         original: JSONValue?,
         ui: ApprovalCardUIState,
-        draft: ThreadApproveDraft? = nil
+        draft: ThreadApproveDraft? = nil,
+        originalCard: JSONValue? = nil,
+        feedback: JSONValue? = nil
     ) {
         self.name = name
         self.item = item
         self.original = original
         self.ui = ui
         self.draft = draft
+        self.originalCard = originalCard
+        self.feedback = feedback
     }
 }
 
@@ -207,6 +215,7 @@ public struct ApprovalContractField: Sendable, Hashable {
     public let emptyCopyKey: String?
     public let valueCopyKey: String?
     public let kind: String?
+    public var originalLabel: String? = nil
 
     public func toJSON() -> JSONValue {
         var obj: [String: JSONValue] = [
@@ -216,6 +225,7 @@ public struct ApprovalContractField: Sendable, Hashable {
         if let emptyCopyKey { obj["emptyCopyKey"] = .string(emptyCopyKey) }
         if let valueCopyKey { obj["valueCopyKey"] = .string(valueCopyKey) }
         if let kind { obj["kind"] = .string(kind) }
+        if let originalLabel { obj["originalLabel"] = .string(originalLabel) }
         return .object(obj)
     }
 }
@@ -415,6 +425,13 @@ public enum ApprovalCardContract {
         let producerId = input.item.sourceFeatureId
         guard ApprovalCardVersionGate.canRenderNatively(producerId: producerId, manifest: manifest) else {
             let hostVersion = manifest.first(where: { $0.id == producerId })?.cardContractVersion ?? 0
+            var fullText = input.item.detail
+            if OriginalApprovalProducer(rawValue: producerId) != nil, let block = input.originalCard?["block"] {
+                // A prior or future version may carry text absent from the short hub summary.
+                for key in ["title", "bodyMarkdown", "fields"] {
+                    if let value = block[key] { fullText["original." + key] = value }
+                }
+            }
             return ApprovalCardDerivation(
                 producerId: producerId,
                 cardContractVersion: hostVersion,
@@ -427,7 +444,7 @@ public enum ApprovalCardContract {
                 changes: nil,
                 noticeKeys: nil,
                 content: nil,
-                originalText: input.item.detail,
+                originalText: fullText,
                 actions: [],
                 receiptKeys: [],
                 isVersionFallback: true
@@ -446,6 +463,9 @@ public enum ApprovalCardContract {
         let verified = ui.verified && original?["proposalId"]?.stringValue == item.proposalId
         let blocked = !verified || (ui.writeBlocked == true)
 
+        if let producer = OriginalApprovalProducer(rawValue: producerId) {
+            return producer.derive(input, version: version, verified: verified)
+        }
         if producerId == "F128", let p = original {
             return deriveF128(item: item, p: p, ui: ui, draft: input.draft, blocked: blocked, version: version)
         }

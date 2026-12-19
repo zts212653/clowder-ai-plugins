@@ -65,6 +65,11 @@ final class ApprovalCardContractTests: XCTestCase {
         try verifyFixture("F139.v2", expectedCases: 16, expectedRounds: 2)
     }
 
+    func testHandoffAndProfileFixturesMatchHostExactly() throws {
+        try verifyFixture("F225.v2", expectedCases: 12, expectedRounds: 0)
+        try verifyFixture("F231.v2", expectedCases: 30, expectedRounds: 0)
+    }
+
     func testF221ContractFixturesMatchHostExactly() throws {
         try verifyFixture("F221.v1", expectedCases: 9, expectedRounds: 0)
     }
@@ -108,7 +113,7 @@ final class ApprovalCardContractTests: XCTestCase {
         XCTAssertTrue(ApprovalCardVersionGate.canRenderNatively(producerId: "F221", manifest: [ApprovalProducerManifestEntry(id: "F221", cardContractVersion: 1)]))
         XCTAssertFalse(ApprovalCardVersionGate.canRenderNatively(producerId: "F221", manifest: [ApprovalProducerManifestEntry(id: "F221", cardContractVersion: 2)]))
 
-        // Unimplemented producer (F225 / F260 / F306) even at v1 -> read-only fallback.
+        // Prior handoff version and unimplemented producers remain read-only.
         let f225Manifest = [ApprovalProducerManifestEntry(id: "F225", cardContractVersion: 1)]
         XCTAssertFalse(ApprovalCardVersionGate.canRenderNatively(producerId: "F225", manifest: f225Manifest))
         XCTAssertFalse(ApprovalCardVersionGate.canRenderNatively(producerId: "F260", manifest: [ApprovalProducerManifestEntry(id: "F260", cardContractVersion: 1)]))

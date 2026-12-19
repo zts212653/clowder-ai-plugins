@@ -372,11 +372,13 @@ export interface MessageProcess {
   readonly toolCalls: number;
   readonly durationMs: number | null;
   readonly brief: readonly string[];
+  readonly briefTools?: readonly { readonly tool: string; readonly toolCopyKey?: string; readonly count: number }[];
 }
 
 /** One tool call of a reply (`GET .../messages/:messageId/process`); never carries the call's arguments. */
 export interface ProcessStep {
   readonly tool: string;
+  readonly toolCopyKey?: string;
   readonly summary: string;
   readonly status: 'ok' | 'error' | 'running';
   readonly at: number;

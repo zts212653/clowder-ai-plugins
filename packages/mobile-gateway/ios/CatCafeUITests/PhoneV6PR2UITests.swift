@@ -157,7 +157,7 @@ final class PhoneV6PR2UITests: XCTestCase {
         must(moreBtn, 6)
         let seqBeforeRename = mock.requests().last?.seq ?? 0
         moreBtn.tap()
-        let renameBtn = app.buttons["重命名"]
+        let renameBtn = app.buttons["重命名对话"]
         must(renameBtn, 5)
         renameBtn.tap()
         let renameAlert = app.alerts["重命名对话"]
@@ -177,7 +177,7 @@ final class PhoneV6PR2UITests: XCTestCase {
         // Open `⋯` menu -> 「这条线里的任务」.
         must(moreBtn, 6)
         moreBtn.tap()
-        let tasksBtn = app.buttons["这条线里的任务"]
+        let tasksBtn = app.buttons["毛线球"]
         must(tasksBtn, 5)
         tasksBtn.tap()
         let reviewTaskRow = element("taskRow-task_demo_review")

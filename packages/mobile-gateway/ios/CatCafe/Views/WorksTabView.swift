@@ -28,7 +28,8 @@ struct WorksTabView: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("作品")
+                    Text(app.todo.t("worksPanelCopy.title"))
+                        .accessibilityValue(app.todo.t("worksPanelCopy.global"))
                         .font(.system(size: 28, weight: .semibold))
                         .foregroundStyle(Palette.ink)
                         .padding(.horizontal, 4)
@@ -66,14 +67,14 @@ struct WorksTabView: View {
 
     private var topBar: some View {
         HStack(spacing: 12) {
-            HeaderCircleButton(systemName: "line.3.horizontal", accessibilityLabel: "打开抽屉", identifier: "drawerButton") {
+            HeaderCircleButton(systemName: "line.3.horizontal", accessibilityLabel: app.todo.t("newConversationCopy.expandSidebar"), identifier: "drawerButton") {
                 searchFocused = false
                 withAnimation(.easeOut(duration: 0.22)) { app.drawerOpen = true }
             }
             Spacer()
             HeaderCircleButton(
                 systemName: searchOpen ? "xmark" : "magnifyingglass",
-                accessibilityLabel: searchOpen ? "收起搜索" : "搜索作品",
+                accessibilityLabel: app.todo.t(searchOpen ? "memorySearchWords.close" : "worksPanelCopy.search"),
                 identifier: "worksSearchButton"
             ) {
                 withAnimation(.easeOut(duration: 0.2)) {
@@ -98,7 +99,7 @@ struct WorksTabView: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(Palette.faint)
-            TextField("搜作品名、对话或猫猫…", text: $searchText)
+            TextField(app.todo.t("worksPanelCopy.search"), text: $searchText)
                 .font(.system(size: 15))
                 .foregroundStyle(Palette.ink)
                 .textInputAutocapitalization(.never)
@@ -115,7 +116,8 @@ struct WorksTabView: View {
                         .foregroundStyle(Palette.faint)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("清空搜索")
+                .accessibilityLabel(app.todo.t("composerContextCopy.clear"))
+                .accessibilityIdentifier("worksSearchClear")
             }
         }
         .padding(.horizontal, 12)
@@ -135,7 +137,7 @@ struct WorksTabView: View {
                         guard filter != item else { return }
                         filter = item
                     } label: {
-                        Text(item.label)
+                        Text(app.todo.t(item.copyKey))
                             .font(.system(size: 13.5, weight: active ? .semibold : .medium))
                             .foregroundStyle(active ? Palette.canvas : Palette.body)
                             .padding(.horizontal, 13)
@@ -152,6 +154,7 @@ struct WorksTabView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(active ? .isSelected : [])
+                    .accessibilityHint(item == .placed ? app.todo.t("worksPanelCopy.onHomeHint") : "")
                     .accessibilityIdentifier("worksFilter-\(item.rawValue)")
                 }
             }
@@ -165,7 +168,7 @@ struct WorksTabView: View {
         if loading && works.isEmpty {
             VStack(spacing: 12) {
                 ProgressView()
-                Text("正在读取作品…")
+                Text(app.todo.t("worksPanelCopy.reading"))
                     .font(Fonts.rowSub)
                     .foregroundStyle(Palette.muted)
             }
@@ -180,7 +183,7 @@ struct WorksTabView: View {
                     .font(.system(size: 14))
                     .foregroundStyle(Palette.muted)
                     .multilineTextAlignment(.center)
-                Button("再试一次") {
+                Button(app.todo.t("worksPanelCopy.retry")) {
                     Task { await loadWorks(reset: true) }
                 }
                 .font(.system(size: 14, weight: .semibold))
@@ -195,8 +198,8 @@ struct WorksTabView: View {
         } else if works.isEmpty {
             emptyState
             if nextCursor != nil {
-                loadMoreButton(idleTitle: searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "加载更多作品" : "继续往后找",
-                               loadingTitle: "正在往后找…")
+                loadMoreButton(idleTitle: app.todo.t("worksPanelCopy.continueReading"),
+                               loadingTitle: app.todo.t("worksPanelCopy.reading"))
             }
         } else {
             VStack(spacing: 0) {
@@ -217,8 +220,8 @@ struct WorksTabView: View {
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Palette.hairline))
 
             if nextCursor != nil {
-                loadMoreButton(idleTitle: searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "加载更多作品" : "继续往后找",
-                               loadingTitle: "加载中…")
+                loadMoreButton(idleTitle: app.todo.t("worksPanelCopy.continueReading"),
+                               loadingTitle: app.todo.t("worksPanelCopy.reading"))
             }
         }
     }
@@ -255,10 +258,12 @@ struct WorksTabView: View {
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Palette.ink)
             }
-            Text(emptySubtitle)
-                .font(.system(size: 14))
-                .foregroundStyle(Palette.muted)
-                .lineSpacing(4)
+            if nextCursor != nil {
+                Text(app.todo.t("worksPanelCopy.incomplete"))
+                    .font(.system(size: 14))
+                    .foregroundStyle(Palette.muted)
+                    .lineSpacing(4)
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -278,25 +283,7 @@ struct WorksTabView: View {
     }
 
     private var emptyTitle: String {
-        if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return nextCursor != nil ? "前几页还没搜到匹配的作品" : "没找到匹配的作品"
-        }
-        switch filter {
-        case .recent: return "还没有作品"
-        case .placed: return "首页还没有摆出来的作品"
-        case .html: return "还没有网页作品"
-        case .image: return "还没有图片作品"
-        case .video: return "还没有视频作品"
-        }
-    }
-
-    private var emptySubtitle: String {
-        if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return nextCursor != nil
-                ? "还有更早的作品未搜索，点下方「继续往后找」继续查下一页。"
-                : "换个关键词试试，或切回「最近」看看全部作品。"
-        }
-        return "猫猫画的网页稿、图片和视频都会收在这里，点开就能按版本翻看、划字批注或回到原对话接着聊。"
+        app.todo.t(nextCursor == nil ? "worksPanelCopy.empty" : "worksPanelCopy.noneLoaded")
     }
 
     private func loadWorks(reset: Bool) async {
@@ -339,9 +326,9 @@ struct WorksTabView: View {
             app.handle(error)
             let msg = AppModel.describe(error)
             if reset && works.isEmpty {
-                errorMessage = "没能读取作品列表：\(msg)"
+                errorMessage = msg
             } else {
-                app.toast = "没能加载更多作品：\(msg)"
+                app.toast = msg
             }
         }
     }
@@ -350,6 +337,7 @@ struct WorksTabView: View {
 // MARK: - Rows & Reusable Work Cards
 
 struct WorkListRow: View {
+    @Environment(AppModel.self) private var app
     let work: WorkSummary
     let nowMs: EpochMs
     let onTap: () -> Void
@@ -381,7 +369,7 @@ struct WorkListRow: View {
 
                 HStack(spacing: 6) {
                     if work.currentOwnerRevision > 1 {
-                        Text("v\(work.ownerRevision)")
+                        Text(app.todo.t("worksPanelCopy.version", args: [.int(work.ownerRevision)]))
                             .font(.system(size: 11, weight: .semibold).monospacedDigit())
                             .foregroundStyle(Palette.muted)
                             .padding(.horizontal, 6)
@@ -402,7 +390,7 @@ struct WorkListRow: View {
     }
 
     private var subtitleText: String {
-        var parts: [String] = [work.kind.label]
+        var parts: [String] = [app.todo.t(work.kind.copyKey)]
         if !work.threadTitle.isEmpty {
             parts.append(work.threadTitle)
         }
@@ -416,6 +404,7 @@ struct WorkListRow: View {
 /// Reusable tappable work card used inside conversation messages (`MessageBlock.work`)
 /// and inside Task Detail's 「做出来的」 section.
 struct WorkCardView: View {
+    @Environment(AppModel.self) private var app
     let title: String
     let kind: WorkMediaKind
     let revision: Int
@@ -460,12 +449,12 @@ struct WorkCardView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(title)，\(metaLine)")
-        .accessibilityHint("点开全屏查看作品")
+        .accessibilityHint(app.todo.t("worksPanelCopy.open"))
         .accessibilityIdentifier(accessibilityId ?? "workCard-\(title)")
     }
 
     private var metaLine: String {
-        var parts = [kind.label, "第 \(revision) 版"]
+        var parts = [app.todo.t(kind.copyKey), app.todo.t("worksPanelCopy.version", args: [.int(revision)])]
         if let subtitleExtra, !subtitleExtra.isEmpty {
             parts.append(subtitleExtra)
         }

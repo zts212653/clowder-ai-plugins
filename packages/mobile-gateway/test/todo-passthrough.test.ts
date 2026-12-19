@@ -13,7 +13,7 @@ async function pairDevice(g: Awaited<ReturnType<typeof boot>>): Promise<{ device
   return { deviceId: res.body.deviceId, key: res.body.deviceKey };
 }
 
-test('to-do passthrough: forwards owner-attention, approval-hub, shell-copy ETag/304, F128/F139/F221 producers, and SSE attention events losslessly', async () => {
+test('to-do passthrough: forwards owner-attention, approval-hub, shell-copy ETag/304, F128/F139/F221/F225/F231 producers, and SSE attention events losslessly', async () => {
   const s = state();
   s.groups = [{ id: 'attention_demo_1', name: '示例分组', threadIds: [MAIN] }];
   s.drafts = new Map([[MAIN, { revision: 3, text: '示例草稿全文，包含多行。\n第二行内容。', updatedAt: now - 5_000 }]]);
@@ -147,6 +147,17 @@ test('to-do passthrough: forwards owner-attention, approval-hub, shell-copy ETag
     if (method === 'POST' && path === '/api/schedule-proposals/example-sched-1/approve') {
       return { status: 200, body: { proposal: { proposalId: 'example-sched-1', status: 'approved' } } };
     }
+    for (const route of ['session-handoff', 'profile-updates']) {
+      const id = 'example-original';
+      const base = '/api/' + route + '/' + id;
+      if (method === 'GET' && path === base) {
+        const proposal = { proposalId: id, status: 'pending' };
+        return { status: 200, body: route === 'session-handoff' ? { proposal } : proposal };
+      }
+      if (method === 'POST' && (path === base + '/approve' || path === base + '/reject')) {
+        return { status: 200, body: { path, body } };
+      }
+    }
     if (method === 'GET' && path === '/api/taste-proposals/example-taste-1') {
       return { status: 200, body: { proposal: { proposalId: 'example-taste-1', status: 'pending' } } };
     }
@@ -271,6 +282,25 @@ test('to-do passthrough: forwards owner-attention, approval-hub, shell-copy ETag
     assert.equal(f221Approve.status, 200);
     assert.equal(f221Approve.body.digest, 'example-digest');
     assert.ok(g.upstream.todoCalls.at(-1)!.origin);
+
+    for (const route of ['session-handoff', 'profile-updates']) {
+      const path = '/' + route + '/example-original';
+      const read = await call(g.port, 'GET', '/v1' + path, { key });
+      assert.equal(read.status, 200, path);
+      assert.equal((route === 'session-handoff' ? read.body.proposal : read.body).status, 'pending');
+      for (const verb of ['approve', 'reject']) {
+        const body = route === 'session-handoff' && verb === 'reject'
+          ? { feedback: { reasonCode: 'other', detail: 'Keep the current checkpoint.' } } : {};
+        const result = await call(g.port, 'POST', '/v1' + path + '/' + verb, { key, body });
+        assert.equal(result.status, 200);
+        assert.deepEqual(result.body, { path: '/api' + path + '/' + verb, body });
+        assert.ok(g.upstream.todoCalls.at(-1)!.origin);
+        assert.ok(g.upstream.todoCalls.at(-1)!.csrf);
+      }
+      assert.equal((await call(g.port, 'GET', '/v1' + path + '/approve', { key })).status, 405);
+      assert.equal((await call(g.port, 'POST', '/v1' + path, { key, body: {} })).status, 405);
+      assert.equal((await call(g.port, 'POST', '/v1' + path + '/restore', { key, body: {} })).status, 404);
+    }
 
     // 9. SSE forwards `owner_attention_changed` as `attention` event.
     const sse = events(g.port, key);
