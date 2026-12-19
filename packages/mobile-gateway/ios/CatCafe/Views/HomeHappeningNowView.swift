@@ -42,7 +42,6 @@ struct HomeHappeningNowView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .accessibilityIdentifier("homeHappeningNow")
         .task(id: PollKey(connection: app.client.map(ObjectIdentifier.init), active: scenePhase == .active)) {
             guard scenePhase == .active, let client = app.client else { return }
             if lastClient !== client {
@@ -260,7 +259,6 @@ struct HomeHappeningNowView: View {
         }
         .padding(.vertical, 3)
         .tint(Palette.ink)
-        .accessibilityIdentifier("homeHappening-\(key.rawValue)")
     }
 
     private func working(_ entry: HomeWorkingEntry, now: EpochMs) -> some View {

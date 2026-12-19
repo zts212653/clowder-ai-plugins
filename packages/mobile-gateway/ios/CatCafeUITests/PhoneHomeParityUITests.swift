@@ -17,7 +17,8 @@ final class PhoneHomeParityUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Background jobs"].exists)
         XCTAssertTrue(app.staticTexts["Scheduled"].exists)
         XCTAssertTrue(app.staticTexts["Waiting for restart"].exists)
-        XCTAssertTrue(element(app, "homeRestartImpact").exists)
+        let restartImpact = app.staticTexts["homeRestartImpact"]
+        XCTAssertEqual(restartImpact.label, "Restart now: stops at least 2 working turns · 1 job keeps running")
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Some projects")).firstMatch.exists)
         attach(app, name: "home-happening-en")
 
