@@ -78,6 +78,7 @@ Host Broker ─────┐
 ## 界面主题
 
 - [DSH Workbench · 系统底包](themes/dsh-system/)，可在 Clowder AI「设置 → 主题」导入。
+- [Yuki's Nest](themes/yukis-nest/)，提供紧凑磨砂输入框、右侧工作台与项目资料索引入口，可在「设置 → 主题」导入。
 
 ## 皮肤 ≠ 身份
 
