@@ -699,7 +699,7 @@ final class AppModel {
         show()
         saveSettled()
         stores[id]?.conversation?.homePinned = pinned
-        toast = pinned ? String(localized: "已置顶") : String(localized: "已取消置顶")
+        toast = todo.t("homeConstellationCopy.peek.pinUpdatedToast", args: [.bool(pinned)])
         return true
     }
 
@@ -788,10 +788,10 @@ final class AppModel {
         show()
         saveSettled()
         if !needsOwner {
-            toast = String(localized: "已移到「猫说不用你做的」")
+            toast = todo.t("homeConstellationCopy.peek.notNeededToast")
         } else {
             // Back where its age puts it: a week on, the week-old list.
-            toast = home?.stale.contains { $0.id == id } == true ? String(localized: "已移回「放了一周以上」") : String(localized: "已移回在等你")
+            toast = todo.t(home?.stale.contains { $0.id == id } == true ? "mailboxV2Copy.staleGroupTitle" : "homeConstellationCopy.buckets.waiting")
         }
         return true
     }
@@ -805,7 +805,7 @@ final class AppModel {
         }
         guard done else { return }
         let cats = Set(items.compactMap { $0.cat?.name })
-        toast = cats.count == 1 ? String(localized: "先不看 · \(cats.first!) 3 天后再来提醒") : String(localized: "先不看 · 3 天后再来提醒")
+        toast = todo.t("homeConstellationCopy.peek.snoozedToast", args: [.string(cats.count == 1 ? (cats.first ?? "") : "")])
     }
 
     /// 忽略: the stale items leave home at once and the host closes them, waking no cat. Long lists
@@ -817,7 +817,7 @@ final class AppModel {
             return (answer.run, answer.version, answer.dismissed)
         }
         guard done else { return false }
-        toast = items.count == 1 ? String(localized: "已忽略") : String(localized: "\(items.count) 件已忽略")
+        toast = todo.t("mailboxV2Copy.actionDone.ignore")
         return true
     }
 

@@ -725,6 +725,8 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       const t = state.threads.find((x) => x.id === decodeURIComponent(single[1]!));
       if (!t) return json(res, 404, { error: 'Thread not found' });
       if (body.labels !== undefined) return json(res, 400, { error: 'fake: the gateway must not write a thread\'s whole label set' });
+      if (typeof body.homeExcluded === 'boolean') return json(res, 200, { id: t.id, homeExcluded: body.homeExcluded });
+      if (Object.hasOwn(body, 'homeName')) return json(res, 200, { ...t, homeName: body.homeName });
       const view = body.bubbleCli;
       const title = body.title;
       if (Object.keys(body).some((k) => k !== 'bubbleCli' && k !== 'labelByName' && k !== 'title') || (view === undefined && body.labelByName === undefined && title === undefined))
@@ -829,7 +831,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       executionReads++;
       return json(res, 200, { scope: 'all', executions: state.executions, waits: [] });
     }
-    if (path === '/api/config/thread-attention') return json(res, 200, { groups: state.groups, aliases: {}, open: {} });
+    if (req.method === 'GET' && path === '/api/config/thread-attention') return json(res, 200, { groups: state.groups, aliases: {}, open: {} });
     if (req.method === 'GET' && path === '/api/home/owner-times') {
       ownerTimesReads.push(url.search);
       if (!state.ownerTimes) return json(res, 404, { error: 'Not Found' });

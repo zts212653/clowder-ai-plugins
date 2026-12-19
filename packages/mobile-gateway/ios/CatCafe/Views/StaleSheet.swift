@@ -39,20 +39,20 @@ struct StaleSheet: View {
                 .padding(.bottom, 30)
             }
             .background(Palette.surface1)
-            .navigationTitle("放了一周以上")
+            .navigationTitle(app.todo.t("mailboxV2Copy.staleGroupTitle"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("完成") { dismiss() }.accessibilityIdentifier("staleDone")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("全部忽略") { confirmAll = true }
+                    Button(app.todo.t("mailboxV2Copy.ignoreAll")) { confirmAll = true }
                         .disabled(items.isEmpty)
                         .accessibilityIdentifier("staleDismissAll")
                 }
             }
             .confirmationDialog("这 \(items.count) 件都忽略？", isPresented: $confirmAll, titleVisibility: .visible) {
-                Button("全部忽略", role: .destructive) {
+                Button(app.todo.t("mailboxV2Copy.ignoreAll"), role: .destructive) {
                     let all = items
                     Task { await send(all, reason: nil) }
                 }
@@ -114,7 +114,7 @@ struct StaleSheet: View {
         HStack(spacing: 8) {
             if item.correctable {
                 // The status cat read it wrong: it moves to 「猫说不用你做的」, wakes no cat.
-                Button("不用我做") { Task { await notNeeded(item) } }
+                Button(app.todo.t("mailboxV2Copy.notForMe")) { Task { await notNeeded(item) } }
                     .font(.system(size: 12.5))
                     .foregroundStyle(Palette.faint)
                     .buttonStyle(.plain)
@@ -123,13 +123,13 @@ struct StaleSheet: View {
                     .accessibilityIdentifier("staleNotForMe-\(item.id)")
             }
             Spacer()
-            Button("忽略") {
+            Button(app.todo.t("mailboxV2Copy.ignore")) {
                 withAnimation(.easeOut(duration: 0.18)) { reasonFor = item.id }
                 reasonFocused = true
             }
             .buttonStyle(QuietPill())
             .accessibilityIdentifier("staleDismiss-\(item.id)")
-            Button("问问") { onAsk(item) }
+            Button(app.todo.t("mailboxV2Copy.reply")) { onAsk(item) }
                 .buttonStyle(PrimaryPill())
                 .accessibilityIdentifier("staleAsk-\(item.id)")
         }
@@ -148,10 +148,10 @@ struct StaleSheet: View {
                 .accessibilityIdentifier("staleReason-\(item.id)")
             HStack(spacing: 8) {
                 Spacer()
-                Button("取消") { withAnimation(.easeOut(duration: 0.18)) { reasonFor = nil } }
+                Button(app.todo.t("homeConstellationCopy.peek.ignoreCancel")) { withAnimation(.easeOut(duration: 0.18)) { reasonFor = nil } }
                     .buttonStyle(QuietPill())
                     .accessibilityIdentifier("staleReasonCancel-\(item.id)")
-                Button("忽略") {
+                Button(app.todo.t("mailboxV2Copy.ignore")) {
                     reasonFor = nil
                     Task { await send([item], reason: reasons[item.id]) }
                 }

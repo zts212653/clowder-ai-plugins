@@ -50,6 +50,8 @@ export class HomeDataSync {
   #state: ReadState | null = null;
   /** Bumped when the copy is changed here; a read that started before that is dropped (a fresh one follows). */
   #edits = 0;
+  #readSequence = 0;
+  #installedSequence = 0;
   /** The owner's last word in every thread the host scores (`#readOwnerTimes`): not yet, being read, taken in. */
   #ownerTimes: 'no' | 'reading' | 'done' = 'no';
 
@@ -63,9 +65,16 @@ export class HomeDataSync {
     this.#soon.trigger('home');
   }
 
+  /** Fence reads already in flight and publish a fresh ranking after the write receipt. */
+  settingsChanged(): void {
+    this.#edits++;
+    this.soon();
+  }
+
   /** Read the host's home data now; never throws. */
   async refresh(): Promise<void> {
     const edits = this.#edits;
+    const request = ++this.#readSequence;
     let data;
     try {
       data = await readConstellation(this.#o.upstream);
@@ -73,9 +82,10 @@ export class HomeDataSync {
       this.#note(failureState(error), error);
       return;
     }
+    if (edits !== this.#edits || request < this.#installedSequence) return;
     if (!data) return this.#note('unreadable');
     this.#note('ok');
-    if (edits !== this.#edits) return;
+    this.#installedSequence = request;
     this.#o.store.homeData = data;
     this.#o.changed();
     if (this.#ownerTimes === 'no') await this.#readOwnerTimes();

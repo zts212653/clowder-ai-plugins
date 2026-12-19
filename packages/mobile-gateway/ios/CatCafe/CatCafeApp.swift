@@ -133,11 +133,12 @@ struct RootView: View {
 
 /// v6 bottom 3-tab bar: 「首页 · 作品 · 总」.
 struct BottomTabBar: View {
+    @Environment(AppModel.self) private var app
     @Binding var selection: AppTab
 
     var body: some View {
         HStack(spacing: 6) {
-            tabButton(.home, title: "首页", id: "tabHome") { active in
+            tabButton(.home, title: app.todo.t("homeConstellationCopy.homeTab"), id: "tabHome") { active in
                 Image(systemName: active ? "house.fill" : "house")
                     .font(.system(size: 18, weight: .regular))
                     .foregroundStyle(active ? Palette.ink : Palette.faint)

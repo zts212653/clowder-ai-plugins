@@ -42,12 +42,12 @@ final class PhoneV6PR1UITests: XCTestCase {
         sleep(2)
         shot("v6-01-home")
 
-        // Verify 「先放着」 on shelved card dismisses the first stale item cleanly.
+        // Verify 「忽略」 on shelved card dismisses the first stale item cleanly.
         let seqBeforeLeave = mock.lastSeq()
         app.buttons["shelvedLeave"].tap()
         sleep(1)
         let dismissed = mock.requests(since: seqBeforeLeave).contains { $0.path == "/v1/stale/dismiss" }
-        XCTAssertTrue(dismissed, "先放着 dismisses the shelved item")
+        XCTAssertTrue(dismissed, "忽略 dismisses the shelved item")
         mock.call("POST", "dev/reset-home")
         must(element("shelvedCard"), 10)
 

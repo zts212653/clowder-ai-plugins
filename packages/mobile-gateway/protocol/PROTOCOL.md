@@ -528,3 +528,39 @@ All routes below are explicitly allowlisted (never a generic reverse proxy), req
 - **F128 Thread Proposals**: `GET /v1/proposals/:id`, `POST /v1/proposals/:id/approve`, `POST /v1/proposals/:id/reject`, `POST /v1/proposals/:id/request-revision`, `POST /v1/proposals/request-revision`.
 - **F139 Schedule Mutation Proposals**: `GET /v1/schedule-proposals/:id`, `POST /v1/schedule-proposals/:id/approve`, `POST /v1/schedule-proposals/:id/reject`.
 - **F221 Taste Proposals**: `GET /v1/taste-proposals/:id`, `GET /v1/taste-proposals/:id/decision-preview`, `POST /v1/taste-proposals/:id/approve`, `POST /v1/taste-proposals/:id/reject`.
+
+## Home settings and Happening now
+
+All paths below use the same paired-device Bearer authentication as `/v1/home`.
+The gateway uses the local owner session upstream, adds the host CSRF token and
+loopback Origin for writes, and returns the host status and body.
+
+- `PATCH /v1/conversations/:id/home` sends either `{"homeName":"…"}` (or `null`
+  to reset) or `{"homeExcluded":true}` to `PATCH /api/threads/:id`. Undo sends
+  `{"homeExcluded":false}`. The conversation title and pin are independent host
+  settings. The original `PUT /v1/conversations/:id/home` remains the pin action.
+- `PUT /v1/conversations/:id/home-face` sends `primaryCatId` (nullable) and an
+  optional `primaryAvatarRef` to `PUT /api/config/thread-attention`, with the
+  conversation ID from the path. `GET /v1/config/thread-attention` reads the
+  original preferences. After a write receipt, the gateway fences older Home
+  reads and fetches the new ranking.
+- `GET /v1/home/portraits/:catId` accepts only the optional `after` page offset
+  and uses the host's `canon-avatar?view=sidebar` list. A portrait image is at
+  `GET /v1/home/portraits/:catId/image?ref=…`, which uses the host cat avatar
+  route with the exact versioned portrait reference.
+- `GET /v1/home/happening-now` forwards `GET /api/home/happening-now` unchanged.
+  Contract `v: 1` carries the timestamp, original execution, schedule and
+  deployment sources with their coverage, and the groups produced by the shared
+  Workspace Home model. A host without the endpoint returns 404. A source with
+  failed or partial coverage is distinct from a verified empty source.
+- `GET /v1/home/holds/:taskId` reads the original hold status with its output
+  tail. `DELETE /v1/home/holds/:taskId` forwards the desktop's hold/job cancel
+  action and returns its receipt. A hold that already ended can return 404.
+- `POST /v1/conversations/:id/executions/:executionId/cancel` requires both
+  `catId` and `expectedInvocationId` and forwards them to the host's exact
+  live-execution cancellation route. The host's 202, conflict, and stop
+  persistence receipts remain visible to the app.
+- `GET /v1/conversations/:id/trajectory/:invocationId` resolves the canonical
+  session. `GET /v1/home/sessions/:sessionId/invocations/:invocationId` returns
+  that invocation's original transcript response. Both use the same
+  authorization and session/turn correspondence as the desktop history.

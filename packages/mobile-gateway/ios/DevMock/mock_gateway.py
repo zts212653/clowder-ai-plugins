@@ -82,6 +82,7 @@ Dev-only endpoints (no device key; for the UI test and for poking by hand):
   pairs again.
 """
 
+import home_activity_fixture as home_activity
 import argparse
 import base64
 import copy
@@ -333,6 +334,12 @@ class State:
     def __init__(self):
         self.lock = threading.Condition()
         self.home = load_fixture("home.json")
+        self.home_removed = set()
+        self.primary_cats = {}
+        self.primary_portraits = {}
+        self.home_activity_mode = "empty"
+        self.home_activity_started = now_ms()
+        self.home_activity_stopped = set()
         # The fixture's clock is fixed; move home's times to now so "5 小时" and "昨天" read as they would.
         self.time_shift = now_ms() - self.home["serverTime"]
         shift_times(self.home, self.time_shift)
@@ -782,6 +789,7 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
     def home_body(self):
         with self.lock:
             body = copy.deepcopy(self.home)
+            body["stars"] = [star for star in body["stars"] if star["id"] not in self.home_removed]
             body["run"] = self.run
             body["version"] = self.next_version()
         body["serverTime"] = now_ms()
@@ -2083,6 +2091,36 @@ class Handler(BaseHTTPRequestHandler):
             if delay:
                 time.sleep(delay / 1000)
             return self.send_json(200, body)
+        if parts[:2] == ["v1", "home"]:
+            if parts[2:] == ["happening-now"]:
+                with STATE.lock:
+                    result = home_activity.projection(now_ms(), STATE.home_activity_mode,
+                                                      STATE.home_activity_stopped, STATE.home_activity_started)
+                if result is None:
+                    return self.error(404, "not_found", "Home source unavailable")
+                return self.send_json(200, result)
+            if parts[2:] == ["holds", home_activity.JOB]:
+                return self.send_json(200, {
+                    "taskId": home_activity.JOB, "catId": home_activity.CAT,
+                    "access": {"lifecycleVisibility": "full"}, "lifecycle": {"mode": "wake_when"},
+                    "job": {"jobId": "example-output", "originTaskId": home_activity.JOB,
+                            "state": "running", "command": "example test",
+                            "createdAt": STATE.home_activity_started, "tail": "Example output"},
+                })
+            if len(parts) == 4 and parts[2] == "portraits":
+                return self.send_json(200, {"candidates": {"items": [{
+                    "record": {"name": "Example portrait.png", "indexedVersionRef": home_activity.PORTRAIT},
+                }]}})
+            if len(parts) == 5 and parts[2] == "portraits" and parts[4] == "image":
+                return self.avatar(parts[3])
+            if parts[2:] == ["sessions", "example-session", "invocations", home_activity.CHILD]:
+                subject = {"invocationId": home_activity.CHILD, "threadId": home_activity.THREAD,
+                           "sessionId": "example-session"}
+                return self.send_json(200, {"invocationId": home_activity.CHILD, "summary": subject,
+                                            "events": [{**subject, "event": {"type": "text", "text": "Example progress"}}]})
+        if parts == ["v1", "conversations", home_activity.THREAD, "trajectory", home_activity.CHILD]:
+            return self.send_json(200, {"threadId": home_activity.THREAD, "invocationId": home_activity.CHILD,
+                                        "sessionId": "example-session"})
         if parts == ["v1", "cats"]:
             return self.send_json(200, {"cats": MENTION_CATS})
         if parts == ["v1", "ui", "shell-copy"]:
@@ -2153,7 +2191,10 @@ class Handler(BaseHTTPRequestHandler):
                 total = len(STATE.todo_settled)
             return self.send_json(200, {"items": settled, "count": total, "manifest": manifest, "page": {"limit": limit, "nextCursor": "c1" if has_more else None, "hasMore": has_more}})
         if parts == ["v1", "config", "thread-attention"]:
-            return self.send_json(200, {"groups": copy.deepcopy(STATE.todo_attention_groups)})
+            with STATE.lock:
+                return self.send_json(200, {"groups": copy.deepcopy(STATE.todo_attention_groups),
+                                            "primaryCats": dict(STATE.primary_cats),
+                                            "primaryAvatarRefs": dict(STATE.primary_portraits)})
         if parts == ["v1", "cats", "metadata"]:
             return self.send_json(200, {"cats": copy.deepcopy(STATE.todo_cats_meta)})
         if len(parts) == 3 and parts[:2] == ["v1", "proposals"]:
@@ -2334,8 +2375,23 @@ class Handler(BaseHTTPRequestHandler):
                 return self.error(400, "code_invalid", "缺配对码")
             STATE.device_key = STATE.pair["deviceKey"]
             return self.send_json(200, STATE.pair)
+        if parts == ["dev", "home-activity"]:
+            mode = body.get("mode")
+            if mode not in ("ready", "partial", "empty", "older"):
+                return self.error(400, "bad_request", "Invalid fixture mode")
+            with STATE.lock:
+                STATE.home_activity_mode = mode
+                STATE.home_activity_stopped.clear()
+                STATE.home_activity_started = now_ms() - 60_000
+            return self.send_json(200, {"mode": mode})
         if not self.authorized():
             return
+        if parts == ["v1", "conversations", home_activity.THREAD, "executions", home_activity.LIVE, "cancel"]:
+            if body != {"catId": home_activity.CAT, "expectedInvocationId": home_activity.CHILD}:
+                return self.error(409, "different_execution", "Example execution changed")
+            with STATE.lock:
+                STATE.home_activity_stopped.add(home_activity.LIVE)
+            return self.send_json(200, {"ok": True, "cancelled": True})
         if parts == ["v1", "focus"]:
             if STATE.focus_fail_delay_ms is not None:
                 delay, STATE.focus_fail_delay_ms = STATE.focus_fail_delay_ms, None
@@ -2493,6 +2549,24 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"]:
             if parts[2] not in STATE.conversations:
                 return self.error(404, "conversation_not_found", "没有这条对话")
+            if parts[3] == "home-face":
+                cid = parts[2]
+                with STATE.lock:
+                    if body.get("primaryCatId") is None:
+                        STATE.primary_cats.pop(cid, None)
+                    else:
+                        STATE.primary_cats[cid] = body["primaryCatId"]
+                        chosen = next((cat for cat in MENTION_CATS if cat["id"] == body["primaryCatId"]), None)
+                        star = next((star for star in STATE.home["stars"] if star["id"] == cid), None)
+                        if chosen and star:
+                            star["cat"] = chosen
+                            star.setdefault("homeFields", {})["leadCatSource"] = "owner"
+                    if body.get("primaryAvatarRef") is None:
+                        STATE.primary_portraits.pop(cid, None)
+                    else:
+                        STATE.primary_portraits[cid] = body["primaryAvatarRef"]
+                    return self.send_json(200, {"primaryCats": dict(STATE.primary_cats),
+                                                "primaryAvatarRefs": dict(STATE.primary_portraits)})
             if parts[3] == "home":
                 return self.set_home(parts[2], body)
             if parts[3] == "general":
@@ -2513,11 +2587,42 @@ class Handler(BaseHTTPRequestHandler):
         STATE.log_request("PATCH", path, body)
         if not self.authorized():
             return
+        if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "home":
+            cid = parts[2]
+            with STATE.lock:
+                star = next((star for star in STATE.home["stars"] if star["id"] == cid), None)
+                if star is None:
+                    return self.error(404, "conversation_not_found", "Example conversation not found")
+                if "homeName" in body:
+                    star["name"] = body["homeName"] or star["title"]
+                    star.setdefault("homeFields", {})["nameSource"] = "home" if body["homeName"] else "title"
+                    receipt = {"id": cid, "homeName": body["homeName"], "title": star["title"]}
+                elif isinstance(body.get("homeExcluded"), bool):
+                    if body["homeExcluded"]:
+                        STATE.home_removed.add(cid)
+                    else:
+                        STATE.home_removed.discard(cid)
+                    receipt = {"id": cid, "homeExcluded": body["homeExcluded"]}
+                else:
+                    return self.error(400, "bad_request", "Invalid Home setting")
+                return self.send_json(200, receipt)
         if len(parts) == 3 and parts[:2] == ["v1", "conversations"]:
             return self.rename_conversation(parts[2], body)
         if len(parts) == 3 and parts[:2] == ["v1", "tasks"]:
             return self.rename_task(parts[2], body)
         self.error(404, "bad_request", "没有这个口")
+
+    def do_DELETE(self):
+        path = urlparse(self.path).path
+        parts = [unquote(p) for p in path.strip("/").split("/")]
+        STATE.log_request("DELETE", path, None)
+        if not self.authorized():
+            return
+        if parts[:3] == ["v1", "home", "holds"] and len(parts) == 4:
+            with STATE.lock:
+                STATE.home_activity_stopped.add(parts[3])
+            return self.send_json(200, {"ok": True})
+        return self.error(404, "not_found", "Example endpoint not found")
 
     # -- endpoints --------------------------------------------------------
 

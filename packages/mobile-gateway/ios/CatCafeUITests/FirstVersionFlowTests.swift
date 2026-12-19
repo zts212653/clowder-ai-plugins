@@ -855,7 +855,7 @@ final class FirstVersionFlowTests: XCTestCase {
         must(app.buttons["moreOpenQuiet"], 5)
         app.buttons["moreOpenQuiet"].tap()
         must(element("quiet-wait_demo_launch"), 5)
-        XCTAssertTrue(waitFor(element("quietReason-wait_demo_launch"), labelContaining: "你已改为不用你做"))
+        XCTAssertTrue(waitFor(element("quietReason-wait_demo_launch"), labelContaining: "已移到"))
         XCTAssertTrue(waitFor(element("quietReason-wait_demo_quiet_report"), labelContaining: "判断理由 · 只是告知样本跑完了"))
         shot("32j-quiet-list")
         mock.call("POST", "dev/verdict-fail")

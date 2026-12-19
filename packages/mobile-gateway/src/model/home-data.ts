@@ -58,6 +58,7 @@ export interface HomeStar {
   readonly name: string | null;
   /** The cat that spoke there last; null when the host does not know. */
   readonly leadCatId: string | null;
+  readonly homeFields?: HomeStarFields;
   /** When the owner last spoke there (the host's `ownerLastAt`). */
   readonly ownerLastAt: number | null;
   readonly lastActiveAt: number;
@@ -67,6 +68,15 @@ export interface HomeStar {
   /** The status cat's one line on where it stands (`writtenAt` is not shown). */
   readonly status: { readonly text: string; readonly asOf: number } | null;
   readonly kids: readonly HomeKid[];
+}
+
+/** Canonical per-row facts used by the Home menu and desktop row words. */
+export interface HomeStarFields {
+  readonly nameSource?: string;
+  readonly leadCatSource?: string;
+  readonly appearedCatIds?: readonly string[];
+  readonly lastOtherAt?: number;
+  readonly ownRunningCount?: number;
 }
 
 export interface HomeWaitingItem {
@@ -170,6 +180,14 @@ function starOf(v: unknown): HomeStar | null {
     unread: typeof v.unread === 'boolean' ? v.unread : null,
     name: textOrNull(v.name)?.trim() ?? null,
     leadCatId: textOrNull(v.leadCatId),
+    ...((typeof v.nameSource === 'string' || typeof v.leadCatSource === 'string' ||
+      Array.isArray(v.appearedCatIds) || isNumber(v.lastOtherAt) || isNumber(v.ownRunningCount)) ? { homeFields: {
+      ...(typeof v.nameSource === 'string' ? { nameSource: v.nameSource } : {}),
+      ...(typeof v.leadCatSource === 'string' ? { leadCatSource: v.leadCatSource } : {}),
+      ...(Array.isArray(v.appearedCatIds) ? { appearedCatIds: v.appearedCatIds.filter(isText) } : {}),
+      ...(isNumber(v.lastOtherAt) ? { lastOtherAt: v.lastOtherAt } : {}),
+      ...(isNumber(v.ownRunningCount) ? { ownRunningCount: v.ownRunningCount } : {}),
+    } } : {}),
     ownerLastAt: numberOrNull(v.ownerLastAt),
     lastActiveAt: v.lastActiveAt,
     waiting,

@@ -284,6 +284,7 @@ public struct HomeStar: Codable, Hashable, Sendable, Identifiable {
     public var lastActiveAt: EpochMs
     public var why: [HomeReason]
     public var kids: [StarKid]
+    public var homeFields: HomeStarFields?
 
     public var id: String { conversation.id }
     public var homePinned: Bool {
@@ -291,7 +292,7 @@ public struct HomeStar: Codable, Hashable, Sendable, Identifiable {
         set { conversation.homePinned = newValue }
     }
 
-    enum CodingKeys: String, CodingKey { case name, rank, folded, note, waiting, lastActiveAt, why, kids }
+    enum CodingKeys: String, CodingKey { case name, rank, folded, note, waiting, lastActiveAt, why, kids, homeFields }
 
     public init(conversation: Conversation, name: String, rank: Int, folded: Bool = false, note: Note? = nil, waiting: Waiting? = nil,
                 lastActiveAt: EpochMs, why: [HomeReason] = [], kids: [StarKid] = []) {
@@ -317,6 +318,7 @@ public struct HomeStar: Codable, Hashable, Sendable, Identifiable {
         lastActiveAt = try c.decodeIfPresent(EpochMs.self, forKey: .lastActiveAt) ?? 0
         why = try c.decodeIfPresent([HomeReason].self, forKey: .why) ?? []
         kids = try c.decodeIfPresent([StarKid].self, forKey: .kids) ?? []
+        homeFields = try c.decodeIfPresent(HomeStarFields.self, forKey: .homeFields)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -330,6 +332,7 @@ public struct HomeStar: Codable, Hashable, Sendable, Identifiable {
         try c.encode(lastActiveAt, forKey: .lastActiveAt)
         try c.encode(why, forKey: .why)
         try c.encode(kids, forKey: .kids)
+        try c.encodeIfPresent(homeFields, forKey: .homeFields)
     }
 }
 

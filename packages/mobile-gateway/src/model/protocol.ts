@@ -110,6 +110,7 @@ export interface StarKid {
 
 /** One of the host's ranked stars: the conversation plus where it stands on home. */
 export interface Star extends Conversation {
+  readonly homeFields?: import('./home-data.js').HomeStarFields;
   readonly name: string;
   readonly rank: number;
   /** Past the first HOME_ROWS and not `homePinned`. */

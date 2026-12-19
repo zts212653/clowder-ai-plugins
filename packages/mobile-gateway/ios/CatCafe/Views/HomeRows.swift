@@ -5,12 +5,20 @@ import SwiftUI
 /// title (bold when unread), running cat glyph, relative time, terracotta unread dot,
 /// and 2-line summary (with amber dot + 「等你」 when waiting).
 struct StarRow: View {
+    @Environment(AppModel.self) private var app
     let star: HomeStar
     let nowMs: EpochMs
     /// The first waiting line here, used when the status cat has not written a line yet.
     var waitingLine: String?
 
-    private var running: Bool { star.conversation.running > 0 || star.conversation.status.kind.isActive }
+    private var running: Bool {
+        if let count = star.homeFields?.ownRunningCount { return count > 0 }
+        return star.conversation.running > 0 || star.conversation.status.kind.isActive
+    }
+    private var activityAt: EpochMs {
+        if !star.folded, let lastOther = star.homeFields?.lastOtherAt, lastOther > 0 { return lastOther }
+        return star.lastActiveAt
+    }
     private var unread: Bool { star.conversation.unread > 0 }
 
     var body: some View {
@@ -22,10 +30,10 @@ struct StarRow: View {
                         Image(systemName: "pin.fill")
                             .font(.system(size: 11))
                             .foregroundStyle(Palette.muted)
-                            .accessibilityLabel("已置顶")
+                            .accessibilityLabel(app.todo.t("homeConstellationCopy.pinned"))
                     }
                     Text(star.name)
-                        .font(.system(size: 15, weight: (unread || star.waiting != nil) ? .bold : .medium))
+                        .font(.system(size: 15, weight: (star.waiting != nil || star.conversation.status.kind == .error) ? .bold : .medium))
                         .foregroundStyle(Palette.ink)
                         .lineLimit(1)
                     Spacer(minLength: 4)
@@ -33,9 +41,9 @@ struct StarRow: View {
                         Text("ᓚᘏᗢ")
                             .font(.system(size: 13))
                             .foregroundStyle(Palette.info)
-                            .accessibilityLabel("有猫在干活")
+                            .accessibilityLabel(app.todo.t("threadSignalsCopy.working"))
                     }
-                    Text(TimeText.ago(star.lastActiveAt, nowMs: nowMs))
+                    Text(HomeWords.activityTime(activityAt, now: nowMs, copy: app.todo))
                         .font(.system(size: 13))
                         .foregroundStyle(Palette.faint)
                         .monospacedDigit()
@@ -44,7 +52,7 @@ struct StarRow: View {
                         Circle()
                             .fill(Palette.primary)
                             .frame(width: 8, height: 8)
-                            .accessibilityLabel("有未读消息")
+                            .accessibilityLabel(app.todo.t("threadSignalsCopy.unreadBadge"))
                     }
                 }
                 line
@@ -64,7 +72,7 @@ struct StarRow: View {
         let rest = star.note?.text ?? (star.waiting != nil ? waitingLine.map(MarkdownBlock.plainLine) : nil)
         if star.waiting != nil {
             return Text("● ").foregroundColor(Palette.waitingDot)
-                + Text("等你").foregroundColor(Palette.waitingLabel).fontWeight(.medium)
+                + Text(app.todo.t("homeConstellationCopy.needsYou")).foregroundColor(Palette.waitingLabel).fontWeight(.medium)
                 + Text(rest.map { " · \($0)" } ?? "").foregroundColor(Palette.muted)
         }
         if let rest { return Text(rest).foregroundColor(Palette.muted) }
@@ -76,8 +84,8 @@ struct StarRow: View {
 
 /// Card 1 on v6 home: cats currently waiting on the owner (`home.waiting`).
 struct WaitingCard: View {
+    @Environment(AppModel.self) private var app
     let items: [WaitingItem]
-    let cats: Int
     let nowMs: EpochMs
     @Binding var expanded: Bool
     var onPick: (WaitingItem) -> Void
@@ -88,11 +96,11 @@ struct WaitingCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
-                Text("\(cats) 只猫在等你")
+                Text(app.todo.t("homeConstellationCopy.buckets.waiting"))
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Palette.ink)
                 Spacer()
-                Button("全部先不看", action: onSnoozeAll)
+                Button(app.todo.mobileText("mobile.home.snoozeWaitingPreview"), action: onSnoozeAll)
                     .font(.system(size: 12.5))
                     .foregroundStyle(Palette.faint)
                     .buttonStyle(.plain)
@@ -105,7 +113,7 @@ struct WaitingCard: View {
                 Button { onPick(item) } label: { row(item) }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("waiting-\(item.id)")
-                    .accessibilityHint("偷看原话")
+                    .accessibilityHint(app.todo.t("homeConstellationCopy.peekAction"))
             }
 
             if items.count > Self.folded {
@@ -145,7 +153,7 @@ struct WaitingCard: View {
                 .foregroundStyle(Palette.body)
                 .lineLimit(1)
             Spacer(minLength: 4)
-            Text(TimeText.ago(item.at, nowMs: nowMs))
+            Text(HomeWords.activityTime(item.at, now: nowMs, copy: app.todo))
                 .font(.system(size: 12.5))
                 .foregroundStyle(Palette.faint)
                 .lineLimit(1)
@@ -157,8 +165,9 @@ struct WaitingCard: View {
 }
 
 /// Card 2 on v6 home: warm amber card for shelved items (`home.stale`).
-/// 「接着聊」 opens the conversation quoting the item; 「先放着」 dismisses it cleanly.
+/// Reply opens the original conversation with a quote. Ignore ends the reminder.
 struct ShelvedCard: View {
+    @Environment(AppModel.self) private var app
     let item: WaitingItem
     let totalCount: Int
     var onResume: () -> Void
@@ -168,7 +177,7 @@ struct ShelvedCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
-                Text("上回说过、后来搁下的")
+                Text(app.todo.t("mailboxV2Copy.staleGroupTitle"))
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Palette.ink)
                 Spacer()
@@ -177,7 +186,7 @@ struct ShelvedCard: View {
                         onOpenAll()
                     } label: {
                         HStack(spacing: 2) {
-                            Text("还有 \(totalCount - 1) 件")
+                            Text(app.todo.t("mailboxV2Copy.staleCount", args: [.number(Double(totalCount - 1))]))
                             Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
                         }
                         .font(.system(size: 12.5))
@@ -196,7 +205,7 @@ struct ShelvedCard: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 8) {
-                Button("接着聊", action: onResume)
+                Button(app.todo.t("mailboxV2Copy.reply"), action: onResume)
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14)
@@ -205,7 +214,7 @@ struct ShelvedCard: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("shelvedResume")
 
-                Button("先放着", action: onLeave)
+                Button(app.todo.t("mailboxV2Copy.ignore"), action: onLeave)
                     .font(.system(size: 14))
                     .foregroundStyle(Palette.ink)
                     .padding(.horizontal, 14)
