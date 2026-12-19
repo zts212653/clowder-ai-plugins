@@ -38,10 +38,18 @@ final class PhoneHomeParityUITests: XCTestCase {
         app.buttons["Collapse"].tap()
         let beforeStop = mock.lastSeq()
         app.buttons["homeActivityStop-example-live"].tap()
-        app.buttons["homeConfirmStop"].tap()
+        let stopSheet = app.sheets["Stop this execution by example-cat?"]
+        XCTAssertTrue(stopSheet.waitForExistence(timeout: 5))
+        // The system confirmation sheet exposes the same action as two nested AX buttons.
+        let confirmStop = stopSheet.buttons.matching(identifier: "homeConfirmStop").firstMatch
+        XCTAssertEqual(confirmStop.label, "Stop")
+        XCTAssertTrue(confirmStop.isHittable)
+        confirmStop.tap()
         XCTAssertTrue(waitForDisappearance(detail))
-        let stop = mock.requests(since: beforeStop).first { $0.path.hasSuffix("/executions/example-live/cancel") }
-        XCTAssertEqual(stop?.body?["expectedInvocationId"] as? String, "example-child")
+        let stops = mock.requests(since: beforeStop).filter { $0.path.hasSuffix("/executions/example-live/cancel") }
+        XCTAssertEqual(stops.map(\.method), ["POST"])
+        XCTAssertEqual(stops.first?.body?["catId"] as? String, "example-cat")
+        XCTAssertEqual(stops.first?.body?["expectedInvocationId"] as? String, "example-child")
 
         let rowId = "thread_demo_launch_check"
         let homeAction = app.buttons["homeActions-\(rowId)"]
