@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -8,7 +8,7 @@ import { printEnvironment } from '../src/print-profile.mjs';
 import plugin from '../src/adapter.mjs';
 
 test('claude-sdk detection declares a literal claude --version path probe', () => {
-  const plan = declaration.adapters.find(({ id }) => id === 'claude-sdk')
+  const plan = declaration.adapters.find(({ id }) => id === 'claude-code')
     .launchPlan.find(({ id }) => id === 'sdk-detect');
   assert.deepEqual(plan, {
     id: 'sdk-detect',
@@ -18,6 +18,24 @@ test('claude-sdk detection declares a literal claude --version path probe', () =
     cwd: 'privateHome',
     transport: 'stdio',
   });
+});
+
+test('the single Claude Code declaration keeps local and old official SDK aliases aligned', async () => {
+  const [adapter] = declaration.adapters;
+  const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  const manifest = await readFile(new URL('../plugin.yaml', import.meta.url), 'utf8');
+  const pluginId = /^pluginId:\s*(\S+)$/m.exec(manifest)?.[1];
+  const local = 'plugin:local.agent-claude-code-sdk-candidate/claude-sdk';
+  const official = 'plugin:official.agent-claude-code/claude-sdk';
+  assert.equal(pluginId, 'official.agent-claude-code');
+  assert.equal(adapter.id, 'claude-code');
+  assert.deepEqual(adapter.carriers, ['sdk', 'cli']);
+  assert.deepEqual(adapter.legacyRefs, [local, official]);
+  assert.equal(new Set(adapter.legacyRefs).size, 2);
+  assert.equal(adapter.legacyRefs[0], local, 'the local candidate alias stays first');
+  assert.ok(!adapter.legacyRefs.includes(`plugin:${pluginId}/${adapter.id}`), 'the canonical contribution ref is not an alias');
+  assert.ok(official.startsWith(`plugin:${pluginId}/`), 'the old official alias resolves within the same plugin');
+  assert.ok(pkg.files.includes('agent-adapter-v2.json'), 'the production declaration is included in the package');
 });
 
 test('Claude discovers a local gateway without launching auth or returning its secrets', async (t) => {

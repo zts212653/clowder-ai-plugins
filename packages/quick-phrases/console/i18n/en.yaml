@@ -3,9 +3,11 @@ loading: Loading quick phrases…
 error: Could not load quick phrases
 search: Search phrases
 empty: No quick phrases yet
+edit: Edit this phrase
 remove: Remove this phrase
 prev: Previous page
 next: Next page
 page: "{0} / {1}"
 add: Add a phrase
+save: Save
 saveDraft: Save current input

@@ -5,8 +5,21 @@ const messages = {
   preview_file_damaged: '文件可能损坏或不完整，请用默认应用检查。',
   preview_format_unsupported: '此文件格式暂不支持预览，请用默认应用打开。',
   preview_limit_exceeded: '文件内容超出预览限制，请用默认应用打开。',
+  preview_component_unavailable: '预览组件未能加载，请重试或更新插件。',
   preview_failed: '无法加载预览，请用默认应用打开。',
 } as const;
+
+/**
+ * A dynamic chunk that never arrived is a packaging/transport failure, not a
+ * damaged document: the Host must be able to tell the user to retry or update.
+ */
+const MODULE_LOAD_FAILURE = /(?:failed to fetch dynamically imported module|error loading dynamically imported module|importing a module script failed|failed to load module script)/iu;
+
+export function isPreviewModuleLoadError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === 'ChunkLoadError') return true;
+  return MODULE_LOAD_FAILURE.test(error.message);
+}
 
 export class PreviewRenderError extends Error {
   constructor(readonly code: keyof typeof messages, options?: ErrorOptions) {
@@ -16,6 +29,9 @@ export class PreviewRenderError extends Error {
 
 export function previewRenderError(error: unknown): PreviewRenderError {
   if (error instanceof PreviewRenderError) return error;
+  if (isPreviewModuleLoadError(error)) {
+    return new PreviewRenderError('preview_component_unavailable', { cause: error });
+  }
   if (error instanceof Error) {
     if (error.name === 'PasswordException') return new PreviewRenderError('preview_password_required', { cause: error });
     if (error.message === 'Image exceeded maximum allowed size and was removed.') {

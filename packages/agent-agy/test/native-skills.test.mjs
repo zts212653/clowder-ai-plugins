@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { materializeAgyNativeSkills } from '../src/native-cli/agy-native-skills.ts';
+import { removeNativeLink } from '../src/native-cli/path-links.ts';
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'native-skills-'));
@@ -48,7 +49,7 @@ test('Native sees canonical project and opted-in user skills; project wins and l
   const project = f.skill(f.workspace, 'shared', 'project');
   f.skill(f.userHome, 'global-only', 'global');
   f.materialize();
-  assert.equal(realpathSync(f.mounted('shared')), realpathSync(project));
+  assert.equal(realpathSync.native(f.mounted('shared')), realpathSync.native(project));
   assert.equal(readFileSync(join(f.mounted('global-only'), 'SKILL.md'), 'utf8'), 'global');
   f.materialize(false);
   assert.equal(existsSync(f.mounted('shared')), false);
@@ -60,10 +61,10 @@ test('Native refuses modified profile skill links and preserves unrelated user f
   const f = fixture(t);
   f.skill(f.workspace, 'example', 'canonical');
   f.materialize();
-  rmSync(f.mounted('example'));
+  removeNativeLink(f.mounted('example'));
   symlinkSync(f.root, f.mounted('example'), process.platform === 'win32' ? 'junction' : 'dir');
   assert.throws(() => f.materialize(), /changed outside|conflict|unexpected/i);
-  assert.equal(realpathSync(f.mounted('example')), realpathSync(f.root));
+  assert.equal(realpathSync.native(f.mounted('example')), realpathSync.native(f.root));
 });
 
 test('an API crash while publishing skills can be recovered without operator file repair', async (t) => {

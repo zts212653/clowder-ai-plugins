@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { buildAgyNativePolicy } from './agy-native-policy.ts';
+import { canonicalNativePath, isNativeLink, sameNativePath } from './path-links.ts';
 
 export interface AgyNativeSettingsInput {
   readonly profileHome: string;
@@ -28,7 +29,7 @@ const FORBIDDEN_OVERRIDE_KEYS = new Set([
 
 function requireSafeDirectory(path: string): void {
   const stat = lstatSync(path);
-  if (stat.isSymbolicLink()) throw new Error(`AGY native profile path must not be a symlink: ${path}`);
+  if (isNativeLink(path, stat)) throw new Error(`AGY native profile path must not be a symlink: ${path}`);
   if (!stat.isDirectory()) throw new Error(`AGY native profile path must be a directory: ${path}`);
 }
 
@@ -40,7 +41,7 @@ function readExistingSettings(path: string): Record<string, unknown> {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
     throw error;
   }
-  if (stat.isSymbolicLink()) throw new Error('AGY native settings file must not be a symlink');
+  if (isNativeLink(path, stat)) throw new Error('AGY native settings file must not be a symlink');
   if (!stat.isFile()) throw new Error('AGY native settings path must be a file');
   const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'));
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -53,8 +54,10 @@ function readExistingSettings(path: string): Record<string, unknown> {
 export function materializeAgyNativeSettings(input: AgyNativeSettingsInput): string {
   const suppliedHome = resolve(input.profileHome);
   requireSafeDirectory(suppliedHome);
-  const home = realpathSync(suppliedHome);
-  if (home === realpathSync(input.hostHome)) throw new Error('AGY native settings require an isolated HOME');
+  const home = canonicalNativePath(suppliedHome);
+  if (sameNativePath(home, canonicalNativePath(input.hostHome))) {
+    throw new Error('AGY native settings require an isolated HOME');
+  }
   if (!/^[A-Za-z0-9._-]+$/.test(input.model)) throw new Error('Invalid AGY native model selector');
   const gemini = join(home, '.gemini');
   const settingsDir = join(gemini, 'antigravity-cli');

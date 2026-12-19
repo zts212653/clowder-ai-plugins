@@ -1,6 +1,7 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AGY_NATIVE_READ_TOOLS, AGY_NATIVE_TOOLS } from './agy-native-tools.ts';
+import { canonicalNativePath, isNativeLink } from './path-links.ts';
 
 export type AgyNativePermissionMode = 'request-review' | 'always-proceed';
 
@@ -13,7 +14,7 @@ export function buildAgyNativePolicy(input: {
   allowWorkspaceWrites?: boolean;
   interactiveApproval?: boolean;
 }) {
-  const root = realpathSync(input.workspaceRoot);
+  const root = canonicalNativePath(input.workspaceRoot);
   if (!lstatSync(root).isDirectory()) throw new Error('AGY workspace root must be a directory');
   const member = input.pluginServerName !== undefined;
   const autoApprove = input.autoApprove === true && !input.readOnly && !member;
@@ -73,11 +74,7 @@ function resolvePhysicalInsideRoot(root: string, relEntry: string): boolean {
     parent = dirname(parent);
   }
   try {
-    if (lstatSync(parent).isSymbolicLink()) {
-      const target = realpathSync(parent);
-      if (!withinRoot(root, target)) return false;
-    }
-    const physical = join(realpathSync(parent), ...suffix);
+    const physical = join(canonicalNativePath(parent), ...suffix);
     return withinRoot(root, physical);
   } catch {
     return false;
@@ -87,7 +84,7 @@ function resolvePhysicalInsideRoot(root: string, relEntry: string): boolean {
 function isSafeWorkspaceSkillsJson(root: string, filePath: string): boolean {
   try {
     const stat = lstatSync(filePath);
-    if (stat.isSymbolicLink() || !stat.isFile() || stat.size > 256 * 1024) return false;
+    if (isNativeLink(filePath, stat) || !stat.isFile() || stat.size > 256 * 1024) return false;
     const raw = readFileSync(filePath, 'utf8').trim();
     if (!raw) return true;
     const parsed = JSON.parse(raw) as unknown;
@@ -119,7 +116,7 @@ function appendNestedPluginManifestPaths(
   for (const matchDir of children.filter((c) => c.toLowerCase() === nestedDirName)) {
     const dirPath = join(pluginDir, matchDir);
     const dirStat = lstatSync(dirPath, { throwIfNoEntry: false });
-    if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) return false;
+    if (!dirStat || isNativeLink(dirPath, dirStat) || !dirStat.isDirectory()) return false;
     for (const nestedManifest of readdirSync(dirPath).filter((c) => c.toLowerCase() === 'plugin.json')) {
       paths.push(join(dirPath, nestedManifest));
     }
@@ -144,7 +141,7 @@ function readPluginManifestDisabled(pluginDir: string, children: readonly string
   const disabledFlags: boolean[] = [];
   for (const manifestPath of candidatePaths) {
     const mStat = lstatSync(manifestPath, { throwIfNoEntry: false });
-    if (!mStat || mStat.isSymbolicLink() || !mStat.isFile() || mStat.size > 256 * 1024) return null;
+    if (!mStat || isNativeLink(manifestPath, mStat) || !mStat.isFile() || mStat.size > 256 * 1024) return null;
     const parsed = JSON.parse(readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/, '')) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
     disabledFlags.push((parsed as Record<string, unknown>).disabled === true);
@@ -157,14 +154,14 @@ function readPluginManifestDisabled(pluginDir: string, children: readonly string
 function isSafeWorkspacePluginDir(pluginDir: string, allowExecutable: boolean): boolean {
   try {
     const stat = lstatSync(pluginDir);
-    if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
+    if (isNativeLink(pluginDir, stat) || !stat.isDirectory()) return false;
     const children = readdirSync(pluginDir);
     const manifestState = readPluginManifestDisabled(pluginDir, children);
     if (manifestState === null) return false;
     const disabled = manifestState === true;
     for (const child of children) {
       const cPath = join(pluginDir, child);
-      if (lstatSync(cPath).isSymbolicLink()) return false;
+      if (isNativeLink(cPath)) return false;
       const cLower = child.toLowerCase();
       if (
         (cLower === 'hooks.json' || cLower === 'mcp_config.json' || cLower === 'bin') &&
@@ -185,14 +182,14 @@ export function preflightAgyNativeWorkspace(
   workspaceRoot: string,
   options?: { readonly hostAgentName?: string; readonly allowWorkspaceExecutableConfig?: boolean },
 ): AgyNativeWorkspacePreflight {
-  const root = realpathSync(workspaceRoot);
+  const root = canonicalNativePath(workspaceRoot);
   const entries = readdirSync(root);
   const hostAgentLower = options?.hostAgentName?.toLowerCase();
   const allowExecutable = options?.allowWorkspaceExecutableConfig === true;
   for (const entry of entries.filter((name) => name.toLowerCase() === '.agents')) {
     const agentsDir = join(root, entry);
     const dirStat = lstatSync(agentsDir);
-    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+    if (isNativeLink(agentsDir, dirStat) || !dirStat.isDirectory()) {
       return { ok: false, reason: 'workspace_executable_customization', path: agentsDir };
     }
     for (const child of readdirSync(agentsDir)) {
@@ -206,7 +203,7 @@ export function preflightAgyNativeWorkspace(
       }
       if (
         ['hooks.json', 'mcp_config.json', 'plugins.json', 'agents', 'plugins', 'skills.json'].includes(lower) &&
-        childStat.isSymbolicLink()
+        isNativeLink(childPath, childStat)
       ) {
         return { ok: false, reason: 'workspace_executable_customization', path: childPath };
       }
@@ -227,7 +224,7 @@ export function preflightAgyNativeWorkspace(
         }
         for (const sub of subAgents) {
           const subPath = join(childPath, sub);
-          if (lstatSync(subPath).isSymbolicLink() || sub.toLowerCase() === hostAgentLower) {
+          if (isNativeLink(subPath) || sub.toLowerCase() === hostAgentLower) {
             return { ok: false, reason: 'workspace_executable_customization', path: subPath };
           }
         }
@@ -291,7 +288,7 @@ export function discoverAdmittedWorkspaceCustomizations(
   readonly pluginEntries: string[];
   readonly customizationEntries: string[];
 } {
-  const root = realpathSync(workspaceRoot);
+  const root = canonicalNativePath(workspaceRoot);
   const allowExecutable = options?.allowWorkspaceExecutableConfig === true;
   const hookFiles: string[] = [];
   const pluginEntries: string[] = [];
@@ -300,20 +297,20 @@ export function discoverAdmittedWorkspaceCustomizations(
     if (entry.toLowerCase() !== '.agents') continue;
     const agentsDir = join(root, entry);
     const dirStat = lstatSync(agentsDir, { throwIfNoEntry: false });
-    if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) continue;
+    if (!dirStat || isNativeLink(agentsDir, dirStat) || !dirStat.isDirectory()) continue;
     for (const child of readdirSync(agentsDir).sort()) {
       const childPath = join(agentsDir, child);
       const lower = child.toLowerCase();
       const childStat = lstatSync(childPath, { throwIfNoEntry: false });
-      if (!childStat || childStat.isSymbolicLink()) continue;
+      if (!childStat || isNativeLink(childPath, childStat)) continue;
       if (lower === 'hooks.json' && allowExecutable && childStat.isFile()) {
-        const resolved = realpathSync(childPath);
+        const resolved = canonicalNativePath(childPath);
         if (withinRoot(root, resolved)) {
           hookFiles.push(resolved);
           customizationEntries.push(resolved);
         }
       } else if ((lower === 'mcp_config.json' || lower === 'plugins.json') && allowExecutable && childStat.isFile()) {
-        const resolved = realpathSync(childPath);
+        const resolved = canonicalNativePath(childPath);
         if (withinRoot(root, resolved)) {
           if (lower === 'plugins.json') pluginEntries.push(resolved);
           customizationEntries.push(resolved);
@@ -322,7 +319,7 @@ export function discoverAdmittedWorkspaceCustomizations(
         for (const pluginName of readdirSync(childPath).sort()) {
           const pluginPath = join(childPath, pluginName);
           if (!isSafeWorkspacePluginDir(pluginPath, allowExecutable) || isDisabledPluginDir(pluginPath)) continue;
-          const resolved = realpathSync(pluginPath);
+          const resolved = canonicalNativePath(pluginPath);
           if (withinRoot(root, resolved)) {
             pluginEntries.push(resolved);
             customizationEntries.push(resolved);
@@ -332,8 +329,8 @@ export function discoverAdmittedWorkspaceCustomizations(
         for (const sub of readdirSync(childPath).sort()) {
           const subPath = join(childPath, sub);
           const subStat = lstatSync(subPath, { throwIfNoEntry: false });
-          if (!subStat || subStat.isSymbolicLink()) continue;
-          const resolved = realpathSync(subPath);
+          if (!subStat || isNativeLink(subPath, subStat)) continue;
+          const resolved = canonicalNativePath(subPath);
           if (withinRoot(root, resolved)) customizationEntries.push(resolved);
         }
       } else if (
@@ -342,7 +339,7 @@ export function discoverAdmittedWorkspaceCustomizations(
         isSafeWorkspaceSkillsJson(root, childPath) &&
         isNonEmptyWorkspaceSkillsJson(childPath)
       ) {
-        const resolved = realpathSync(childPath);
+        const resolved = canonicalNativePath(childPath);
         if (withinRoot(root, resolved)) customizationEntries.push(resolved);
       }
     }

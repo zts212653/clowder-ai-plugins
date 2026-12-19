@@ -2,11 +2,12 @@ import { lstatSync, mkdirSync, symlinkSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { canonicalWin32Path, hardenWin32PrivateDirectoryAcl } from './native-file-security.ts';
 import { prepareAgyAccountDataView } from './agy-account-data-view.ts';
+import { isNativeLink } from './path-links.ts';
 
 function directory(path: string, hardenWin32 = false): void {
   const entry = lstatSync(path, { throwIfNoEntry: false });
   if (entry) {
-    if (!entry.isDirectory() || entry.isSymbolicLink()) {
+    if (!entry.isDirectory() || isNativeLink(path, entry)) {
       throw new Error(`Native run directory must not redirect: ${path}`);
     }
     return;

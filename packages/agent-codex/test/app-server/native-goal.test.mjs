@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import plugin from '../../src/index.mjs';
 
-const goal = plugin.create().start().actions['codex-app-server.goal'];
+const actions = plugin.create().start().actions;
+const goal = (input, context) => actions['codex.goal']({ ...input, carrier: 'app_server' }, context);
 const sessionId = 'native-thread-1';
 const signal = new AbortController().signal;
 const reply = {

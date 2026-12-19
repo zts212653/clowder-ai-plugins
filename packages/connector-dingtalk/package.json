@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/connector-dingtalk",
-  "version": "0.1.0-alpha.8",
+  "version": "0.1.0-alpha.9",
   "description": "DingTalk enterprise messaging connector for Clowder AI hosts",
   "license": "MIT",
   "type": "module",
@@ -29,7 +29,7 @@
     "typecheck": "tsc -p tsconfig.build.json --noEmit && tsc -p tsconfig.test.json",
     "test": "node --import tsx --test src/**/*.test.ts",
     "lint": "tsc -p tsconfig.build.json --noEmit && tsc -p tsconfig.test.json",
-    "clean": "rm -rf dist",
+    "clean": "node ../../scripts/clean-path.mjs dist",
     "prepack": "pnpm build"
   },
   "dependencies": {

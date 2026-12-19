@@ -528,25 +528,25 @@ test('packed public packages install and import in a fresh npm consumer', async 
     assert.deepEqual(companionPackage.bin, {
       'clowder-personal-chrome-host': 'native-host/native-host-cli.mjs',
     });
-    assert.equal(videoPackage.version, '0.1.0-alpha.4');
+    assert.equal(videoPackage.version, '0.1.0-alpha.5');
     assert.equal(xiangqiPackage.version, '0.1.0-alpha.3');
     assert.deepEqual(videoPackage.bin, {
       'clowder-video-analysis-mcp': './dist/mcp-entrypoint.js',
     });
-    assert.equal(videoGenerationPackage.version, '0.1.0-alpha.3');
+    assert.equal(videoGenerationPackage.version, '0.1.0-alpha.4');
     assert.deepEqual(videoGenerationPackage.bin, {
       'clowder-video-generation-mcp': './dist/mcp-entrypoint.js',
     });
-    assert.equal(weixinMpPackage.version, '0.1.0-alpha.7');
+    assert.equal(weixinMpPackage.version, '0.1.0-alpha.8');
     assert.equal(weixinMpPackage.dependencies['@clowder-ai/plugin-sdk'],
       JSON.parse(await readFile(join(repoRoot, 'packages/weixin-mp/package.json'), 'utf8')).dependencies['@clowder-ai/plugin-sdk']);
     assert.doesNotMatch(JSON.stringify(weixinMpPackage), /"workspace:/u);
-    assert.equal(wechatReaderPackage.version, '0.1.0-alpha.7');
+    assert.equal(wechatReaderPackage.version, '0.1.0-alpha.8');
     assert.equal(wechatReaderPackage.dependencies['@clowder-ai/plugin-sdk'],
       JSON.parse(await readFile(join(repoRoot, 'packages/wechat-visible-reader/package.json'), 'utf8')).dependencies['@clowder-ai/plugin-sdk']);
     assert.doesNotMatch(JSON.stringify(wechatReaderPackage), /"workspace:/u);
     assert.deepEqual(wechatReaderPackage.os, ['darwin']);
-    assert.equal(enterprisePackage.version, '0.1.0-alpha.5');
+    assert.equal(enterprisePackage.version, '0.1.0-alpha.6');
     assert.equal(enterprisePackage.dependencies['@clowder-ai/plugin-sdk'],
       JSON.parse(await readFile(join(repoRoot, 'packages/enterprise-workflow/package.json'), 'utf8')).dependencies['@clowder-ai/plugin-sdk']);
     assert.doesNotMatch(JSON.stringify(enterprisePackage), /"workspace:/u);

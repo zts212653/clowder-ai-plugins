@@ -77,8 +77,9 @@ test('the activated adapter uses the locked SDK through the approved process and
     models: [{ value: 'opus', label: 'Opus', description: 'Protocol fixture', resolvedModel: 'claude-opus-4-6',
       efforts: ['low', 'medium', 'high', 'max'].map((value) => ({ value, label: value })) }],
     defaultModel: 'env-model', defaultModelLabel: 'env-model', defaultModelSource: 'tool_config',
-    defaultEffort: 'max', defaultEffortSource: 'tool_config', selectedModel: 'env-model',
-    selectedEffort: 'max', selectedEffortSource: 'tool_config',
+    defaultEffort: 'max', defaultEffortLabel: 'max', defaultEffortSource: 'tool_config',
+    selectedModel: 'env-model', selectedEffort: 'max', selectedEffortLabel: 'max',
+    selectedEffortSource: 'tool_config',
   });
   assert.ok(!JSON.stringify(response).includes('never-forward'));
 });

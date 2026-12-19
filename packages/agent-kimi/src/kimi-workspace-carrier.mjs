@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { kimiSessionTurnLedgerPath } from './kimi-native-turn-ledger.ts';
 import { kimiWorkspaceWriter, kimiWorkspaceWriterId, openKimiWorkspaceMcp } from './kimi-workspace-mcp.ts';
@@ -13,15 +13,39 @@ function sha(value) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
+function sameNativePath(left, right) {
+  return relative(resolve(left), resolve(right)) === '';
+}
+
+function canonicalNativePath(path) {
+  return (realpathSync.native ?? realpathSync)(path);
+}
+
+function isUncPath(path) {
+  return process.platform === 'win32' && /^(?:\\\\|\/\/)/.test(path);
+}
+
 function physicalDirectory(path) {
+  if (typeof path !== 'string' || !isAbsolute(path)) return false;
   const entry = lstatSync(path, { throwIfNoEntry: false });
-  return entry?.isDirectory() && !entry.isSymbolicLink() && realpathSync(path) === path;
+  if (!entry?.isDirectory() || entry.isSymbolicLink()) return false;
+  try {
+    return sameNativePath(canonicalNativePath(path), path);
+  } catch {
+    return false;
+  }
 }
 
 function readFile(path) {
   const entry = lstatSync(path, { throwIfNoEntry: false });
   if (!entry) return;
-  if (!entry.isFile() || entry.isSymbolicLink() || entry.nlink !== 1 || realpathSync(path) !== path)
+  let physical = false;
+  try {
+    physical = sameNativePath(canonicalNativePath(path), path);
+  } catch {
+    physical = false;
+  }
+  if (!entry.isFile() || entry.isSymbolicLink() || entry.nlink !== 1 || !physical)
     throw new Error('Kimi saved workspace binding is unsafe');
   return readFileSync(path, 'utf8');
 }
@@ -98,21 +122,49 @@ export function inspectKimiWorkspace(input, setup) {
 
 export async function writeKimiWorkspaceFile({ path, content }, { workspace, signal, approve, effectGuard }) {
   signal.throwIfAborted();
-  if (path.split(/[\\/]/).some((part) =>
+  if (typeof path !== 'string' || typeof content !== 'string' || path.split(/[\\/]/).some((part) =>
     !part || part.startsWith('.') || /[<>:"|?*\u0000-\u001f]|[ .]$/.test(part) || reserved.test(part),
   )) throw new Error('Expected an ordinary workspace-relative file path');
-  const target = resolve(workspace, path);
-  const parent = dirname(target);
-  const from = relative(workspace, parent);
-  if (realpathSync(workspace) !== workspace || !physicalDirectory(parent) || from.startsWith('..') ||
-      isAbsolute(from) || lstatSync(target, { throwIfNoEntry: false }) ||
+  const outsideMessage = 'Kimi file is outside the admitted workspace';
+  const admittedRoot = (errorMessage) => {
+    if (typeof workspace !== 'string' || !workspace || !isAbsolute(workspace) || isUncPath(workspace) ||
+        !physicalDirectory(workspace))
+      throw new Error(errorMessage);
+    try {
+      return canonicalNativePath(workspace);
+    } catch {
+      throw new Error(errorMessage);
+    }
+  };
+  const assertBoundary = (expectedRoot, errorMessage) => {
+    const root = admittedRoot(errorMessage);
+    if (!sameNativePath(root, expectedRoot)) throw new Error(errorMessage);
+    const target = resolve(workspace, path);
+    const parent = dirname(target);
+    if (!physicalDirectory(parent)) throw new Error(errorMessage);
+    let canonicalParent;
+    try {
+      canonicalParent = canonicalNativePath(parent);
+    } catch {
+      throw new Error(errorMessage);
+    }
+    const from = relative(root, canonicalParent);
+    if (from === '..' || from.startsWith(`..${sep}`) || isAbsolute(from)) throw new Error(errorMessage);
+    if (lstatSync(target, { throwIfNoEntry: false })) throw new Error(errorMessage);
+    return { target, parent };
+  };
+  const canonicalRoot = admittedRoot(outsideMessage);
+  const { target, parent } = assertBoundary(canonicalRoot, outsideMessage);
+  if (
       effectGuard({ cwd: workspace, tool_name: 'Write', tool_input: { file_path: target, content } }).decision !== 'allow')
-    throw new Error('Kimi file is outside the admitted workspace');
+    throw new Error(outsideMessage);
   if (JSON.stringify({ target, content }, null, 2).length > 8000)
     throw new Error('Kimi file must fit in one approval');
   if (!(await approve({ target, content }))) return false;
   signal.throwIfAborted();
-  if (!physicalDirectory(parent)) throw new Error('Kimi file target changed before write');
+  const current = assertBoundary(canonicalRoot, 'Kimi file target changed before write');
+  if (!sameNativePath(current.target, target) || !sameNativePath(current.parent, parent))
+    throw new Error('Kimi file target changed before write');
   writeFileSync(target, content, { flag: 'wx', mode: 0o600 });
   return true;
 }

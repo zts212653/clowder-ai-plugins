@@ -40,7 +40,7 @@ export function createAgyStdioAcp(child) {
         throw new Error('Antigravity did not confirm the expected native session');
       nativeSessionId = actual;
       const model = restored.configOptions?.find(({ id, category }) => id === 'model' || category === 'model');
-      if (model?.currentValue !== prepared.model && restored.models?.currentModelId !== prepared.model) {
+      if (prepared.model && model?.currentValue !== prepared.model && restored.models?.currentModelId !== prepared.model) {
         if (!model?.options?.some(({ value }) => value === prepared.model))
           throw new Error('Antigravity did not advertise the saved model');
         await request('session/set_config_option', { sessionId: nativeSessionId, configId: model.id, value: prepared.model }, signal);

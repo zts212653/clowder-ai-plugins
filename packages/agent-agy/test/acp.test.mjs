@@ -1,7 +1,49 @@
 import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import plugin from '../src/adapter.mjs';
+import { agyAcpCollabRequestServer, isAgyCollabSchemaRead, selectAgyAcpMcpServers } from '../src/native-acp-helper.mjs';
+
+test('default OAuth ACP only receives the Host-managed collab service', () => {
+  const collab = { name: 'cat-cafe-collab', type: 'http' };
+  const foreign = { name: 'workspace-script', command: 'node' };
+  const acpMcpServers = [collab, foreign];
+  assert.deepEqual(selectAgyAcpMcpServers({ acpMcpServers }, true), []);
+  assert.deepEqual(selectAgyAcpMcpServers({ acpMcpServers, hostManagedCollab: true }, true), [collab]);
+  assert.deepEqual(selectAgyAcpMcpServers({ acpMcpServers, hostManagedCollab: true, readOnly: true }, true), []);
+  assert.deepEqual(selectAgyAcpMcpServers({ acpMcpServers }, false), acpMcpServers);
+});
+
+test('default ACP can read the generated collab schema, including AGY’s Windows path spelling', async (t) => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'agy-acp-schema-')));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const root = join(home, '.gemini', 'antigravity-cli', 'mcp');
+  const collab = join(root, 'cat-cafe-collab');
+  const other = join(root, 'other-server');
+  await mkdir(collab, { recursive: true });
+  await mkdir(other);
+  const schema = join(collab, 'plugin_list_tools.json');
+  const otherSchema = join(other, 'plugin_list_tools.json');
+  await writeFile(schema, '{}');
+  await writeFile(otherSchema, '{}');
+  assert.equal(isAgyCollabSchemaRead(home, schema), true);
+  if (process.platform === 'win32') assert.equal(isAgyCollabSchemaRead(home, '/' + schema.replaceAll('\\', '/')), true);
+  assert.equal(isAgyCollabSchemaRead(home, otherSchema), false);
+  assert.equal(isAgyCollabSchemaRead(home, join(collab, 'missing.json')), false);
+  assert.equal(isAgyCollabSchemaRead(home, join(home, '.gemini', 'antigravity-acp', 'acp_token.json')), false);
+});
+
+test('recognizes the native ACP permission request for a mounted collab action without metadata', () => {
+  const rawInput = { ServerName: 'cat-cafe-collab', ToolName: 'plugin_list_tools', Arguments: { pluginId: 'example' } };
+  const title = 'MCP Tool plugin_list_tools';
+  assert.equal(agyAcpCollabRequestServer({ title, rawInput }), 'cat-cafe-collab');
+  assert.equal(agyAcpCollabRequestServer({ title, rawInput: { ...rawInput, ServerName: 'external' } }), undefined);
+  assert.equal(agyAcpCollabRequestServer({ title: 'Run command', rawInput }), undefined);
+  assert.equal(agyAcpCollabRequestServer({ title, rawInput: { ...rawInput, ToolName: 'plugin_call' } }), undefined);
+});
 
 const nativeSessionId = 'gemini-fixture-907';
 const model = 'gemini-fixture';

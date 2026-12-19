@@ -69,6 +69,34 @@ test('looks up the exact original thread and rejects a different ID before sendi
   assert.equal((await f.actions.openSession(member, { signal })).ok, false);
 });
 
+test('identifies refused launch, failed handshake and duplicate host session without leaking native errors', async (t) => {
+  const f = fixture({ onInitialize({ message, send }) {
+    send({ id: message.id, error: { code: -32603, message: 'private startup details' } });
+  } });
+  t.after(() => f.stop());
+  const input = { ...member, processPlanId: 'registered-plan' };
+  const missing = await f.actions.openSession(input, { signal });
+  assert.equal(missing.reason, 'Codex App Server launch port is unavailable');
+  const denied = await f.actions.openSession(input, { signal, nativeRuntime: { async openProcess() {
+    throw new Error('private grant details');
+  } } });
+  assert.equal(denied.reason, 'Codex App Server launch plan could not start');
+  const handshake = await f.actions.openSession(input, f.context);
+  assert.equal(handshake.reason, 'Codex App Server initialize handshake failed');
+  assert.equal(f.processes[0].lifecycle.ended, true);
+
+  const retry = fixture();
+  t.after(() => retry.stop());
+  assert.equal((await retry.actions.openSession(input, retry.context)).ok, true);
+  assert.deepEqual(await retry.actions.openSession(input, retry.context), {
+    ok: false, code: 'session_busy', reason: 'Codex App Server session ID is already open',
+  });
+  assert.equal(retry.processes.length, 1);
+  const events = await Array.fromAsync(retry.actions.startTurn(turn, retry.context));
+  assert.ok(events.some(({ type, text }) => type === 'output' && text.trim()));
+  assert.equal(events.at(-1)?.outcome, 'completed');
+});
+
 test('ambient MCP blocks both new and resumed native threads before either request', async (t) => {
   const f = fixture({ configResponse: { config: { mcp_servers: { ambient: { command: 'fixture' } } }, origins: {} } });
   t.after(() => f.stop());
@@ -327,7 +355,10 @@ test('the declared version probe accepts supported stable Codex banners and reti
       },
     });
     assert.deepEqual(result, version
-      ? { status: 'login-required', version, configurationMode: 'native', requiresSetup: true }
+      ? { status: 'login-required', version, defaultCarrier: 'app_server', supportedCarriers: ['app_server', 'cli'],
+          supportsNativeTool: { app_server: true, cli: true }, defaultServiceTier: 'standard', defaultServiceTierLabel: '标准',
+          configurationMode: 'native', requiresSetup: true,
+          setupTarget: 'inline', setupHint: '请在本机完成 Codex 登录（codex login），或在 ~/.codex/config.toml 配置可用的 provider 与模型。' }
       : unavailable, banner);
     assert.ok(closed);
   }

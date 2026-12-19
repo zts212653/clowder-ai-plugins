@@ -1,19 +1,74 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { lstatSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs';
+import { mkdtemp, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createWin32PrivateDirectory } from '../src/native-cli/native-file-security.ts';
+import { isNativeLink } from '../src/native-cli/path-links.ts';
 import { inspectAgyNativeProcess, runAgyNativeProcess } from '../src/native-process.mjs';
 
 const tokenRelativePath = join('.gemini', 'antigravity-cli', 'antigravity-oauth-token');
 
+function removeLinkEntry(path) {
+  try {
+    unlinkSync(path);
+    return;
+  } catch (error) {
+    if (error?.code === 'ENOENT') return;
+    if (!['EPERM', 'EACCES', 'EISDIR', 'ENOTDIR'].includes(error?.code)) throw error;
+  }
+  try {
+    rmdirSync(path);
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+  }
+}
+
+function removeFixtureEntry(path) {
+  let entry;
+  try {
+    entry = lstatSync(path);
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+    try {
+      unlinkSync(path);
+    } catch (unlinkError) {
+      if (unlinkError?.code === 'ENOENT') return;
+      try {
+        rmdirSync(path);
+      } catch (rmdirError) {
+        if (rmdirError?.code !== 'ENOENT') throw rmdirError;
+      }
+    }
+    return;
+  }
+  if (entry.isSymbolicLink()) {
+    removeLinkEntry(path);
+    return;
+  }
+  if (entry.isDirectory()) {
+    if (isNativeLink(path, entry)) {
+      removeLinkEntry(path);
+      return;
+    }
+    for (const name of readdirSync(path)) removeFixtureEntry(join(path, name));
+    rmdirSync(path);
+    return;
+  }
+  unlinkSync(path);
+}
+
+function removeFixtureTree(root) {
+  removeFixtureEntry(root);
+}
+
 async function nativeFixture(t, { managed = false, readOnly = true } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'agy-planned-helper-fixture-')));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => removeFixtureTree(root));
   const hostHome = join(root, 'host-home');
   const profileHome = join(root, 'agy-adapter', 'fixture-key', 'profiles', 'fixture-member');
   const cwd = join(profileHome, 'cwd', 'fixture-workspace-key');

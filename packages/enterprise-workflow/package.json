@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/enterprise-workflow",
-  "version": "0.1.0-alpha.5",
+  "version": "0.1.0-alpha.6",
   "description": "WeCom and Lark enterprise workflow tools for Clowder AI hosts",
   "license": "MIT",
   "type": "module",
@@ -30,7 +30,7 @@
     "typecheck": "tsc -p tsconfig.build.json --noEmit && tsc -p tsconfig.test.json",
     "test": "node --import tsx --test src/**/*.test.ts",
     "lint": "tsc -p tsconfig.build.json --noEmit && tsc -p tsconfig.test.json",
-    "clean": "rm -rf dist",
+    "clean": "node ../../scripts/clean-path.mjs dist",
     "prepack": "pnpm build"
   },
   "dependencies": {

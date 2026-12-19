@@ -25,6 +25,12 @@ test('serves the built read-only page only to its owner', async () => {
   );
   assert.equal(page.status, 200);
   assert.match(page.body, /存储空间治理/u);
+  const dialogs = page.body.match(/<dialog\b[^>]*>[\s\S]*?<\/dialog>/giu) ?? [];
+  assert.equal(dialogs.length, 2);
+  for (const dialog of dialogs) {
+    assert.doesNotMatch(dialog, /\bautofocus\b/iu);
+    assert.match(dialog.match(/<button\b[^>]*>/iu)?.[0] ?? '', /value="cancel"/u);
+  }
   assert.match(page.body, /clowder-plugin-ui\/v1/u);
   assert.doesNotMatch(page.body, /<script[^>]+src=/iu);
   assert.doesNotMatch(page.body, /https?:\/\/(?!127\.0\.0\.1)/iu);
@@ -180,4 +186,19 @@ test('bridge emits ready, handles unified clowder-plugin-ui/v1 and legacy themes
   });
   assert.equal(root.dataset.theme, 'light');
   assert.equal(properties.get('--canvas'), '#f7f8f9');
+
+  // A legacy sender that omits the mode is still resolved from the canvas so
+  // the iframe cannot stay light after a no-refresh dark switch (DEF-017).
+  dispatch({
+    type: 'storage-governance.theme',
+    colors: { '--canvas': '#151517' },
+  });
+  assert.equal(root.dataset.theme, 'dark');
+});
+
+test('the themed frame subscribes to the Host live theme channel', async () => {
+  const source = await readFile(new URL('../console/components/themed-frame.js', import.meta.url), 'utf8');
+  assert.match(source, /on:\s*\{\s*message:\s*'pluginFrameMessage'\s*\}/u);
+  assert.match(source, /key:\s*'storageGovernance\.page'/u);
+  assert.match(source, /type:\s*'frame'/u);
 });

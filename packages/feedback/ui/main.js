@@ -1,4 +1,4 @@
-import { bridge, call, copyImage, el, normalizePicture, beforeClose } from './bridge.js';
+import { bridge, call, copyImage, el, normalizePicture, beforeClose, claimIntent } from './bridge.js';
 import { reportPreview, reportReader, bindReportReader } from './report.js';
 import { feedbackForm, analysisSettings } from './form.js';
 import { feedbackHistory } from './history.js';
@@ -15,10 +15,114 @@ let pendingDraft=Promise.resolve();
 let pendingAction=Promise.resolve();
 let editVersion=0;
 let unbindReader;
-let viewingAnalysis;
+let closing=false;
 async function copyLink(url) {
   await bridge('clipboard.text',url);
   state.feedbackNotice=t.linkCopied;
+}
+const THREAD_ID=/^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/;
+const diagnosticDraftMarker='> **'+String.fromCharCode(0x8bca,0x65ad,0x5206,0x6790,0x7a3f)+'**';
+const fallbackDraftMarker='> **'+String.fromCharCode(0x6458,0x8981,0x7a3f,0xff08,0x672a,0x6392,0x67e5,0xff09)+'**';
+/** The Host projects the session URL for a real analysis run. Navigation never
+ * uses that URL and never accepts one from model output or the draft: the UI
+ * takes only the bare thread id from an exact http(s)://<Host origin>/thread/<id>
+ * URL and asks the Host to open its own origin. Query, hash, credentials,
+ * percent escapes, backslashes, dot segments and extra path are all refused. */
+function threadIdFromSessionUrl(url) {
+  if (typeof url !== 'string' || !url.length || url.length > 2048) return undefined;
+  if (/[\s\u0000-\u001f\u007f-\u009f\\%?#]/u.test(url)) return undefined;
+  const authorityStart=url.indexOf('://')+3;
+  const pathStart=url.indexOf('/',authorityStart);
+  if (pathStart<0||url.slice(authorityStart,pathStart).includes('@')||url.slice(pathStart).split('/').some(part=>part==='.'||part==='..')) return undefined;
+  try {
+    const target = new URL(url);
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') return undefined;
+    if (target.username || target.password || target.search || target.hash) return undefined;
+    const match=/^\/thread\/([^/]+)$/.exec(target.pathname);
+    if (!match || !THREAD_ID.test(match[1])) return undefined;
+    return match[1];
+  } catch { return undefined; }
+}
+/** Runs only from the primary "open analysis session" click. It intentionally
+ * reads the real analysis.threadUrl itself, so no URL can be passed to the
+ * Host as a navigation target. */
+async function openAnalysisSession() {
+  const threadId = threadIdFromSessionUrl(state.analysis?.threadUrl);
+  if (!threadId) throw new Error(t.analysisSessionMissingThread);
+  const opened = await bridge('openThread', threadId);
+  if (opened !== true) throw new Error(t.analysisSessionUnconfirmed);
+  state.feedbackNotice=t.analysisSessionRequested;
+}
+/** Only the Host projection attached to this exact draft record can supply an
+ * analysis session. A stale context, a missing projection or a malformed URL
+ * hides the entry entirely, so no draft text can ever become a navigation
+ * target. */
+function analysisSession() {
+  const {analysis,journal,feedbackId,clientId,linkedThread,projectRef,projectRoot}=state;
+  if(!analysis||!journal||journal.id!==feedbackId)return undefined;
+  if(analysis.clientId!==undefined&&analysis.clientId!==clientId)return undefined;
+  if(analysis.linkedThreadId!==(linkedThread?.id))return undefined;
+  if((analysis.projectRef||projectRoot||'')!==(projectRef||projectRoot||''))return undefined;
+  const threadId=threadIdFromSessionUrl(analysis.threadUrl);
+  return threadId?{threadId,threadUrl:analysis.threadUrl}:undefined;
+}
+/** One compact content-line entry, reusing the existing direct bridge click. */
+function analysisSessionActions() {
+  const session=analysisSession();
+  if(!session)return undefined;
+  return el('div',{className:'analysis-actions analysis-session'},[
+    el('button',{type:'button',text:t.openAnalysisSession,className:'primary',disabled:state.busy,onClick:openSessionFromClick}),
+    button(t.copyThreadLink,()=>copyLink(session.threadUrl),'text'),
+  ]);
+}
+/** Cancels local waiting only; it never claims to terminate the Client run. */
+async function stopAnalysis() {
+  analysisEpoch++;clearTimeout(analysisTimer);
+  const result=await recordCall({op:'cancel-analysis'});
+  state.analysis=result.analysis;
+  state.stage='scope';
+  state.error=t.stoppedNotice;
+}
+/** The click calls the bridge before the busy render or any other await, so a
+ * real button gesture remains the direct trigger. */
+function openSessionFromClick() {
+  if (state.busy) return;
+  state.busy = true; state.error = ''; state.feedbackNotice = '';
+  const pending = openAnalysisSession()
+    .catch(error => { state.error = error.message || t.actionFailed; })
+    .finally(() => { state.busy = false; render(); });
+  render();
+  return pending;
+}
+/** Degraded fallback: the owner's own draft and the backend error only. The
+ * sanitized analysis material and collected logs are deliberately excluded. */
+function fallbackSummary() {
+  const title = String(state.report.title ?? '').trim() || t.untitledFeedback;
+  const body = String(state.report.body ?? '').trim();
+  const error = state.analysis?.error ?? state.error ?? '';
+  return [
+    fallbackDraftMarker,
+    '',
+    t.fallbackSummaryNote,
+    '',
+    `# ${title}`,
+    '',
+    body || t.fallbackSummaryNoBody,
+    '',
+    t.fallbackSummaryStatus,
+    '',
+    error ? t.fallbackSummaryError(error) : t.fallbackSummaryStopped,
+    '',
+  ].join('\n');
+}
+async function copyFallbackSummary() {
+  await bridge('clipboard.text', fallbackSummary());
+  state.feedbackNotice=t.fallbackSummaryCopied;
+}
+async function exportFallbackSummary() {
+  const receipt = await bridge('download', { filename: 'feedback-summary-unchecked.md', text: fallbackSummary(), mediaType: 'text/markdown; charset=utf-8' });
+  if (receipt !== true) throw new Error(t.fallbackSummaryExportUnconfirmed);
+  state.feedbackNotice=t.fallbackSummaryExported;
 }
 const checkRequestBudget = request=>{
   if(new Blob([JSON.stringify({input:request})]).size>15*1024*1024)throw new Error(t.requestTooLarge);
@@ -48,20 +152,58 @@ function input(label, field, multiline = false, copy = false) {
     ...(copy ? [button(field === 'title' ? t.copyTitle : t.copyBody, async () => { if (state.dirty) await saveReview(); await bridge('clipboard.text', state.report[field]); state.feedbackNotice = t.copied; }, 'text')] : [])]),
     copy && multiline && state.preview ? reportReader(state.report[field], el) : shortTitle?el('div',{className:'prefixed-title'},[el('span',{text:`${state.report.kind??'bug'}:`}),control]):control]);
 }
+function emptyDraft(){
+  return ['edit','configure'].includes(state.stage)&&!state.report.body.trim()&&!state.report.attachments.length&&!state.linkedThread;
+}
+function hasDraftContent(){
+  return !!String(state.report.body||'').trim() || !!(state.report.attachments||[]).length || !!state.linkedThread ||
+    !!String(state.report.title||'').replace(/^(?:bug|feat):\s*/i,'').trim();
+}
+/** Turn the Host's neutral issueReport prefill into an editable draft. Only data,
+ * bounded and already sanitized by the Host; the plugin never submits it itself. */
+function diagnosticReport(payload){
+  const title=String(payload?.title||'').trim();
+  const summary=String(payload?.summary||payload?.hint||'').trim();
+  const details=String(payload?.detailsMarkdown||'').trim();
+  const origin=[t.diagnosticOrigin,payload?.issueId?`issue ${payload.issueId}`:'',payload?.threadId?t.diagnosticOriginThread(payload.threadId):''].filter(Boolean).join(' · ');
+  const body=[t.diagnosticHeading,title?`### ${title}`:'',summary,details?t.diagnosticDetails(details):'',t.diagnosticSource(origin)].filter(Boolean).join('\n\n').slice(0,100000);
+  return { title:`bug: ${(title||t.diagnosticDefaultTitle).slice(0,184)}`, body };
+}
+function applyDiagnosticPrefill(payload){
+  if(!payload||typeof payload!=='object')return;
+  if(state.stage!=='edit'||hasDraftContent()){
+    state.pendingDiagnostic=payload;
+    state.feedbackNotice=t.prefillKept;
+    render();
+    return;
+  }
+  const report=diagnosticReport(payload);
+  state.report={...state.report,title:report.title,body:report.body};
+  state.pendingDiagnostic=undefined;
+  state.feedbackNotice=t.prefillApplied;
+  invalidate();
+  render();
+}
+function draftNotice(){
+  if(state.saveError)return state.saveError;
+  if(state.dirty)return emptyDraft()?t.emptyNotSaved:t.draftPending;
+  if(state.selectionSaved===false)return t.draftSavedResume;
+  return state.journal?t.draftSaved:'';
+}
 function invalidate() {
   state.dirty = true; state.consent = false; state.automatic = false;
   state.routeDirty = true;
   app.dataset.reviewDirty = 'true';
   editVersion++;
-  const status=document.querySelector('[data-save-status]');if(status)status.textContent=state.saveError||t.draftPending;
-  const contextNotice=document.querySelector('[data-context-notice]');
+  const status=document.querySelector('[data-save-status]');if(status)status.textContent=draftNotice();
+  const save=document.querySelector('[data-save-draft]');if(save)save.disabled=state.busy||emptyDraft();  const contextNotice=document.querySelector('[data-context-notice]');
   if(contextNotice)contextNotice.hidden=!state.contextChanged;
   if(['edit','configure','review','handoff'].includes(state.stage)) {clearTimeout(draftTimer);draftTimer=setTimeout(()=>{pendingDraft=pendingDraft.then(()=>saveDraft()).catch(error=>{state.error=t.draftNotSaved(error.message);render();});},500);}
   document.querySelectorAll('[data-consent]').forEach(node => { node.checked = false; });
   document.querySelectorAll('[data-publish]').forEach(node => { node.disabled = true; node.setAttribute('aria-disabled', 'true'); });
 }
 async function saveDraft(asNew=false) {
-  if(!['edit','configure','review','handoff'].includes(state.stage)||(!state.dirty&&!asNew)||locked()||!hasDraft())return;
+  if(!['edit','configure','review','handoff'].includes(state.stage)||(!state.dirty&&!(asNew&&state.journal))||locked()||emptyDraft())return;
   const id=state.feedbackId, version=editVersion;
   const status=document.querySelector('[data-save-status]');if(status)status.textContent=t.savingDraft;
   const saved=await recordCall({op:'save',draftOnly:asNew||['edit','configure'].includes(state.stage),targetId:state.targetId,clientId:state.clientId,projectRef:state.projectRef,linkedThreadId:state.linkedThread?.id??null,revision:asNew?undefined:state.revision,report:state.report},asNew?crypto.randomUUID():id);
@@ -80,17 +222,17 @@ async function saveDraft(asNew=false) {
       app.querySelector('[data-report-reader]')?.dispatchEvent(new Event('report-updated'));
     }
   }
-  if(status)status.textContent=version===editVersion?(saved.selectionSaved===false?t.draftSavedResume:t.draftSaved):t.draftPending;
-}
-function hasDraft(){return state.journal||state.dirty;}
+  if(status)status.textContent=draftNotice();}
 async function flushDraft(){clearTimeout(draftTimer);await pendingDraft;await saveDraft();}
 async function startNew(){
   analysisEpoch++;clearTimeout(analysisTimer);clearTimeout(historyTimer);await flushDraft();
   await call({op:'new'});
+  const pending=state.pendingDiagnostic;
   Object.assign(state,{feedbackId:crypto.randomUUID(),report:{kind:'bug',title:'',body:'',attachments:[]},journal:undefined,revision:undefined,analysis:undefined,
     linkedThread:undefined,
     stage:'edit',dirty:false,consent:false,automatic:false,error:'',saveError:'',saveErrorCode:'',selectionSaved:true,projectRef:'',contextChanged:false,preview:true,
     reviewView:'report',reviewImage:0,reviewScroll:0,routeDirty:false,routeProblem:undefined,tokenIssue:undefined,githubCli:undefined,screenshotSelection:[],screenshotPreview:undefined,feedbackNotice:''});
+  if(pending){ state.pendingDiagnostic=undefined; applyDiagnosticPrefill(pending); }
 }
 async function showHistory(){
   analysisEpoch++;clearTimeout(analysisTimer);clearTimeout(historyTimer);await flushDraft();state.stage='history';state.draftToDelete=undefined;
@@ -114,7 +256,7 @@ async function openRecord(id,value,showResult=false){
   state.projectRef=value.journal.projectRef??value.analysis?.projectRef??'';
   const sameContext=matchesAnalysisContext(value.analysis);
   state.stage=value.journal.state==='published'?'published-report':value.journal.reviewReady||locked()?'review':'edit';
-  if(value.journal.state!=='published'&&sameContext&&(!state.linkedThread||value.analysis?.journalDigest===value.journal.digest)&&['prepared','preparing','starting','running','blocked'].includes(value.analysis?.state)){
+  if(value.journal.state!=='published'&&sameContext&&value.analysis?.journalDigest===value.journal.digest&&['prepared','preparing','starting','running','blocked'].includes(value.analysis?.state)){
     state.material=value.analysis.material;state.hash=value.analysis.hash;state.stage=value.analysis.state==='prepared'?'scope':'analyzing';
     if(state.stage==='analyzing')analysisTimer=setTimeout(refreshAnalysis,1500);
   }else if(value.analysis?.state==='ready'&&!locked()){
@@ -123,7 +265,7 @@ async function openRecord(id,value,showResult=false){
     else if(showResult)state.stage='analysis-result';
   }
   if(state.stage==='review'&&!locked())await checkRoute();
-  if(value.journal.state!=='published'&&['failed','interrupted'].includes(value.analysis?.state))state.error=value.analysis.error;
+  if(value.journal.state!=='published'&&['failed','cancelled','interrupted'].includes(value.analysis?.state))state.error=value.analysis.error;
 }
 function matchesAnalysisContext(analysis) {
   return analysis && analysis.clientId===state.clientId && analysis.linkedThreadId===state.linkedThread?.id &&
@@ -218,13 +360,18 @@ async function addFiles(files) {
   invalidate();
 }
 async function saveReview(checkTarget = true) {
-  if(!['review','handoff'].includes(state.stage) || app.dataset.stage === 'analyzing'){
+  if(emptyDraft())throw new Error(t.emptyFeedback);
+  const reviewing=['review','handoff'].includes(state.stage);
+  if(!reviewing || app.dataset.stage === 'analyzing'){
     Object.assign(state,{reviewView:'report',reviewImage:0,reviewScroll:0,preview:true});
   }
   await flushDraft();
-  const saved = await recordCall({ op: 'save', targetId: state.targetId, clientId: state.clientId, projectRef: state.projectRef, linkedThreadId:state.linkedThread?.id??null, revision: state.revision, report: state.report });
-  Object.assign(state, saved, { report: saved.journal.report, dirty: false, consent: false, stage: 'review',saveError:'',saveErrorCode:'' });
-  state.automatic = false;
+  // In review, flushDraft already adopts the full report returned by the journal.
+  if(!reviewing || !state.journal?.reviewReady || state.report!==state.journal.report){
+    const saved = await recordCall({ op: 'save', targetId: state.targetId, clientId: state.clientId, projectRef: state.projectRef, linkedThreadId:state.linkedThread?.id??null, revision: state.revision, report: state.report });
+    Object.assign(state, saved, { report: saved.journal.report, dirty: false, saveError:'',saveErrorCode:'' });
+  }
+  Object.assign(state,{consent:false,stage:'review',automatic:false});
   if (checkTarget) await checkRoute();
 }
 async function checkRoute() {
@@ -253,6 +400,7 @@ async function prepareAnalysis() {
   Object.assign(state, prepared, { stage: 'scope',contextChanged:false });
 }
 async function configureAnalysis() {
+  if(emptyDraft())throw new Error(t.emptyFeedback);
   await flushDraft();
   state.linkedClients=state.linkedThread ? (await recordCall({op:'analysis-members'})).clients : undefined;
   const clients=state.linkedClients ?? state.clients;
@@ -267,6 +415,22 @@ async function analyze() {
     state.analysis = result.analysis;
     analysisTimer = setTimeout(refreshAnalysis, 1500);
   } catch (error) { state.stage = 'scope'; throw error; }
+}
+/** The preview's member choice is the final consent to send. If it differs from
+ * the member the material was prepared for, re-prepare first so the confirmed
+ * hash (and the backend's stored catId) always belong to the member clicked. */
+async function chooseAnalysisMember(clientId) {
+  if (!clientId) throw new Error(t.chooseAnalysisMember);
+  const preparedFor = state.analysis?.clientId;
+  const sameMember = preparedFor === undefined ? state.clientId === clientId : preparedFor === clientId;
+  if (!state.hash || !sameMember) {
+    state.clientId = clientId;
+    const prepared = await recordCall({ op: 'prepare-analysis', report: state.report, logs: state.report.kind !== 'feat', projectRef: state.projectRef, clientId, journalDigest: state.journal?.digest });
+    Object.assign(state, prepared, { stage: 'scope', contextChanged:false });
+  } else {
+    state.clientId = clientId;
+  }
+  await analyze();
 }
 async function submit() {
   if (!state.automatic || !state.consent || state.dirty) throw new Error(t.checkBeforeSubmit);
@@ -308,7 +472,8 @@ async function refreshAnalysis() {
     if (analysis?.id !== runId) { state.stage = 'scope'; state.error = t.analysisChangedElsewhere; render(); return; }
     state.analysis = analysis;
     if (analysis?.state === 'ready') {
-      state.report.title = analysis.title; state.report.body = analysis.body; state.dirty = true;
+      state.report = {...state.report,title:analysis.title,body:analysis.body};
+      state.dirty = true; state.routeDirty = true;
       state.stage = 'review';
       await run(saveReview);
       return;
@@ -328,6 +493,8 @@ async function refreshAnalysis() {
   if (current()) analysisTimer = setTimeout(refreshAnalysis, 1500);
 }
 function renderReview(content, footer) {
+  const sessionActions=analysisSessionActions();
+  if(sessionActions)content.append(sessionActions);
   const attachments = state.report.attachments;
   const deliveryView = state.reviewView !== 'report';
   const showImages = state.reviewView === 'images' && attachments.length > 0;
@@ -430,9 +597,9 @@ function renderReview(content, footer) {
   if (state.journal?.issue && issueMayExist()) route.append(button(t.copyPendingIssueLink,()=>copyLink(state.journal.issue.url),'text'));
   if (state.stage === 'submitting') route.append(note(t.submitting,'review-route-condition hint'));
 
-  const summarySources=!deliveryView && /^## 我的原话$/m.test(state.report.body) && /^## 已有分析$/m.test(state.report.body);
-  content.append(reviewTabs,...(summarySources?[note(t.summarySources,'hint summary-draft-sources')]:[]),el('div',{className:'review-layout','data-delivery':deliveryView,'data-has-images':showImages},[
-    documentArea,el('div',{className:'review-side'},[...(photos?[photos]:[]),route]),
+  const summarySources=!deliveryView && !state.report.body.startsWith(diagnosticDraftMarker) &&
+    (state.report.body.startsWith(fallbackDraftMarker) || /^## 我的原话$/m.test(state.report.body) && /^## 已有分析$/m.test(state.report.body));
+  content.append(reviewTabs,...(summarySources?[note(t.summaryUncheckedSources,'hint summary-draft-sources')]:[]),el('div',{className:'review-layout','data-delivery':deliveryView,'data-has-images':showImages},[    documentArea,el('div',{className:'review-side'},[...(photos?[photos]:[]),route]),
   ]));
 
   const actions = el('div',{className:'review-actions'});
@@ -583,14 +750,16 @@ function render() {
     el('div',{className:'feedback-nav'},[button(t.newFeedback,startNew,'text'),button(t.history,showHistory,'secondary')])])]);
   const content = el('section', { className: 'content' }); const footer = el('footer');
   if (state.error) content.append(el('p', { role: 'alert', className: 'error', text: state.error }));
-  if (state.feedbackNotice && ['scope','analyzing','published-report','thread-context'].includes(state.stage)) {
+  if(state.analysis?.viewError && displayingAnalysis()) content.append(el('div',{role:'alert',className:'error'},[
+    el('span',{text:t.viewErrorSync(state.analysis.viewError)}),
+    button(t.retryMarkRead,()=>{state.analysis.viewError='';},'text'),
+  ]));
+  if (state.feedbackNotice && ['edit','scope','analyzing','analysis-result','published-report','thread-context'].includes(state.stage)) {
     content.append(el('p',{role:'status',className:'hint',text:state.feedbackNotice}));
   }
   if(['edit','configure','review','handoff'].includes(state.stage)){
-    footer.append(el('span',{'data-save-status':'',className:state.saveError?'error':'hint',text:state.saveError||
-      (state.selectionSaved===false?t.draftSavedResume:state.journal&&!state.dirty?t.draftSaved:hasDraft()?t.draftPending:'')}));
-    if(state.saveErrorCode==='revision_conflict')footer.append(button(t.saveAsNewDraft,()=>saveDraft(true)));
-  }
+    footer.append(el('span',{'data-save-status':'',className:state.saveError?'error':'hint',text:draftNotice()}));
+    if(state.saveErrorCode==='revision_conflict')footer.append(button(t.saveAsNewDraft,()=>saveDraft(true),'secondary',emptyDraft()));  }
   if (state.stage === 'history') {
     if(state.feedbackNotice)content.append(el('p',{role:'status',className:'hint',text:state.feedbackNotice}));
     content.append(feedbackHistory(state.items,{
@@ -623,10 +792,13 @@ function render() {
     const linked = state.linkedThread;
     const threadControl = linked ? button(t.threadLabel(linked.title || t.untitled),()=>showThread(linked),'secondary thread-name') :
       button(t.linkThread,()=>browseThreads(),'secondary');
+    const sessionActions=analysisSessionActions();
+    if(sessionActions)content.append(sessionActions);
     content.append(...feedbackForm(state,{input,note,button,pictureCards,addFiles,invalidate,run,render,threadControl}));
-    footer.append(button(t.saveDraft,flushDraft,'text'),button(t.submitDirectly,saveReview),button(linked?t.analyzeInThread:t.generateReport,configureAnalysis,'primary'));
-    if(state.analysis?.state==='ready'&&matchesAnalysisContext(state.analysis))footer.append(button(t.viewThisAnalysis,async()=>{state.report.title=state.analysis.title;state.report.body=state.analysis.body;await saveReview();},'text'));
-  } else if (state.stage === 'choose-thread') {
+    const save=button(t.saveDraft,flushDraft,'text',emptyDraft());
+    save.dataset.saveDraft='';
+    footer.append(save,button(t.submitDirectly,saveReview),button(linked?t.analyzeInThread:t.generateReport,configureAnalysis,'primary'));
+    if(state.analysis?.state==='ready'&&matchesAnalysisContext(state.analysis))footer.append(button(t.viewThisAnalysis,async()=>{state.report.title=state.analysis.title;state.report.body=state.analysis.body;await saveReview();},'text'));  } else if (state.stage === 'choose-thread') {
     const { items, next }=state.threadPage;
     const entries=items.map(thread=>el('li',{},[
       button(thread.title || t.untitled,()=>showThread(thread)),
@@ -685,31 +857,64 @@ function render() {
     content.append(el('p',{'data-context-notice':'',role:'status',className:'notice',text:t.contextChanged,hidden:!state.contextChanged}));
     footer.append(button(t.backToEdit,async()=>{await flushDraft();state.stage='edit';},'text'),button(t.skipAnalysis,saveReview),button(t.prepareMaterial,prepareAnalysis,'primary',!clients.some(client=>client.id===state.clientId)));
   } else if (['scope', 'analyzing'].includes(state.stage)) {
-    const client = state.clients.find(c=>c.id===(state.analysis?.clientId??state.clientId));
+    const clients = state.linkedClients ?? state.clients;
+    const client = clients.find(c=>c.id===(state.analysis?.clientId??state.clientId));
     const summary=state.analysis?.summary;
+    const failed=['failed', 'cancelled', 'interrupted'].includes(state.analysis?.state);
+    const preparedFor=state.analysis?.clientId ?? state.clientId;
     content.append(el('div', { className: 'notice', text: summary ? t.summarizingBy(client?.label ?? t.threadMember)
-      : t.analysisDisclosure(client?.label ?? t.selectedMember, client?.model ?? '', state.report.kind === 'feat' ? t.scopeFeat : t.scopeBug) }),
+      : t.analysisDisclosure(client?.label ?? t.selectedMember, client?.model ?? '',
+        state.report.kind === 'feat' ? t.draftKindFeat : t.draftKindBug, state.report.kind === 'feat' ? t.scopeFeat : t.scopeBug) }),
       note(t.reportOnly),
       el('details',{},[el('summary',{text:t.viewMaterial}),el('textarea', { className: 'material', value: state.material, readOnly: true, 'aria-label': t.materialLabel })]));
-    if (state.stage === 'analyzing') content.append(el('div',{className:'analysis-progress',role:'status','aria-live':'polite'},[
-      el('p',{'data-analysis-progress':'',text:state.analysis?.progress ?? t.requestSent}),
+    const sessionActions=analysisSessionActions();
+    if(sessionActions)content.append(sessionActions);
+    // The member's explicit choice here is the consent to send. Nothing is
+    // preselected, so opening, restoring or re-rendering can never send.
+    if (state.stage === 'scope' && !summary && !failed && state.hash && clients.length) {
+      content.append(el('fieldset',{className:'analysis-consent'},[
+        el('legend',{text:t.analysisMemberChoiceTitle}),
+        note(t.analysisMemberChoiceHint(client?.label ?? preparedFor),'hint'),
+        ...clients.map(member=>el('label',{className:'check'},[
+          el('input',{type:'radio',name:'analysis-member-confirm',value:member.id,disabled:state.busy,
+            onChange:()=>run(()=>chooseAnalysisMember(member.id))}),
+          el('span',{text:t.analysisMemberOption(member.label, member.model, member.id===preparedFor)}),
+        ])),
+      ]));
+    }
+    if (state.stage === 'analyzing') content.append(el('div',{className:'analysis-progress'},[
+      el('div',{className:'analysis-progress-head'},[
+        el('p',{role:'status','aria-live':'polite','data-analysis-progress':'',text:state.analysis?.progress ?? t.requestSent}),
+        el('button',{type:'button',className:'analysis-stop','aria-label':t.stopWaiting,title:t.stopWaiting,disabled:state.busy,
+          onClick:()=>run(stopAnalysis)},[el('span',{className:'analysis-stop-glyph','aria-hidden':'true'})]),
+      ]),
       el('p',{'data-analysis-elapsed':'',className:'hint',text:t.autoShowReport})]));
-    if (state.analysis?.threadUrl) content.append(button(state.linkedThread?t.copyOriginalThreadLink:t.copyAnalysisThreadLink,()=>copyLink(state.analysis.threadUrl),'text'));
+    if (failed || state.error) content.append(el('div',{className:'analysis-fallback'},[
+      ...(state.analysis?.error && state.analysis.error!==state.error ? [el('p',{role:'alert',className:'error',text:state.analysis.error})] : []),
+      note(t.analysisFallbackNote,'notice'),
+      el('div',{className:'analysis-fallback-actions'},[
+        button(t.copyUncheckedSummary,copyFallbackSummary,'secondary'),
+        button(t.exportUncheckedSummary,exportFallbackSummary,'text'),
+      ]),
+    ]));
     if (['blocked', 'preparing'].includes(state.analysis?.state)) content.append(note(state.analysis.error || t.clientNeedsAttention, 'notice'));
-    if (state.stage === 'analyzing') footer.append(button(t.stopWaiting, async () => { analysisEpoch++; clearTimeout(analysisTimer); const result = await recordCall({ op: 'cancel-analysis' }); state.analysis = result.analysis; state.stage = 'scope'; state.error = t.stoppedNotice; }));
-    else if(summary)footer.append(button(t.backToThread,()=>showThread(state.linkedThread),'text'),
+    if (state.stage === 'analyzing') {
+      footer.append(button(t.analysisRunning, () => {}, 'primary', true));
+    } else if(summary) footer.append(button(t.backToThread,()=>showThread(state.linkedThread),'text'),
       button(t.summarizeAgain,()=>summarizeThread(state.linkedThread),'primary'));
-    else footer.append(button(t.changeSettings,configureAnalysis,'text'),button(t.skipAnalysis, saveReview), ['failed', 'cancelled', 'interrupted'].includes(state.analysis?.state)
-      ? button(t.prepareAgain, prepareAnalysis, 'primary') : button(t.startAnalysis, analyze, 'primary', !state.clientId));
-  } else if (['review', 'handoff', 'submitting'].includes(state.stage)) {
+    else {
+      footer.append(button(t.changeSettings,configureAnalysis,'text'),button(t.skipAnalysis, saveReview));
+      if (failed || !state.hash) footer.append(button(t.prepareAgain, prepareAnalysis, 'primary'));
+    }  } else if (['review', 'handoff', 'submitting'].includes(state.stage)) {
     content.className='content review-content';
     footer.className='review-footer';
     renderReview(content,footer);
   } else if (state.stage === 'analysis-result') {
     content.className='content review-content';
     content.append(el('h2',{text:state.analysis.title}),reportReader(state.analysis.body,el));
-    footer.append(button(t.backToDraft,()=>openRecord(state.feedbackId),'primary'));
-  } else if (state.stage === 'published-report') {
+    const sessionActions=analysisSessionActions();
+    if(sessionActions)content.append(sessionActions);
+    footer.append(button(t.backToDraft,()=>openRecord(state.feedbackId),'primary'));  } else if (state.stage === 'published-report') {
     const { issue, report } = state.journal;
     content.className = 'content review-content published-report';
     content.append(el('div',{className:'issue-confirmed published-heading'},[
@@ -736,17 +941,22 @@ function render() {
   else unbindReader=undefined;
   markDisplayedAnalysis();
 }
+function displayingAnalysis() {
+  const {analysis,journal}=state;
+  return state.stage==='analysis-result' || state.stage==='review' && state.reviewView==='report' && state.preview &&
+    !state.dirty && !state.saveError && journal?.id===state.feedbackId && journal.reviewReady &&
+    state.report.title===analysis.title && state.report.body===analysis.body &&
+    journal.report.title===analysis.title && journal.report.body===analysis.body;
+}
 function markDisplayedAnalysis() {
   const analysis=state.analysis;
-  if(document.hidden || state.busy || analysis?.state!=='ready' || analysis.viewed || viewingAnalysis===analysis) return;
-  const displayingResult=state.stage==='analysis-result' || state.stage==='review' && state.reviewView==='report' &&
-    state.report.title===analysis.title && state.report.body===analysis.body;
-  if(!displayingResult)return;
-  viewingAnalysis=analysis;
-  const feedbackId=state.feedbackId;
-  void recordCall({op:'view-analysis',runId:analysis.id},feedbackId)
-    .then(()=>{analysis.viewed=true;},()=>{})
-    .finally(()=>{if(viewingAnalysis===analysis)viewingAnalysis=undefined;});
+  if(closing || document.hidden || state.busy || analysis?.state!=='ready' || analysis.viewed || analysis.viewRequest || analysis.viewError || !displayingAnalysis())return;
+  analysis.viewRequest=recordCall({op:'view-analysis',runId:analysis.id})
+    .then(()=>{analysis.viewed=true;},error=>{
+      analysis.viewError=error.message||t.retry;
+      if(state.analysis===analysis)render();
+    })
+    .finally(()=>{delete analysis.viewRequest;});
 }
 document.addEventListener('visibilitychange',markDisplayedAnalysis);
 render();
@@ -760,15 +970,18 @@ app.addEventListener('paste', event => {
 });
 beforeClose(async()=>{
   await pendingAction;
+  closing=true;
   await run(async()=>{
-    try { await flushDraft(); void bridge('close'); }
+    try { await flushDraft(); await state.analysis?.viewRequest; void bridge('close'); }
     catch(error) { await bridge('close.cancel'); throw error; }
   });
-}).catch(error=>{state.error=t.closeGuardUnavailable(error.message);render();});
-run(async()=>{
+  closing=false;
+}).catch(error=>{state.error=t.closeGuardUnavailable(error.message);render();});run(async()=>{
   const initial=await call({op:'bootstrap',resume:true});state.targets=initial.targets;state.clients=initial.clients??[];state.items=initial.items??[];
   state.clientId=state.clients[0]?.id??'';state.targetId=state.targets[0]?.id??'';
   const selectedUnread=state.items.some(item=>item.unread && item.id===initial.journal?.id);
   if(!selectedUnread && state.items.some(item=>item.unread)) await showHistory();
   else if(initial.journal)await openRecord(initial.journal.id,initial,selectedUnread);
+  const intent=await claimIntent('issueReport').catch(()=>null);
+  if(intent) applyDiagnosticPrefill(intent);
 });

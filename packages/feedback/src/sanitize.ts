@@ -5,9 +5,11 @@ export function sanitize(text: string, roots: readonly string[] = []): string {
     result = result.replace(new RegExp(escape(root), 'gi'), '[PROJECT]');
   }
   return result
+    .replace(/\bthread_(?:owned_[a-f0-9]{40}|[a-z0-9]{12,})\b/g, '[ID]')
     .replace(/-----BEGIN [^-\r\n]*(?:PRIVATE KEY|CERTIFICATE)-----[\s\S]*?-----END [^-\r\n]+-----/g, '[REDACTED]')
     .replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9+/_=.-]+/gi, '[REDACTED]')
     .replace(/(["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|password|passwd|secret|authorization|cookie|[\w-]*(?:session|invocation)[\w-]*)["']?\s*[:=]\s*)(?!\[REDACTED\])["']?[^\s,"';&}\]]+["']?/gi, '$1[REDACTED]')
+    .replace(/(\b(?:owner|user|thread|cat|account)[_-]?id["']?\s*[:=]\s*)(?!\[REDACTED\])(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,"';&}\]，。；]+)/gi, '$1[REDACTED]')
     .replace(/\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]+)\b/g, '[REDACTED]')
     .replace(/https?:\/\/[^\s<>"']+/gi, raw => {
       try {
@@ -20,10 +22,9 @@ export function sanitize(text: string, roots: readonly string[] = []): string {
       } catch { return '[URL]'; }
     })
     .replace(/(["'])(?:[A-Z]:[\\/]|%(?:USERPROFILE|(?:LOCAL)?APPDATA)%)[^"'\r\n]*\1/gi, '$1[PATH]$1')
-    .replace(/[A-Z]:[\\/]+(?:Users|Documents and Settings)[\\/]+[^\\/<>:"'\r\n]+(?=[\\/]|$|[\r\n"'])/gi, '[HOME]')
+    .replace(/(?:\bfile:\/\/|\b[A-Z]:[\\/]|\\\\[^\s\\/<>"']+[\\/])[^\r\n\t<>"'\x60|，。；]*/gi, '[PATH]')
     .replace(/%(?:USERPROFILE|(?:LOCAL)?APPDATA)%(?:[\\/][^<>"'\r\n]*)?/gi, '[PATH]')
     .replace(/\/(?:Users|home)\/[^/\s]+/g, '[HOME]')
-    .replace(/\b[A-Z]:[\\/][^\s<>"']+/gi, '[PATH]')
     .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[EMAIL]')
     .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '[IP]')
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '[ID]');

@@ -12,6 +12,7 @@ import { buildAgyNativePolicy, discoverAdmittedWorkspaceCustomizations, prefligh
 import { createAgyNativeRunProfile } from './native-cli/agy-native-run-profile.ts';
 import { materializeAgyNativeSettings } from './native-cli/agy-native-settings.ts';
 import { materializeAgyNativeSkills, retireAgyNativeLegacySkillAlias } from './native-cli/agy-native-skills.ts';
+import { canonicalNativePath, isNativeLink, sameNativePath } from './native-cli/path-links.ts';
 import {
   escapePowerShellSingleQuotedLiteral,
   windowsPowerShellPath,
@@ -23,12 +24,12 @@ function bindingPath(profileHome, sessionId, create = false) {
   if (!nativeKey.test(sessionId)) throw new Error('Invalid Antigravity conversation');
   const root = join(dirname(dirname(profileHome)), 'bindings');
   const directory = lstatSync(root, { throwIfNoEntry: false });
-  if (directory && (!directory.isDirectory() || directory.isSymbolicLink()))
+  if (directory && (!directory.isDirectory() || isNativeLink(root, directory)))
     throw new Error('Antigravity binding directory is unsafe');
   if (!directory && create) mkdirSync(root, { mode: 0o700 });
   const file = join(root, createHash('sha256').update(sessionId).digest('hex'));
   const entry = lstatSync(file, { throwIfNoEntry: false });
-  if (entry && (!entry.isFile() || entry.isSymbolicLink())) throw new Error('Antigravity binding is unsafe');
+  if (entry && (!entry.isFile() || isNativeLink(file, entry))) throw new Error('Antigravity binding is unsafe');
   return { file, exists: Boolean(entry) };
 }
 
@@ -40,7 +41,7 @@ function hasBinding(profileHome, sessionId) {
 function verifyLogin(directory) {
   const file = join(directory, '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
   const stat = lstatSync(file, { throwIfNoEntry: false });
-  if (!stat?.isFile() || stat.isSymbolicLink() || (process.platform !== 'win32' && (stat.mode & 0o077) !== 0))
+  if (!stat?.isFile() || isNativeLink(file, stat) || (process.platform !== 'win32' && (stat.mode & 0o077) !== 0))
     throw new Error('Antigravity account login unavailable');
   const { auth_method: method, token } = JSON.parse(readFileSync(file, 'utf8'));
   const expiresAt = Date.parse(token?.expiry);
@@ -68,7 +69,7 @@ function resolveProfile(input) {
   const trusted = fields['agyProfile.trustedWorkspaces'] ?? [workspace];
   if (!autoApprove && !trusted.some((path) => {
     if (!isAbsolute(path) || !lstatSync(path, { throwIfNoEntry: false })) return false;
-    return realpathSync(path) === workspace;
+    return sameNativePath(canonicalNativePath(path), canonicalNativePath(workspace));
   })) throw new Error('Antigravity workspace is outside the operator trusted workspace list');
   return { autoApprove, fields };
 }

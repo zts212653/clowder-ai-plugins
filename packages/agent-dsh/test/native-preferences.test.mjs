@@ -62,13 +62,14 @@ function makeNative({ model = defaultModel, effort = 'high', confirmConfiguratio
   return { calls, context };
 }
 
-async function runTurn(actions, context, preferences, invocationId) {
+async function runTurn(actions, context, preferences, invocationId, runtimeModel) {
   const result = await Array.fromAsync(actions.startTurn({
     sessionId: hostSessionId, invocationId, prompt: 'request with saved DSH preferences', preferences,
+    acceptsRuntimeModelEvidence: true,
   }, context));
   assert.deepEqual(result, [
     { type: 'output', text: 'reply' },
-    { type: 'done', outcome: 'completed' },
+    { type: 'done', outcome: 'completed', nativeTurnEvidence: { nativeSessionId, runtimeModel } },
   ]);
 }
 
@@ -78,14 +79,14 @@ test('DSH applies saved preferences and cold-clears on the same original native 
   const host = { dataPath: directory.path };
   const initial = plugin.create().start(host);
   assert.equal((await initial.actions.openSession({ sessionId: hostSessionId, instructions: 'identity' }, context)).ok, true);
-  await runTurn(initial.actions, context, { model: overrideModel, effort: 'low' }, 'initial');
+  await runTurn(initial.actions, context, { model: overrideModel, effort: 'low' }, 'initial', overrideModel);
   await initial.stop();
 
   const restarted = plugin.create().start(host);
   assert.equal((await restarted.actions.openSession({
     sessionId: hostSessionId, instructions: 'identity', resume: { nativeSessionId, onUnavailable: 'fail' },
   }, context)).ok, true);
-  await runTurn(restarted.actions, context, {}, 'cold');
+  await runTurn(restarted.actions, context, {}, 'cold', defaultModel);
   assert.deepEqual(calls, [
     ['open', undefined],
     ['configure', 'model', overrideModel],
@@ -102,8 +103,8 @@ test('DSH clears effort while retaining the already selected model', async () =>
   await using directory = await mkdtempDisposable(join(tmpdir(), 'dsh-preference-test-'));
   const { actions } = plugin.create().start({ dataPath: directory.path });
   assert.equal((await actions.openSession({ sessionId: hostSessionId, instructions: 'identity' }, context)).ok, true);
-  await runTurn(actions, context, { model: overrideModel, effort: 'low' }, 'set');
-  await runTurn(actions, context, { model: overrideModel }, 'clear-effort');
+  await runTurn(actions, context, { model: overrideModel, effort: 'low' }, 'set', overrideModel);
+  await runTurn(actions, context, { model: overrideModel }, 'clear-effort', overrideModel);
   assert.deepEqual(calls, [
     ['open', undefined],
     ['configure', 'model', overrideModel],
@@ -121,7 +122,7 @@ test('DSH respects the unmodified native options of an existing legacy session',
   assert.equal((await actions.openSession({
     sessionId: hostSessionId, instructions: 'identity', resume: { nativeSessionId, onUnavailable: 'fail' },
   }, context)).ok, true);
-  await runTurn(actions, context, {}, 'legacy');
+  await runTurn(actions, context, {}, 'legacy', overrideModel);
   assert.deepEqual(calls, [
     ['open', nativeSessionId],
     ['prompt', nativeSessionId, overrideModel, 'low'],
@@ -134,12 +135,12 @@ test('DSH restores a legacy conversation to its original observed effort after a
   const initial = plugin.create().start(host);
   const open = { sessionId: hostSessionId, instructions: 'identity', resume: { nativeSessionId, onUnavailable: 'fail' } };
   assert.equal((await initial.actions.openSession(open, context)).ok, true);
-  await runTurn(initial.actions, context, { effort: 'high' }, 'explicit');
+  await runTurn(initial.actions, context, { effort: 'high' }, 'explicit', overrideModel);
   await initial.stop();
 
   const restarted = plugin.create().start(host);
   assert.equal((await restarted.actions.openSession(open, context)).ok, true);
-  await runTurn(restarted.actions, context, {}, 'cleared');
+  await runTurn(restarted.actions, context, {}, 'cleared', overrideModel);
   assert.deepEqual(calls, [
     ['open', nativeSessionId],
     ['configure', 'reasoning_effort', 'high'],
@@ -179,7 +180,7 @@ test('DSH clears an imported override with the original legacy preferences and e
   assert.equal((await actions.openSession({
     sessionId: hostSessionId, instructions: 'identity', resume: { nativeSessionId, onUnavailable: 'fail' },
   }, context)).ok, true);
-  await runTurn(actions, context, {}, 'legacy-clear');
+  await runTurn(actions, context, {}, 'legacy-clear', defaultModel);
   assert.deepEqual(calls, [
     ['open', nativeSessionId],
     ['configure', 'model', defaultModel],
@@ -199,7 +200,7 @@ test('DSH resets the already selected model using its verified launch default', 
   assert.equal((await actions.openSession({
     sessionId: hostSessionId, instructions: 'identity', resume: { nativeSessionId, onUnavailable: 'fail' },
   }, context)).ok, true);
-  await runTurn(actions, context, {}, 'native-default');
+  await runTurn(actions, context, {}, 'native-default', defaultModel);
   assert.deepEqual(calls, [
     ['open', nativeSessionId],
     ['configure', 'model', defaultModel],
@@ -230,12 +231,12 @@ test('DSH can cold-open a new Worker conversation which had no model or effort o
   const first = makeNative({ model: defaultModel, effort: 'low' });
   const open = { sessionId: hostSessionId, instructions: 'identity' };
   assert.equal((await initial.actions.openSession(open, first.context)).ok, true);
-  await runTurn(initial.actions, first.context, undefined, 'initial');
+  await runTurn(initial.actions, first.context, undefined, 'initial', defaultModel);
   await initial.stop();
 
   const restored = makeNative({ model: defaultModel, effort: 'low', originalPreferences: { provenance: 'unverified' } });
   const restarted = plugin.create().start(host);
   assert.equal((await restarted.actions.openSession({ ...open, resume: { nativeSessionId } }, restored.context)).ok, true);
-  await runTurn(restarted.actions, restored.context, {}, 'cold-clear');
+  await runTurn(restarted.actions, restored.context, {}, 'cold-clear', defaultModel);
   assert.deepEqual(restored.calls, [['open', nativeSessionId], ['prompt', nativeSessionId, defaultModel, 'low']]);
 });

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
@@ -9,7 +9,7 @@ import { partitionAgyNativeL0Markdown } from '../src/native-cli/agy-native-l0-ru
 const brand = { name: 'fixture-brand', displayName: 'Fixture Brand' };
 
 function fixture() {
-  const base = mkdtempSync(join(tmpdir(), 'f325-agy-agent-file-'));
+  const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'f325-agy-agent-file-')));
   return { base, cleanup: () => rmSync(base, { recursive: true, force: true }) };
 }
 
@@ -36,7 +36,7 @@ describe('F325 native L0 agent and live always_on rules artifact', () => {
       assert.equal(first.agentName, 'cat-cafe-host-gemini-carbon');
       assert.equal(
         first.filePath,
-        join(realpathSync(f.base), '.gemini', 'config', 'agents', 'cat-cafe-host-gemini-carbon', 'agent.md'),
+        join(realpathSync.native(f.base), '.gemini', 'config', 'agents', 'cat-cafe-host-gemini-carbon', 'agent.md'),
       );
       assert.ok(first.rulePaths.length >= 1);
       const firstAgentContent = readFileSync(first.filePath, 'utf8');
@@ -160,11 +160,16 @@ describe('F325 native L0 agent and live always_on rules artifact', () => {
         /real user HOME|isolated/i,
       );
       const target = join(f.base, 'elsewhere');
+      mkdirSync(target);
+      assert.deepEqual(readdirSync(target), []);
       symlinkSync(target, join(f.base, '.gemini'), process.platform === 'win32' ? 'junction' : 'dir');
       assert.throws(
         () => materializeAgyNativeAgentFile({ profileHome: f.base, catId: 'gemini38', brand, systemPrompt: 'L0\n' }),
         /symlink/i,
       );
+      assert.equal(realpathSync.native(join(f.base, '.gemini')), realpathSync.native(target));
+      assert.deepEqual(readdirSync(target), [], 'rejected profile link target must remain untouched');
+      assert.equal(existsSync(join(target, 'config')), false);
     } finally {
       f.cleanup();
     }

@@ -52,6 +52,9 @@ const closure = await materializeLockedDependencies({
       filter: async (path) => {
         const subpath = path.slice(source.length + 1).split(/[\\/]/u);
         if (['build', 'node_modules'].includes(subpath[0])) return false;
+        // Changelogs are non-runtime documentation and can carry unrelated
+        // upstream issue references; licenses and notices stay in the closure.
+        if (subpath.length === 1 && /^changelog\.md$/iu.test(subpath[0])) return false;
         const stat = await lstat(path);
         assert.ok(stat.isFile() || stat.isDirectory(), `Non-physical package member: ${path}`);
         return true;

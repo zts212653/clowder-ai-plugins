@@ -45,6 +45,11 @@ export async function* runKimiAcp(runtime, input, session, signal) {
     await child.endInput();
     let terminal;
     for await (const record of records) {
+      if (record.event === 'acp_rejected') {
+        if (record.stage === 'session_close') throw new Error('Kimi ACP session close failed');
+        if (record.stage === 'native_exit') throw new Error('Kimi ACP native process did not close cleanly');
+        throw new Error('Kimi ACP native request failed');
+      }
       if (record.event !== 'acp_frame') throw new Error('Kimi ACP returned an unexpected frame');
       if (terminal) continue;
       if (record.frame.kind === 'terminal') terminal = record.frame;

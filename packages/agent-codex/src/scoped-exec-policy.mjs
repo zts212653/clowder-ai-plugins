@@ -15,6 +15,8 @@ export function applyScopedExecPolicy(args, config) {
   config('web_search', 'disabled');
   config('apps._default.enabled', false);
   for (const feature of [...readonlyFeatures, 'multi_agent', 'hooks']) config('features.' + feature, false);
+  config('features.default_mode_request_user_input', false);
+  config('tools.experimental_request_user_input.enabled', false);
   config('features.code_mode_host', true);
   config('agents.enabled', false);
   config('features.multi_agent_v2', { enabled: false, disable_native_tools: true });

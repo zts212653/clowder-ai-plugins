@@ -10,6 +10,7 @@ import {
   isControlledAgyOAuthAlias,
   isControlledAgySharedFileAlias,
 } from './native-file-security.ts';
+import { isNativeLink, sameNativePath } from './path-links.ts';
 
 const SHARED_DIRECTORIES = ['brain', 'conversations', 'implicit'];
 const AGY_OAUTH_FILE = 'antigravity-oauth-token';
@@ -39,7 +40,7 @@ function assertAgyCredentialHome(home: string): void {
   const dirs = [home, join(home, '.gemini'), join(home, '.gemini', 'antigravity-cli')];
   for (const path of dirs) {
     const stat = lstatSync(path);
-    if (!stat.isDirectory() || stat.isSymbolicLink() || (process.platform !== 'win32' && (stat.mode & 0o077) !== 0))
+    if (!stat.isDirectory() || isNativeLink(path, stat) || (process.platform !== 'win32' && (stat.mode & 0o077) !== 0))
       throw new Error('agy_account_directory_unsafe');
   }
   if (!areWin32DirectoriesAclPrivate(dirs)) throw new Error('agy_account_directory_unsafe');
@@ -48,7 +49,7 @@ function assertAgyCredentialHome(home: string): void {
 function directory(path: string, hardenWin32 = false): void {
   const stat = lstatSync(path, { throwIfNoEntry: false });
   if (stat) {
-    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('agy_account_view_directory_unsafe');
+    if (!stat.isDirectory() || isNativeLink(path, stat)) throw new Error('agy_account_view_directory_unsafe');
     if (hardenWin32 && !areWin32DirectoriesAclPrivate([path])) throw new Error('agy_account_view_directory_unsafe');
     return;
   }
@@ -86,11 +87,12 @@ function link(
   const win32Mode = process.platform === 'win32' || options.forceWin32HardlinkFallback;
   const stat = lstatSync(path, { throwIfNoEntry: false });
   if (stat) {
-    if (stat.isSymbolicLink() && resolve(readlinkSync(path)) === target) return;
-    if (win32Mode && !isDirectory && stat.isFile() && !stat.isSymbolicLink()) {
+    if (sameAccountViewLink(path, stat, target, isDirectory)) return;
+    if (isNativeLink(path, stat)) throw new Error('agy_account_view_link_changed');
+    if (win32Mode && !isDirectory && stat.isFile()) {
       const targetStat = lstatSync(target, { throwIfNoEntry: false });
       if (targetStat) {
-        if (!targetStat.isFile() || targetStat.isSymbolicLink()) throw new Error('agy_account_view_link_changed');
+        if (!targetStat.isFile() || isNativeLink(target, targetStat)) throw new Error('agy_account_view_link_changed');
         if (stat.dev === targetStat.dev && stat.ino === targetStat.ino) return;
         // Canonical file was atomically replaced (e.g. OAuth re-login created a new inode):
         // re-link the view alias atomically without copying any file contents.
@@ -131,7 +133,7 @@ function link(
     if (win32Mode && (error as NodeJS.ErrnoException).code === 'EPERM') {
       const targetStat = lstatSync(target, { throwIfNoEntry: false });
       if (!targetStat) return;
-      if (targetStat.isFile() && !targetStat.isSymbolicLink()) {
+      if (targetStat.isFile() && !isNativeLink(target, targetStat)) {
         try {
           options.linkSyncFn(target, path);
         } catch (linkError) {
@@ -142,6 +144,38 @@ function link(
     }
     throw error;
   }
+}
+
+function canonicalResolvedOrMissing(path: string): string | undefined {
+  try {
+    return canonicalWin32Path(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+function sameAccountViewLink(
+  path: string,
+  stat: ReturnType<typeof lstatSync>,
+  target: string,
+  isDirectory: boolean,
+): boolean {
+  if (!stat.isSymbolicLink() && !isNativeLink(path, stat)) return false;
+  const actual = canonicalResolvedOrMissing(path);
+  if (actual !== undefined) {
+    const expected = canonicalResolvedOrMissing(target);
+    return expected !== undefined && sameNativePath(actual, expected);
+  }
+  // Only the host-created absolute file alias whose canonical target is
+  // explicitly absent (ENOENT) may intentionally remain dangling until the
+  // CLI creates that future file. Never apply this allowance to directories,
+  // existing/unknown targets, or normalized/relative link content.
+  if (isDirectory || !stat.isSymbolicLink() || !isAbsolute(target)) return false;
+  const targetStat = lstatSync(target, { throwIfNoEntry: false });
+  if (targetStat !== undefined) return false;
+  const recorded = readlinkSync(path);
+  return isAbsolute(recorded) && recorded === target;
 }
 
 /**
@@ -178,7 +212,7 @@ export function prepareAgyAccountDataView(
     else {
       const stat = lstatSync(target, { throwIfNoEntry: false });
       if (stat) {
-        if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('agy_shared_session_file_unsafe');
+        if (!stat.isFile() || isNativeLink(target, stat)) throw new Error('agy_shared_session_file_unsafe');
         if (
           stat.nlink !== 1 &&
           (process.platform !== 'win32' ||
@@ -193,7 +227,7 @@ export function prepareAgyAccountDataView(
   const oauthTarget = join(account, '.gemini', 'antigravity-cli', AGY_OAUTH_FILE);
   const oauthStat = lstatSync(oauthTarget, { throwIfNoEntry: false });
   if (oauthStat) {
-    if (!oauthStat.isFile() || oauthStat.isSymbolicLink()) throw new Error('agy_shared_session_file_unsafe');
+    if (!oauthStat.isFile() || isNativeLink(oauthTarget, oauthStat)) throw new Error('agy_shared_session_file_unsafe');
     if (
       oauthStat.nlink !== 1 &&
       (process.platform !== 'win32' ||

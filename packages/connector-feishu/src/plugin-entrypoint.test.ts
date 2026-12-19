@@ -294,6 +294,46 @@ test('replayed Feishu webhook derives the same Host idempotency and source event
   await active.stop({reason:'test'});
 });
 
+test('webhook media download addresses the IM message, not the delivery event ID', async () => {
+  const drafts: unknown[] = [];
+  const downloads: Array<{ sourceEventId: string; platformKey: string }> = [];
+  const outbound = {
+    async sendFormattedReply() {}, async sendMedia() {}, async sendReply() {},
+    async downloadInboundMedia(locator: { sourceEventId: string; platformKey: string }) {
+      downloads.push(locator);
+      return Buffer.from('provider-bytes');
+    },
+  } as unknown as FeishuAdapter;
+  const entrypoint = createFeishuPluginModule(options => ({
+    get outbound() { return outbound; },
+    async start() {}, async stop() {},
+    async handleWebhook() {
+      await options.host.deliver({
+        externalConversationId: 'chat-1', providerMessageId: 'event-1',
+        mediaSourceMessageId: 'message-1', text: 'report',
+        attachments: [{ type: 'file', platformKey: 'private-file-key', fileName: 'report.pdf' }],
+        conversation: { type: 'direct' },
+      });
+      return { kind: 'processed', messageId: 'event-1' };
+    },
+  } as unknown as FeishuConnectorRuntime<FeishuAdapter>));
+  const active = await entrypoint.create(manifest).start(host(
+    { appId: 'app' }, { appSecret: 'secret' }, [], drafts,
+  ));
+  await active.actions['feishu.webhook']?.({ request: {
+    method: 'POST', path: 'feishu/events', query: {},
+    body: { event: 'media' }, rawBody: Buffer.from('{}'), headers: {},
+  } });
+  const reference = ((drafts[0] as { payload: { elements: Array<{ kind: string; payload: { reference?: string } }> } })
+    .payload.elements.find(element => element.kind === 'media_ref')?.payload.reference);
+  assert.equal(typeof reference, 'string');
+  for await (const _chunk of active.streams!.read(reference!)) { /* consume */ }
+  assert.deepEqual(downloads, [{
+    sourceEventId: 'message-1', type: 'file', platformKey: 'private-file-key', fileName: 'report.pdf',
+  }]);
+  await active.stop({ reason: 'test' });
+});
+
 function richDelivery() {
   return {kind:'message' as const,
     deliveryId: 'delivery-1', threadId: 'thread-1',

@@ -302,7 +302,7 @@ export function host(
       },
     },
     external: { endpoint: 'http://127.0.0.1/unused', token: 'unused' },
-    dataPath: '/tmp/memory-plugin-test-data',
+      dataPath: join(tmpdir(), 'memory-plugin-test-data'),
     log: () => undefined,
     memoryDatabase: { canonicalPath: evidencePath, storageFormat: 1 },
     memoryData: { dataDir: dataDirectory, eventDbPath: ':memory:' },

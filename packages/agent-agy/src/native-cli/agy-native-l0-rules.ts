@@ -1,6 +1,7 @@
 import { lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { canonicalNativePath, isNativeLink, sameNativePath } from './path-links.ts';
 
 /** Keep well below AGY CLI 1.5.x's 24,000-byte per-rule file ceiling. */
 export const MAX_AGY_RULE_BODY_BYTES = 16_000;
@@ -17,7 +18,7 @@ function lstatIfPresent(path: string) {
 
 function ensureIsolatedDirectory(path: string): void {
   const stat = lstatIfPresent(path);
-  if (stat?.isSymbolicLink()) throw new Error(`AGY native profile path must not be a symlink: ${path}`);
+  if (stat && isNativeLink(path, stat)) throw new Error(`AGY native profile path must not be a symlink: ${path}`);
   if (stat && !stat.isDirectory()) throw new Error(`AGY native profile path must be a directory: ${path}`);
   if (!stat) mkdirSync(path, { mode: 0o700 });
 }
@@ -111,8 +112,10 @@ export function materializeAgyNativeL0Rules(input: {
   readonly renderedRules: string;
 } {
   const suppliedHome = resolve(input.profileHome);
-  if (lstatSync(suppliedHome).isSymbolicLink()) throw new Error('AGY native profile HOME must not be a symlink');
-  if (suppliedHome === resolve(homedir())) throw new Error('AGY native rules require an isolated profile HOME');
+  if (isNativeLink(suppliedHome, lstatSync(suppliedHome))) throw new Error('AGY native profile HOME must not be a symlink');
+  if (sameNativePath(canonicalNativePath(suppliedHome), canonicalNativePath(homedir()))) {
+    throw new Error('AGY native rules require an isolated profile HOME');
+  }
 
   let rulesDir = suppliedHome;
   for (const segment of ['.gemini', 'config', 'rules']) {

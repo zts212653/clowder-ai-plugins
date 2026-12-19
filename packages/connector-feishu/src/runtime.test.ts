@@ -182,7 +182,7 @@ test('webhook runtime verifies provider input and delivers resolved provider fac
 });
 
 test('webhook replay uses the provider event ID as the stable Host source key', async () => {
-  const delivered: Array<{ providerMessageId: string }> = [];
+  const delivered: Array<{ providerMessageId: string; mediaSourceMessageId?: string }> = [];
   const runtime = createFeishuConnectorRuntime({
     config: { appId: 'app', appSecret: 'secret', connectionMode: 'webhook' },
     host: { deliver: async message => { delivered.push(message); } },
@@ -193,6 +193,9 @@ test('webhook replay uses the provider event ID as the stable Host source key', 
   await runtime.handleWebhook({ body });
   await runtime.handleWebhook({ body });
   assert.deepEqual(delivered.map(message => message.providerMessageId), ['event-1', 'event-1']);
+  // Media resources are addressed by the IM message ID, which a webhook
+  // delivery event ID does not replace.
+  assert.deepEqual(delivered.map(message => message.mediaSourceMessageId), ['message-1', 'message-1']);
   await runtime.stop();
 });
 

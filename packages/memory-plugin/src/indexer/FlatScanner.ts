@@ -1,6 +1,6 @@
 // F186 Phase B: Level 0 scanner — indexes any markdown directory without structure assumptions
 
-import { lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { matchGlob } from './CatCafeScanner.js';
 import type { ScannedEvidence } from './interfaces.js';
@@ -134,12 +134,23 @@ export class FlatScanner {
 
 function isGitRepositoryRoot(dir: string): boolean {
   const gitPath = join(dir, '.git');
-  const stat = lstatSync(gitPath, { throwIfNoEntry: false });
-  if (stat?.isDirectory()) return true;
-  // A symlink or an arbitrary file named .git is not proof of a repository boundary.
-  if (!stat?.isFile()) return false;
-  const marker = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(readFileSync(gitPath, 'utf-8'));
-  return Boolean(marker?.[1].trim());
+  try {
+    const stat = lstatSync(gitPath, { throwIfNoEntry: false });
+    if (!stat) return false;
+    if (stat.isDirectory()) {
+      if (process.platform !== 'win32') return true;
+      // A junction can present as a directory on Windows; resolve it before
+      // treating it as repository metadata.
+      return relative(join(realpathSync.native(dir), '.git'), realpathSync.native(gitPath)) === '';
+    }
+    // A symlink or an arbitrary file named .git is not proof of a repository boundary.
+    if (!stat.isFile()) return false;
+    const marker = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(readFileSync(gitPath, 'utf-8'));
+    return Boolean(marker?.[1].trim());
+  } catch {
+    // Conservative: an unreadable metadata probe must not let a scan enter a repository.
+    return true;
+  }
 }
 
 function relativeWithinRoot(boundRoot: string, file: string): string | null {

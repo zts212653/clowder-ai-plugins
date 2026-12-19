@@ -52,7 +52,7 @@ function threadTitle(message: FeishuHostInboundMessage): string {
 
 async function draft(context: FeatureContext, message: FeishuHostInboundMessage) {
   const retained = await retainInboundMedia(
-    context, CONNECTOR_ID, 'feishu-media', message.providerMessageId,
+    context, CONNECTOR_ID, 'feishu-media', message.mediaSourceMessageId ?? message.providerMessageId,
     (message.attachments ?? []).map(attachment => ({
       type: attachment.type, platformKey: attachment.platformKey,
       ...(attachment.fileName === undefined ? {} : { fileName: attachment.fileName }),
