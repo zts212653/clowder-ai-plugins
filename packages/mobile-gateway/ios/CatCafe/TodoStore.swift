@@ -67,6 +67,18 @@ struct TodoTransientReceipt: Equatable {
     }
 }
 
+/// One rejected handoff's edits belong to the exact published revision, across presentations.
+@MainActor
+@Observable
+final class HandoffRejectionDraft: Identifiable {
+    let item: OwnerAttentionItem
+    var reason = ""
+    var detail = ""
+
+    init(item: OwnerAttentionItem) { self.item = item }
+    var feedback: JSONValue? { HandoffFeedback.make(reason: reason, detail: detail) }
+}
+
 private struct DecisionWriteSeen {
     let lost: Bool
     let status: Int?
@@ -113,6 +125,7 @@ final class TodoStore {
     var f128Drafts: [String: ThreadApproveDraft] = [:]
     /// Per-mention inline reply drafts keyed by `OwnerAttentionItem.id`; survives refreshes until sent or pairing resets.
     private(set) var mentionDrafts: [String: String] = [:]
+    private(set) var handoffRejections: [String: HandoffRejectionDraft] = [:]
     /// Per-card F128 inline revision instructions keyed by `proposalId`.
     var f128Instructions: [String: String] = [:]
     /// Per-round F128 revision instructions keyed by `round.key`.
@@ -250,6 +263,7 @@ final class TodoStore {
         driftedProposals = [:]
         f128Drafts = [:]
         mentionDrafts = [:]
+        handoffRejections = [:]
         f128Instructions = [:]
         roundInstructions = [:]
         roundLocalAsks = [:]
@@ -947,8 +961,28 @@ final class TodoStore {
     /// A retained row or an open feedback sheet may predate the current published card.
     func isCurrentOriginal(_ item: OwnerAttentionItem) -> Bool {
         guard let current = snapshot?.items.first(where: { $0.id == item.id }) else { return false }
-        return current.version == item.version && current.decision?.approval == item.decision?.approval
+        return Self.sameOriginal(current, item)
+    }
+
+    private static func sameOriginal(_ current: OwnerAttentionItem, _ item: OwnerAttentionItem) -> Bool {
+        current.id == item.id && current.version == item.version && current.decision?.approval == item.decision?.approval
             && current.decision?.raw["originalApprovalCard"] == item.decision?.raw["originalApprovalCard"]
+    }
+
+    func handoffRejection(for item: OwnerAttentionItem) -> HandoffRejectionDraft? {
+        guard item.decision?.approval?.sourceFeatureId == "F225", isCurrentOriginal(item),
+              !decidedItemIds.contains(item.id) else { return nil }
+        if let draft = handoffRejections[item.id], Self.sameOriginal(draft.item, item) { return draft }
+        let draft = HandoffRejectionDraft(item: item)
+        handoffRejections[item.id] = draft
+        return draft
+    }
+
+    func cancelHandoffRejection(_ draft: HandoffRejectionDraft) {
+        // A delayed dismissal cannot erase edits for a newer revision.
+        if handoffRejections[draft.item.id] === draft {
+            handoffRejections.removeValue(forKey: draft.item.id)
+        }
     }
 
     private struct ProducerSendResult {
@@ -1067,6 +1101,7 @@ final class TodoStore {
                     await verifyOriginalProducers(for: [snapshotItem], client: client, expectedEpoch: epoch, expectedSeq: nil)
                 }
             } else if read.state == "settled" || read.state == "gone" {
+                handoffRejections.removeValue(forKey: itemId)
                 decidedItemIds.insert(itemId)
                 pendingAttempts.removeValue(forKey: itemId)
                 writeSeenByItemId.removeValue(forKey: itemId)
@@ -1095,6 +1130,9 @@ final class TodoStore {
         let previouslyUnconfirmed = prior?.isUnconfirmed == true
         let ownAction = previouslyUnconfirmed && prior?.mailboxAction != nil
         let lost = seen?.lost == true || previouslyUnconfirmed
+        if read.state == "settled" || read.state == "gone" {
+            handoffRejections.removeValue(forKey: itemId)
+        }
 
         switch read.state {
         case "settled":

@@ -425,7 +425,7 @@ final class PhoneTodoBilingualUITests: XCTestCase {
         shot("original-02-prior-manifest")
 
         let seq = mock.lastSeq()
-        mock.call("POST", "dev/original-approvals", body: ["version": 2])
+        mock.call("POST", "dev/original-approvals", body: ["version": 2, "failFirstRejection": true])
         app.buttons["todoRefreshButton"].tap()
         let handoff = app.buttons["todoAction-example-f225-approve"]
         let reject = app.buttons["todoAction-example-f225-reject"]
@@ -483,6 +483,24 @@ final class PhoneTodoBilingualUITests: XCTestCase {
         if !submit.isHittable { app.swipeUp() }
         shot("original-07-en-reasons")
         submit.tap()
+        // The POST and the first confirmation both fail. Only an explicit retry may write again.
+        let reread = app.buttons["handoffReread"]
+        must(reread, 12)
+        XCTAssertFalse(submit.isEnabled)
+        XCTAssertFalse(app.buttons["handoffSkip"].isEnabled)
+        XCTAssertTrue(other.isSelected)
+        XCTAssertEqual(field.value as? String, "Keep the current checkpoint.")
+        let beforeRead = mock.lastSeq()
+        if !reread.isHittable { app.swipeUp() }
+        reread.tap()
+        waitUntilEnabled(submit, timeout: 12, message: "A not_done result reopens this revision")
+        let recovery = mock.requests(since: beforeRead)
+        XCTAssertTrue(recovery.contains { $0.method == "GET" && $0.path.hasPrefix("/v1/todo/items/") })
+        XCTAssertFalse(recovery.contains { $0.method == "POST" && $0.path.hasPrefix("/v1/session-handoff/") })
+        XCTAssertTrue(other.isSelected)
+        XCTAssertEqual(field.value as? String, "Keep the current checkpoint.")
+        if !submit.isHittable { app.swipeUp() }
+        submit.tap()
         must(app.staticTexts["Declined · the current session continues"], 12)
         scrollTo(profile, maxSwipes: 6)
         profile.tap()
@@ -491,9 +509,12 @@ final class PhoneTodoBilingualUITests: XCTestCase {
         let writes = mock.requests(since: before).filter {
             $0.method == "POST" && ($0.path.hasPrefix("/v1/session-handoff/") || $0.path.hasPrefix("/v1/profile-updates/"))
         }
-        XCTAssertEqual(writes.map(\.path), ["/v1/session-handoff/example-f225/reject", "/v1/profile-updates/example-f231/approve"])
-        let feedback = try XCTUnwrap(writes.first?.body?["feedback"] as? [String: String])
-        XCTAssertEqual(feedback, ["reasonCode": "other", "detail": "Keep the current checkpoint."])
+        let rejectPath = "/v1/session-handoff/example-f225/reject"
+        XCTAssertEqual(writes.map(\.path), [rejectPath, rejectPath, "/v1/profile-updates/example-f231/approve"])
+        for write in writes.prefix(2) {
+            let feedback = try XCTUnwrap(write.body?["feedback"] as? [String: String])
+            XCTAssertEqual(feedback, ["reasonCode": "other", "detail": "Keep the current checkpoint."])
+        }
         XCTAssertTrue(writes.last?.body?.isEmpty == true)
         app.buttons["todoCloseButton"].tap()
         must(app.buttons["tabWorks"], 8)

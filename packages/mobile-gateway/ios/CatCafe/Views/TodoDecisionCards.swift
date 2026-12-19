@@ -9,7 +9,7 @@ struct TodoDecisionCardView: View {
     let onOpenThread: (String, String?) -> Void
 
     @State private var showEditFields = false
-    @State private var rejectingHandoff: OwnerAttentionItem?
+    @State private var rejectingHandoff: HandoffRejectionDraft?
     @State private var f139DetailsExpanded: Bool? = nil
     @State private var f221OriginalExpanded: Bool? = nil
 
@@ -182,7 +182,7 @@ struct TodoDecisionCardView: View {
             }
         }
         .sheet(item: $rejectingHandoff, onDismiss: { todo.setEditing(item.id, editing: false) }) { presented in
-            HandoffFeedbackSheet(item: presented)
+            HandoffFeedbackSheet(draft: presented)
         }
         .padding(14)
         .background(Palette.canvas, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -1072,8 +1072,9 @@ struct TodoDecisionCardView: View {
                 let isPrimary = action.id == "approve" || action.id == "request-revision"
                 Button {
                     if item.decision?.approval?.sourceFeatureId == "F225" && action.id == "reject" {
+                        guard let draft = todo.handoffRejection(for: item) else { return }
                         todo.setEditing(item.id, editing: true)
-                        rejectingHandoff = item
+                        rejectingHandoff = draft
                     } else {
                         Task { await todo.executeCardAction(action, for: item, client: app.client) }
                     }

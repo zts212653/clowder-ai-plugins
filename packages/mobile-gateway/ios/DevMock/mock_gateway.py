@@ -385,6 +385,7 @@ class State:
         self.todo_snapshot_version = 1
         self.todo_items = []
         self.todo_originals = {}
+        self.handoff_outage = None
         self.todo_manifest = [
             {"id": "F128", "label": "线程", "badgeLabel": "Thread", "cardContractVersion": 2, "lifecycleVersion": 1, "decisionSurface": "inline_card"},
             {"id": "F139", "label": "定时", "badgeLabel": "Schedule", "cardContractVersion": 2, "lifecycleVersion": 1, "decisionSurface": "inline_card"},
@@ -1093,7 +1094,7 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
                 "running": running["id"],
             }
 
-    def seed_original_approvals(self, version=2):
+    def seed_original_approvals(self, version=2, fail_first_rejection=False):
         """Serve the actual contract inputs in the owner-attention wire shape, with live timestamps."""
         directory = os.path.join(HERE, "..", "CatCafeKit", "Tests", "CatCafeKitTests", "Fixtures")
         now = now_ms()
@@ -1118,6 +1119,7 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
         with self.lock:
             self.todo_manifest = [row for row in self.todo_manifest if row["id"] not in ("F225", "F231")] + manifest
             self.todo_originals = records
+            self.handoff_outage = "reject" if fail_first_rejection else None
             self.todo_items = items
             self.todo_settled = []
             self.todo_settled_by_item_id = {}
@@ -2144,8 +2146,14 @@ class Handler(BaseHTTPRequestHandler):
             with STATE.lock:
                 found = next((it for it in STATE.todo_items if it["id"] == item_id), None)
                 settled = getattr(STATE, "todo_settled_by_item_id", {}).get(item_id)
+                outage = STATE.handoff_outage if item_id == "decision:approval:F225:example-f225" else None
+                if outage in ("read", "recover"):
+                    STATE.handoff_outage = "recover" if outage == "read" else None
+            if outage == "read":
+                return self.send_json(503, {"error": "Confirmation unavailable"})
             if found:
                 return self.send_json(200, {
+                    **({"attempt": {"outcome": "not_done", "reason": "still_open"}} if outage == "recover" else {}),
                     "v": 1,
                     "ownerUserId": "owner_demo",
                     "id": item_id,
@@ -2364,7 +2372,9 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["dev", "polish-fixtures"]:
             return self.send_json(200, STATE.seed_polish_fixtures())
         if parts == ["dev", "original-approvals"]:
-            return self.send_json(200, STATE.seed_original_approvals(body.get("version", 2)))
+            return self.send_json(200, STATE.seed_original_approvals(
+                body.get("version", 2), body.get("failFirstRejection", False)
+            ))
         if parts == ["dev", "todo-fixtures"]:
             return self.send_json(200, STATE.seed_todo_fixtures())
         if parts == ["dev", "todo-partial-mentions"]:
@@ -2448,6 +2458,12 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) == 4 and parts[0] == "v1" and parts[1] in ("session-handoff", "profile-updates"):
             feature = "F225" if parts[1] == "session-handoff" else "F231"
             if parts[2] == "example-" + feature.lower() and parts[3] in ("approve", "reject"):
+                with STATE.lock:
+                    fail = feature == "F225" and parts[3] == "reject" and STATE.handoff_outage == "reject"
+                    if fail:
+                        STATE.handoff_outage = "read"
+                if fail:
+                    return self.send_json(503, {"error": "Decision unavailable"})
                 resolution = "accepted" if parts[3] == "approve" else "rejected"
                 return self.send_json(200, STATE.todo_settle_proposal(feature, parts[2], resolution))
             return self.send_json(404, {"error": "Unknown decision"})
