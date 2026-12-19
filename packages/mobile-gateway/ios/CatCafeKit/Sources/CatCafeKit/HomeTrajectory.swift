@@ -70,20 +70,21 @@ public struct HomeTrajectory: Sendable {
 
     private static func timeline(_ records: [JSONValue]) -> [Row] {
         var rows: [Row] = []
-        var pendingTools: [[String]: Int] = [:]
+        var pendingTools = PendingToolCalls()
         for (index, record) in records.enumerated() {
             guard let event = record["event"] else { continue }
             let name = event["toolName"]?.stringValue ?? event["name"]?.stringValue
             switch event["type"]?.stringValue {
             case "tool_use", "tool_start":
                 let nativeId = event["toolUseId"]?.stringValue ?? event["id"]?.stringValue
-                if let key = toolKey(record, event: event, nativeId: nativeId) { pendingTools[key] = rows.count }
+                let scope = toolScope(record, event: event)
+                pendingTools.append(scope: scope, nativeId: nativeId, name: name, rowIndex: rows.count)
                 let tool = Tool(name: name, status: .running, input: event["toolInput"] ?? event["input"], result: nil)
                 rows.append(Row(id: index, content: .tool(tool)))
             case "tool_result":
                 let nativeId = event["toolUseId"]?.stringValue ?? event["tool_use_id"]?.stringValue
-                let key = toolKey(record, event: event, nativeId: nativeId)
-                let previous = key.flatMap { pendingTools.removeValue(forKey: $0) }
+                let scope = toolScope(record, event: event)
+                let previous = pendingTools.consume(scope: scope, nativeId: nativeId, name: name)
                 var tool = Tool(name: name, status: .unknownResult, input: nil, result: nil)
                 if let previous, case .tool(let pending) = rows[previous].content { tool = pending }
                 tool.name = tool.name ?? name
@@ -102,13 +103,51 @@ public struct HomeTrajectory: Sendable {
         return rows
     }
 
-    // Match desktop scoping: explicit child execution takes precedence over the transcript envelope.
-    private static func toolKey(_ record: JSONValue, event: JSONValue, nativeId: String?) -> [String]? {
-        guard let nativeId, !nativeId.isEmpty else { return nil }
+    // Explicit child execution takes precedence over the transcript envelope.
+    private static func toolScope(_ record: JSONValue, event: JSONValue) -> [String] {
         let execution = [event["toolExecutionRef"], event["executionRef"], event["turnInvocationId"], record["invocationId"]]
             .compactMap { $0?.stringValue }.first { !$0.isEmpty }
         return [record["threadId"]?.stringValue ?? "", record["catId"]?.stringValue ?? "",
-                record["sessionId"]?.stringValue ?? "", execution ?? "", nativeId]
+                record["sessionId"]?.stringValue ?? "", execution ?? ""]
+    }
+
+    private struct PendingToolCalls {
+        private struct Call {
+            let rowIndex: Int
+            let name: String
+            let key: [String]?
+        }
+
+        private var callsByScope: [[String]: [Call]] = [:]
+        private var rowsByKey: [[String]: Int] = [:]
+
+        mutating func append(scope: [String], nativeId: String?, name: String?, rowIndex: Int) {
+            let key = Self.key(scope: scope, nativeId: nativeId)
+            let toolName = name ?? ""
+            callsByScope[scope, default: []].append(
+                Call(rowIndex: rowIndex, name: toolName.isEmpty ? "unknown" : toolName, key: key)
+            )
+            if let key { rowsByKey[key] = rowIndex }
+        }
+
+        mutating func consume(scope: [String], nativeId: String?, name: String?) -> Int? {
+            let index: Int?
+            if let key = Self.key(scope: scope, nativeId: nativeId) {
+                guard let rowIndex = rowsByKey[key] else { return nil }
+                index = callsByScope[scope]?.lastIndex { $0.rowIndex == rowIndex }
+            } else {
+                // Some providers omit the ID. Match the newest pending call as desktop does.
+                index = callsByScope[scope]?.lastIndex { name == nil || $0.name == name }
+            }
+            guard let index, let call = callsByScope[scope]?.remove(at: index) else { return nil }
+            if let key = call.key { rowsByKey.removeValue(forKey: key) }
+            return call.rowIndex
+        }
+
+        private static func key(scope: [String], nativeId: String?) -> [String]? {
+            guard let nativeId, !nativeId.isEmpty else { return nil }
+            return scope + [nativeId]
+        }
     }
 
     private static func resultStatus(_ event: JSONValue) -> Tool.Status {

@@ -55,6 +55,54 @@ final class HomeTrajectoryTests: XCTestCase {
         XCTAssertEqual(standalone.resultText, "Standalone result")
     }
 
+    func testUnnumberedResultsConsumeTheNewestMatchingCallInTheirExecution() throws {
+        let source = """
+        {"events":[
+          {"invocationId":"outer","event":{"type":"tool_use","toolName":"Read","toolInput":{"sample":"older"}}},
+          {"invocationId":"outer","event":{"type":"tool_use","toolExecutionRef":"child","toolName":"Read","toolInput":{"sample":"child"}}},
+          {"invocationId":"outer","event":{"type":"tool_use","toolName":"Read","toolInput":{"sample":"newer"}}},
+          {"invocationId":"outer","event":{"type":"tool_use","toolName":"List"}},
+          {"invocationId":"outer","event":{"type":"tool_result","toolName":"Read","toolResultStatus":"ok","content":"newer result"}},
+          {"invocationId":"outer","event":{"type":"tool_result","executionRef":"other","toolName":"Read","toolResultStatus":"error","content":"other result"}},
+          {"invocationId":"outer","event":{"type":"tool_result","executionRef":"child","toolName":"Read","toolResultStatus":"error","content":"child result"}},
+          {"invocationId":"outer","event":{"type":"tool_result","toolName":"Read","toolResultStatus":"ok","content":"older result"}},
+          {"invocationId":"outer","event":{"type":"tool_result","toolName":"Read","content":"unmatched result"}}
+        ]}
+        """
+        let detail = HomeTrajectory(try JSONDecoder().decode(JSONValue.self, from: Data(source.utf8)))
+        let tools = detail.rows.compactMap { row -> HomeTrajectory.Tool? in
+            guard case .tool(let tool) = row.content else { return nil }
+            return tool
+        }
+        XCTAssertEqual(detail.rows.map(\.id), [0, 1, 2, 3, 5, 8])
+        XCTAssertEqual(tools.map { $0.input?["sample"]?.stringValue }, ["older", "child", "newer", nil, nil, nil])
+        XCTAssertEqual(tools.map(\.status), [.done, .error, .done, .running, .error, .unknownResult])
+        XCTAssertEqual(tools.map(\.resultText), [
+            "older result", "child result", "newer result", nil, "other result", "unmatched result",
+        ])
+    }
+
+    func testUnnumberedResultsRetireTheMatchedCallIdAndLeaveUnknownIdsSeparate() throws {
+        let source = """
+        {"events":[
+          {"invocationId":"outer","event":{"type":"tool_start","id":"identified","name":"Read"}},
+          {"invocationId":"outer","event":{"type":"tool_use","toolName":"Read"}},
+          {"invocationId":"outer","event":{"type":"tool_result","toolUseId":"missing","toolName":"Read","content":"unknown id"}},
+          {"invocationId":"outer","event":{"type":"tool_result","toolName":"Read","toolResultStatus":"ok","content":"name match"}},
+          {"invocationId":"outer","event":{"type":"tool_result","toolResultStatus":"ok","content":"no name"}},
+          {"invocationId":"outer","event":{"type":"tool_result","tool_use_id":"identified","toolName":"Read","content":"late numbered result"}}
+        ]}
+        """
+        let detail = HomeTrajectory(try JSONDecoder().decode(JSONValue.self, from: Data(source.utf8)))
+        let tools = detail.rows.compactMap { row -> HomeTrajectory.Tool? in
+            guard case .tool(let tool) = row.content else { return nil }
+            return tool
+        }
+        XCTAssertEqual(detail.rows.map(\.id), [0, 1, 2, 5])
+        XCTAssertEqual(tools.map(\.status), [.done, .done, .unknownResult, .unknownResult])
+        XCTAssertEqual(tools.map(\.resultText), ["no name", "name match", "unknown id", "late numbered result"])
+    }
+
     func testUnavailablePromptDoesNotRenderAnExcerpt() {
         let detail = HomeTrajectory(.object([
             "promptInput": .object([
