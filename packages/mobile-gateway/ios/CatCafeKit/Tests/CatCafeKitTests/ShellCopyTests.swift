@@ -22,8 +22,9 @@ final class ShellCopyTests: XCTestCase {
         XCTAssertTrue(restEn.contains("3"), "Expected count in en copy, got: \(restEn)")
         XCTAssertNotEqual(restZh, restEn)
 
-        // Host #8519 synced headerCountsCopy.subThreads* keys + effortCopy + handledHistoryCopy + F221 corrections.
-        XCTAssertEqual(store.currentVersion, "6c00e7824bd0131877eacf2c6b3308fb7ac7991d80a02473389248924928fa3c")
+        XCTAssertEqual(store.currentVersion, "6b65dbe32f75ef28dad05d7aa6fe33ae62fb2af23e4fb40fbd3a81da81d776db")
+        XCTAssertEqual(store.text("trajectoryCopy.triggerInput", language: .zh), "触发输入")
+        XCTAssertEqual(store.text("trajectoryCopy.toolDetails", language: .en), "View input and result")
         XCTAssertEqual(store.text("headerCountsCopy.subThreads", language: .zh), "子对话")
         XCTAssertEqual(store.text("headerCountsCopy.subThreads", language: .en), "Sub-threads")
         XCTAssertEqual(store.text("headerCountsCopy.subThreadsRunning", args: [.int(2)], language: .zh), "2 条在跑")
