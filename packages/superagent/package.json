@@ -1,6 +1,6 @@
 {
   "name": "@clowder-ai/superagent",
-  "version": "0.1.0-alpha.5",
+  "version": "0.1.0-alpha.21",
   "description": "Resident personal-conversation coordination for Clowder AI",
   "license": "MIT",
   "type": "module",
@@ -23,7 +23,7 @@
     "node": ">=20.0.0"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node scripts/build-ui.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --import tsx --test test/*.test.ts",
     "prepack": "npm run build"

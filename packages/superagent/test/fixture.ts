@@ -6,6 +6,7 @@ import type {
   PluginThreadSummary,
 } from '@clowder-ai/plugin-sdk';
 import type { SuperagentHost } from '../src/runtime.js';
+import type { Preferences } from '../src/state.js';
 
 interface Fixture {
   host: SuperagentHost;
@@ -17,13 +18,8 @@ interface Fixture {
   history: Map<string, PluginThreadMessage[]>;
   messages: Map<string, PluginMessage>;
   config: Map<string, string>;
-  preferences: {
-    v: number;
-    enabled: boolean;
-    name: string;
-    responsibility: string;
-  };
-  seed: () => ReturnType<SuperagentHost['storage']['set']>;
+  preferences: Preferences;
+  seed: (value?: Preferences) => ReturnType<SuperagentHost['storage']['set']>;
   caller: (threadId: string, catId?: string) => PluginActionContext;
 }
 
@@ -73,9 +69,11 @@ export function fixture(): Fixture {
     },
     threads: {
       get: async (id) => threads.get(id) ?? null,
-      list: async () => [...threads.values()],
+      list: async (options) => [...threads.values()].filter((thread) =>
+        !options?.threadIds || options.threadIds.includes(thread.id)),
       readMessages: async (id) => history.get(id) ?? [],
       create: async (input) => {
+        if ('internal' in input) throw new TypeError('Unknown thread creation option');
         const id = `thread-${threads.size}`;
         const thread = {
           id,
@@ -83,7 +81,7 @@ export function fixture(): Fixture {
           deepLinkUrl: `http://localhost/?threadId=${id}`,
           createdAt: 1,
           lastActiveAt: 1,
-          preferredCats: [],
+          preferredCats: input.participants ?? [],
           featureRefs: [],
           projectRef: '/isolated/sample',
         };
@@ -91,11 +89,27 @@ export function fixture(): Fixture {
         return thread;
       },
       update: async (id, patch) => {
+        if ('internal' in patch) throw new TypeError('Unknown thread update option');
         const previous = threads.get(id);
         if (!previous) throw new Error('Unknown thread');
         const next = { ...previous, ...patch };
         threads.set(id, next);
         return next;
+      },
+      getCats: async (id) => {
+        const thread = threads.get(id);
+        const cat = (catId: string) => ({ catId, displayName: catId, aliases: [] as string[] });
+        const participants = (thread?.preferredCats ?? []).map((catId) => ({
+          ...cat(catId),
+          lastMessageAt: 1,
+          messageCount: 1,
+        }));
+        return {
+          participants,
+          routableNow: participants.map(({ catId, displayName, aliases }) => ({ catId, displayName, aliases })),
+          routableNotJoined: [],
+          notRoutable: [],
+        };
       },
     },
     messaging: {
@@ -122,7 +136,9 @@ export function fixture(): Fixture {
         'id' in selector
           ? (tasks.get(selector.id!) ?? null)
           : ([...tasks.values()].find((task) => task.subjectKey === selector.subjectKey) ?? null),
-      list: async () => [...tasks.values()],
+      list: async ({ threadId, kind }) => [...tasks.values()].filter(
+        (task) => (!threadId || task.threadId === threadId) && (!kind || task.kind === kind),
+      ),
       create: async (input) => {
         const previous = [...tasks.values()].find((task) => task.subjectKey === input.subjectKey);
         if (previous) return previous;
@@ -157,15 +173,17 @@ export function fixture(): Fixture {
       update: async (id, patch) => {
         const task = tasks.get(id);
         if (!task) return null;
+        const terminal = 'closure' in (patch.entrustedWork ?? {});
+        if (terminal && patch.status) throw new Error('Terminal closure cannot set task status');
         const next = {
           ...task,
-          ...(patch.status ? { status: patch.status } : {}),
+          status: terminal ? 'done' as const : patch.status ?? task.status,
           ...(task.entrustedWork
             ? {
                 entrustedWork: {
                   ...task.entrustedWork,
                   revision: task.entrustedWork.revision + 1,
-                  ...('closure' in (patch.entrustedWork ?? {}) ? { closure: { state: 'satisfied' } } : {}),
+                  ...(terminal ? { closure: { state: 'satisfied' } } : {}),
                 },
               }
             : {}),
@@ -175,13 +193,23 @@ export function fixture(): Fixture {
       },
     },
   };
-  const preferences = {
+  const preferences: Preferences = {
     v: 1,
     enabled: true,
+    started: false,
+    coordinatorId: 'coordinator',
+    workerIds: ['worker'],
+    threadIds: ['source-a', 'source-b'],
     name: '我的助手',
     responsibility: 'Investigate, implement and verify entrusted sample work. Ask for decisions.',
   };
-  const seed = () => host.storage.set('preferences', preferences);
+  const seed = ({ coordinatorId, workerIds, threadIds, ...stored } = preferences) => {
+    if (coordinatorId) config.set('coordinatorId', coordinatorId);
+    else config.delete('coordinatorId');
+    config.set('workerIds', JSON.stringify(workerIds));
+    config.set('threadIds', JSON.stringify(threadIds));
+    return host.storage.set('preferences', stored);
+  };
   const caller = (threadId: string, catId = 'coordinator'): PluginActionContext => ({
     catId,
     threadId,

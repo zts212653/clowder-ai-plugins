@@ -1,2 +1,5 @@
 plugin:
   entry: 我的助手
+load:
+  loading: 正在打开指挥台…
+  error: 暂时无法打开指挥台。

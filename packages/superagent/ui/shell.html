@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>指挥台</title>
+  <style>{{STYLE}}</style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="identity">
+      <span class="brand-icon" aria-hidden="true">✦</span>
+      <span class="brand-name" id="commander-name">我的助手</span>
+      <span class="status-pill" id="commander-status"></span>
+    </div>
+    <nav class="top-nav" aria-label="助手导航">
+      <button class="nav-btn" id="open-commander" type="button" aria-current="page" aria-controls="app">指挥台</button>
+      <button class="nav-btn" id="open-board" type="button" aria-controls="board">全盘看板</button>
+      <button class="nav-btn" id="open-policy" type="button" aria-controls="policy-view">值守与协同</button>
+    </nav>
+    <span class="patrol">30 秒 · 零 LLM 巡检</span>
+  </header>
+  <div class="workspace">
+  <div class="shell" id="app" role="region" aria-label="指挥台">
+    <aside class="rail" aria-labelledby="rail-title">
+      <header class="rail-head">
+        <h1 class="rail-title" id="rail-title">待你处理</h1>
+        <p class="rail-sub" id="rail-status" role="status">正在读取指挥台状态…</p>
+      </header>
+      <nav class="rail-scroll" id="rail" aria-labelledby="rail-title"></nav>
+      <footer class="rail-foot btn-row">
+        <button class="btn ghost" id="open-works" type="button">作品</button>
+        <button class="btn ghost" id="open-review-form" type="button">登记审阅</button>
+      </footer>
+    </aside>
+
+    <main class="center" aria-label="指挥台对话">
+      <header class="center-head">
+        <h2 class="center-title">指挥台对话</h2>
+        <button class="btn ghost center-meta" id="copy-main-thread" type="button" hidden>复制原会话链接</button>
+      </header>
+      <div class="chat">
+        <div id="chat" role="log" aria-live="polite" aria-label="会话消息"></div>
+        <div id="proposals"></div>
+        <details class="card" id="timeline" hidden>
+          <summary>最近操作回执</summary>
+          <ol class="receipts" id="receipts"></ol>
+        </details>
+      </div>
+      <form class="composer" id="composer-form">
+        <label class="sr-only" for="composer">输入指令或提问</label>
+        <div class="composer-box">
+          <textarea id="composer" rows="2" maxlength="4000" disabled aria-describedby="composer-hint"
+            placeholder="问进展，或者告诉助手要做的事"></textarea>
+          <label class="composer-intent">
+            <span class="sr-only">指令类型</span>
+            <select class="input" id="composer-intent" disabled>
+              <option value="reply">询问</option>
+              <option value="route_work">委托或推进</option>
+            </select>
+          </label>
+          <button class="btn primary" id="composer-send" type="submit" disabled>发送</button>
+        </div>
+        <p class="composer-hint" id="composer-hint">指令会先变成一张确认卡。</p>
+      </form>
+    </main>
+
+    <aside class="side" id="drawer" aria-labelledby="drawer-title" hidden>
+      <div class="side-scroll">
+        <header class="side-head">
+          <h2 class="side-title" id="drawer-title">待办详情</h2>
+          <div class="btn-row">
+            <button class="btn ghost" id="drawer-back" type="button" hidden>返回</button>
+            <button class="btn ghost" id="drawer-close" type="button">收起</button>
+          </div>
+        </header>
+        <div id="drawer-body"></div>
+      </div>
+    </aside>
+  </div>
+  <section class="page board" id="board" aria-labelledby="board-title" hidden>
+    <div class="page-head">
+      <h1 id="board-title">全盘看板</h1>
+      <button class="btn ghost" id="board-refresh" type="button">刷新</button>
+    </div>
+    <nav class="segmented" id="board-tabs" aria-label="看板视图">
+      <button class="nav-btn" type="button" data-tab="themes" aria-current="page">四态主题总览</button>
+      <button class="nav-btn" type="button" data-tab="artifacts">全主题重点作品</button>
+      <button class="nav-btn" type="button" data-tab="prs">PR 耗时与阻塞</button>
+    </nav>
+    <div class="work-grid" id="board-content">
+      <section class="board-scroll" aria-label="看板列表">
+        <label class="sr-only" for="board-search">搜索看板</label>
+        <input class="input board-search" id="board-search" type="search" placeholder="搜索主题、会话、工作">
+        <div id="board-list"></div>
+      </section>
+      <aside class="board-inspector" id="board-detail" aria-label="看板详情" hidden></aside>
+    </div>
+  </section>
+  <section class="page policy-page" id="policy-view" aria-labelledby="policy-title" hidden>
+    <div class="page-head">
+      <h1 id="policy-title">值守与协同</h1>
+      <button class="btn ghost" id="policy-refresh" type="button">刷新</button>
+    </div>
+    <div id="policy-content"></div>
+  </section>
+  </div>
+  <p class="hint global-notice" id="notice" role="status" aria-live="polite" hidden></p>
+  <dialog class="dialog" id="review-registration" aria-labelledby="review-title">
+    <h2 id="review-title">登记作品审阅</h2>
+    <form id="review-form">
+      <label class="field">
+        <span class="field-label">作品标题</span>
+        <input class="input" name="title" required maxlength="300" autofocus>
+      </label>
+      <label class="field">
+        <span class="field-label">作品类型</span>
+        <select class="input" name="artifactKind" required>
+          <option value="plan">方案</option>
+          <option value="prototype">原型</option>
+          <option value="release">发布交付</option>
+        </select>
+      </label>
+      <label class="field">
+        <span class="field-label">版本</span>
+        <input class="input" name="revision" required maxlength="200">
+      </label>
+      <label class="field">
+        <span class="field-label">来源链接或引用</span>
+        <input class="input" name="sourceRef" required maxlength="500">
+      </label>
+      <p class="hint error" id="review-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="btn ghost" id="cancel-review" type="button">取消</button>
+        <button class="btn primary" id="submit-review" type="submit">登记</button>
+      </div>
+    </form>
+  </dialog>
+  {{SCRIPTS}}
+</body>
+</html>

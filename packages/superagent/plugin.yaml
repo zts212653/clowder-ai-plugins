@@ -1,5 +1,5 @@
 pluginId: official.superagent
-version: 0.1.0-alpha.5
+version: 0.1.0-alpha.21
 contractVersion: 0.4.0-candidate.0
 name: Superagent
 description:
@@ -50,6 +50,23 @@ configuration:
     kind: thread
     multiple: true
     required: false
+  - key: previousScope
+    label: 上一版保存的范围
+    description: 核对旧成员和会话标识后，可导入这些选择。当前跟进范围以上方三个选择框为准。
+    kind: operation
+    required: false
+    target: [coordinatorId, workerIds, threadIds]
+    actions:
+      - id: show
+        label: 查看上一版选择
+        render: button
+        resultRender: rows
+        action: { method: superagent.previous-scope }
+      - id: import
+        label: 导入上一版选择
+        render: button
+        confirm: 将已保存的旧选择覆盖到对应的助手、执行成员和监听会话？已启用的助手会按导入的范围继续跟进。如需先检查，请先暂停跟进。
+        action: { method: superagent.import-scope }
   - key: activity
     label: 持续跟进
     kind: operation
@@ -101,6 +118,10 @@ features:
         id: report
       - type: webhook
         id: view-route
+      - type: webhook
+        id: console-page
+      - type: webhook
+        id: console-activity
 contributions:
   - type: identity
     id: superagent
@@ -312,3 +333,18 @@ contributions:
       - GET
     action:
       method: superagent.view
+  - type: webhook
+    id: console-page
+    path: superagent/page
+    methods:
+      - GET
+      - POST
+    action:
+      method: superagent.page
+  - type: webhook
+    id: console-activity
+    path: superagent/activity
+    methods:
+      - GET
+    action:
+      method: superagent.activity

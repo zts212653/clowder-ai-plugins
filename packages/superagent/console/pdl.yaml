@@ -6,22 +6,28 @@ inserts:
     node:
       title: t:superagent.plugin.entry
       icon: robot
-      badge: $.view.badgeCount
-      open:
-        action:
-          of: $.view.kind
-          map:
-            thread: thread
-            go: go
-            _: go
-        args:
-          of: $.view.kind
-          map:
-            thread: $.view.target
-            _:
-              page: extItem-official.superagent
       sources:
-        view: view
+        activity: activity
+      activity: '@activity.activity'
+      open:
+        node: superagent.console
+        anchor: shell
+        as: cover
+        backLabel: true
+views:
+  superagent.console:
+    blocks:
+      - type: frame
+        tall: true
+        html:
+          request: page
+        title: t:superagent.plugin.entry
+    title: t:superagent.plugin.entry
+    loading: t:superagent.load.loading
+    error: t:superagent.load.error
 requests:
-  view:
-    path: superagent/view
+  page:
+    path: superagent/page
+  activity:
+    path: superagent/activity
+    refreshMs: 15000
