@@ -277,12 +277,28 @@ public struct ApprovalRoundButton: Sendable, Hashable {
     }
 }
 
+public struct ApprovalRoundBoundRequest: Sendable, Hashable {
+    public let itemId: String
+    public let proposalId: String
+    public let sourceFeatureId: String
+    public let request: ApprovalContractRequest
+
+    public init(itemId: String, proposalId: String, sourceFeatureId: String, request: ApprovalContractRequest) {
+        self.itemId = itemId
+        self.proposalId = proposalId
+        self.sourceFeatureId = sourceFeatureId
+        self.request = request
+    }
+}
+
 public struct ApprovalRoundApprovePlan: Sendable {
     public let copyKey: String
     public let parameters: [Int]
     public let enabled: Bool
     public let ids: [String]
     public let requests: [ApprovalContractRequest]
+    /// Requests explicitly paired with their `(itemId, proposalId, sourceFeatureId)` — never zip `ids` and `requests` positionally.
+    public let boundRequests: [ApprovalRoundBoundRequest]
 
     public func toJSON() -> JSONValue {
         .object([
@@ -1351,7 +1367,11 @@ public enum ApprovalCardContract {
         return changes
     }
 
-    public static func deriveRound(_ input: ApprovalRoundContractInput) -> ApprovalRoundDerivation {
+    public static func deriveRound(
+        _ input: ApprovalRoundContractInput,
+        eligibleApproveItemIds: Set<String>? = nil,
+        eligibleRevisionItemIds: Set<String>? = nil
+    ) -> ApprovalRoundDerivation {
         let decidedSet = Set(input.decidedIds)
         let writingSet = Set(input.writingIds)
         let free = input.items.filter { !decidedSet.contains($0.id) && !writingSet.contains($0.id) }
@@ -1408,8 +1428,16 @@ public enum ApprovalCardContract {
         let producer = input.items.first?.decision?.approval?.sourceFeatureId ?? "F128"
         let version = ApprovalCardVersionGate.supportedVersion(for: producer) ?? 1
 
-        // roundFooterPolicy
-        let actionable = free.filter { !waitingSet.contains($0.id) }
+        // roundFooterPolicy — apply per-card verified/version eligibility when provided by the app store.
+        let actionable = free.filter { item in
+            guard !waitingSet.contains(item.id) else { return false }
+            if let eligibleApproveItemIds { return eligibleApproveItemIds.contains(item.id) }
+            return true
+        }
+        let revisionFree = free.filter { item in
+            if let eligibleRevisionItemIds { return eligibleRevisionItemIds.contains(item.id) }
+            return true
+        }
         let trimmedInstruction = input.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
         let typing = !trimmedInstruction.isEmpty
         let sending = local.sending == true
@@ -1422,7 +1450,7 @@ public enum ApprovalCardContract {
         let showAskActions = typing
         let sendKey = sending ? "askSending" : "askSend"
         let clearKey = "askClear"
-        let canAsk = producer == "F128" && free.count >= 2 && waitingSet.isEmpty
+        let canAsk = producer == "F128" && revisionFree.count >= 2 && waitingSet.isEmpty
         let allActionable = actionable.count == input.items.count
         let approveKey: String
         if approving {
@@ -1440,35 +1468,48 @@ public enum ApprovalCardContract {
         let batchable = actionable.filter { !nativeIds.contains($0.id) && isDecisionBatchable($0) }
         let writeItems = native + batchable
 
-        let approvePlan: ApprovalRoundApprovePlan? = showApprove
+        let boundRequests: [ApprovalRoundBoundRequest] = writeItems.compactMap { item in
+            guard let approval = item.decision?.approval else { return nil }
+            if approval.sourceFeatureId == "F128" {
+                let body = threadApproveBody(detail: approval.detail, draft: input.drafts?[approval.proposalId])
+                return ApprovalRoundBoundRequest(
+                    itemId: item.id,
+                    proposalId: approval.proposalId,
+                    sourceFeatureId: approval.sourceFeatureId,
+                    request: ApprovalContractRequest(
+                        method: "POST",
+                        path: "/api/proposals/\(encodePathSegment(approval.proposalId))/approve",
+                        body: .object(body)
+                    )
+                )
+            }
+            guard let base = producerEndpointBases[approval.sourceFeatureId] else { return nil }
+            return ApprovalRoundBoundRequest(
+                itemId: item.id,
+                proposalId: approval.proposalId,
+                sourceFeatureId: approval.sourceFeatureId,
+                request: ApprovalContractRequest(
+                    method: "POST",
+                    path: "\(base)/\(approval.proposalId)/approve",
+                    body: nil
+                )
+            )
+        }
+
+        let approvePlan: ApprovalRoundApprovePlan? = (showApprove && (eligibleApproveItemIds == nil || !boundRequests.isEmpty))
             ? ApprovalRoundApprovePlan(
                 copyKey: "mailboxV2RoundCopy.\(approveKey)",
                 parameters: approveArgs,
                 enabled: approveEnabled,
                 ids: actionable.compactMap { $0.decision?.approval?.proposalId },
-                requests: writeItems.compactMap { item -> ApprovalContractRequest? in
-                    guard let approval = item.decision?.approval else { return nil }
-                    if approval.sourceFeatureId == "F128" {
-                        let body = threadApproveBody(detail: approval.detail, draft: input.drafts?[approval.proposalId])
-                        return ApprovalContractRequest(
-                            method: "POST",
-                            path: "/api/proposals/\(encodePathSegment(approval.proposalId))/approve",
-                            body: .object(body)
-                        )
-                    }
-                    guard let base = producerEndpointBases[approval.sourceFeatureId] else { return nil }
-                    return ApprovalContractRequest(
-                        method: "POST",
-                        path: "\(base)/\(approval.proposalId)/approve",
-                        body: nil
-                    )
-                }
+                requests: boundRequests.map(\.request),
+                boundRequests: boundRequests
             )
             : nil
 
-        let freeProposalIds = free.compactMap { $0.decision?.approval?.proposalId }
+        let freeProposalIds = revisionFree.compactMap { $0.decision?.approval?.proposalId }
         let revisionRequest: ApprovalContractRequest?
-        if canSend && !freeProposalIds.isEmpty {
+        if canAsk && canSend && !freeProposalIds.isEmpty {
             var effortEdits: [String: JSONValue] = [:]
             for id in freeProposalIds {
                 if let efforts = input.drafts?[id]?.memberEfforts {
@@ -1494,7 +1535,7 @@ public enum ApprovalCardContract {
         let revisionPlan: ApprovalRoundRevisionPlan? = canAsk
             ? ApprovalRoundRevisionPlan(
                 copyKey: "mailboxV2RoundCopy.askPlaceholder",
-                count: free.count,
+                count: revisionFree.count,
                 inputDisabled: inputDisabled,
                 clear: showAskActions ? ApprovalRoundButton(copyKey: "mailboxV2RoundCopy.\(clearKey)", enabled: !inputDisabled) : nil,
                 send: showAskActions ? ApprovalRoundButton(copyKey: "mailboxV2RoundCopy.\(sendKey)", enabled: canSend) : nil,

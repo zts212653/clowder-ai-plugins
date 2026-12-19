@@ -135,10 +135,24 @@ struct TodoMentionRowView: View {
             }
 
             if let receipt {
-                Text(receipt.text)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(receipt.isError ? Palette.criticalText : Palette.successText)
-            } else {
+                HStack(spacing: 8) {
+                    Text(receipt.text)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(receipt.isError ? Palette.criticalText : Palette.successText)
+                    if receipt.isUnconfirmed {
+                        Spacer(minLength: 4)
+                        Button {
+                            Task { await todo.rereadItem(item.id, client: app.client) }
+                        } label: {
+                            Text(todo.t("mailboxV2Copy.reread"))
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Palette.primary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            if !todo.decidedItemIds.contains(item.id) && receipt?.isUnconfirmed != true {
                 TodoChipFlowLayout(spacing: 6, rowSpacing: 6) {
                     actionChip(todo.t("mailboxV2Copy.markDone"), emphasized: true, disabled: busy) {
                         Task { await todo.performAttentionAction("mark_done", items: [item], client: app.client) }
@@ -285,10 +299,24 @@ struct TodoDraftRowView: View {
             }
 
             if let receipt {
-                Text(receipt.text)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(receipt.isError ? Palette.criticalText : Palette.successText)
-            } else {
+                HStack(spacing: 8) {
+                    Text(receipt.text)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(receipt.isError ? Palette.criticalText : Palette.successText)
+                    if receipt.isUnconfirmed {
+                        Spacer(minLength: 4)
+                        Button {
+                            Task { await todo.rereadItem(item.id, client: app.client) }
+                        } label: {
+                            Text(todo.t("mailboxV2Copy.reread"))
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Palette.primary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            if !todo.decidedItemIds.contains(item.id) && receipt?.isUnconfirmed != true {
                 HStack(spacing: 8) {
                     if !threadId.isEmpty {
                         Button {
@@ -418,10 +446,24 @@ struct TodoQuietRowView: View {
                 .lineLimit(2)
 
             if let receipt {
-                Text(receipt.text)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(receipt.isError ? Palette.criticalText : Palette.successText)
-            } else {
+                HStack(spacing: 8) {
+                    Text(receipt.text)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(receipt.isError ? Palette.criticalText : Palette.successText)
+                    if receipt.isUnconfirmed {
+                        Spacer(minLength: 4)
+                        Button {
+                            Task { await todo.rereadItem(item.id, client: app.client) }
+                        } label: {
+                            Text(todo.t("mailboxV2Copy.reread"))
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Palette.primary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            if !todo.decidedItemIds.contains(item.id) && receipt?.isUnconfirmed != true {
                 HStack(spacing: 8) {
                     Button {
                         Task { await todo.performAttentionAction("set_verdict", items: [item], needsOwner: true, client: app.client) }

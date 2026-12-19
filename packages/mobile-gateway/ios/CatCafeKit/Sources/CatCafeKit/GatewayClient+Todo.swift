@@ -102,6 +102,18 @@ public extension GatewayClient {
         return try decode(JSONValue.self, data)
     }
 
+    /// `POST /v1/todo/history/mentions/restore` → put a handled `@` back on To-do.
+    func restoreHandledMention(threadId: String, messageId: String, expectedRevision: Int) async throws -> JSONValue {
+        let body: JSONValue = .object([
+            "threadId": .string(threadId),
+            "messageId": .string(messageId),
+            "expectedRevision": .int(expectedRevision),
+        ])
+        let encoded = try encoder.encode(body)
+        let (data, _) = try await perform("POST", path: ["v1", "todo", "history", "mentions", "restore"], body: encoded, timeout: 15)
+        return try decode(JSONValue.self, data)
+    }
+
     /// `GET /v1/config/thread-attention` → attention groups for F128 group choice.
     func fetchThreadAttentionConfig() async throws -> ThreadAttentionConfigResponse {
         let (data, _) = try await perform("GET", path: ["v1", "config", "thread-attention"])

@@ -13,15 +13,41 @@ enum TodoDraftFullTextState: Equatable {
 struct TodoTransientReceipt: Equatable {
     let text: String
     let isError: Bool
+    let isUnconfirmed: Bool
     let undoId: String?
     let undoAction: String?
     let targets: [OwnerAttentionActionTarget]
+
+    init(
+        text: String,
+        isError: Bool,
+        isUnconfirmed: Bool = false,
+        undoId: String? = nil,
+        undoAction: String? = nil,
+        targets: [OwnerAttentionActionTarget] = []
+    ) {
+        self.text = text
+        self.isError = isError
+        self.isUnconfirmed = isUnconfirmed
+        self.undoId = undoId
+        self.undoAction = undoAction
+        self.targets = targets
+    }
+}
+
+private struct DecisionWriteSeen {
+    let lost: Bool
+    let status: Int?
 }
 
 /// Authoritative mobile To-do state matching desktop `HostAttentionStore` + `MailboxV2Panel`:
-/// - Reads lossless `OwnerAttentionSnapshotV1` from `GET /v1/todo` (never substituting Home's truncated model).
-/// - Reads `ApprovalProducerManifestEntry` from `GET /v1/approval-hub/pending` for runtime `cardContractVersion` gating.
-/// - Re-reads original producer records (F128 / F139 / F221) before enabling write buttons.
+/// - Reads lossless `OwnerAttentionSnapshotV1` from `GET /v1/todo` with strict monotonic `snapshotVersion` per owner.
+/// - Rebinds outer snapshot `ownerUserId` onto host-projected `decision.approval` at the trusted snapshot boundary.
+/// - Reads `ApprovalProducerManifestEntry` from `GET /v1/approval-hub/pending` for runtime `cardContractVersion` gating
+///   (failing closed when the manifest read fails or mismatches).
+/// - Re-reads original producer records (F128 / F139 / F221) before enabling any write (single, round, or clear-expired).
+/// - Confirms every write via host readback (`outcome` / `attempt` / real `settled` resolution); never trusts 2xx alone
+///   and never auto-rewrites an unconfirmed attempt.
 /// - Fetches runtime desktop copy from `GET /v1/ui/shell-copy` (ETag/304) with bundled fallback & zh/en switching.
 @MainActor
 @Observable
@@ -45,7 +71,10 @@ final class TodoStore {
     /// Original producer GET records keyed by `proposalId` (separate from Hub projections).
     private(set) var originalRecords: [String: JSONValue] = [:]
     private(set) var verifiedProposalIds: Set<String> = []
-    private(set) var driftedProposalIds: Set<String> = []
+    /// Schedule proposals blocked by 409 `SCHEDULE_TASK_DRIFT`, holding the exact original record snapshot
+    /// seen at drift time until a subsequent original read genuinely changes.
+    private(set) var driftedProposals: [String: JSONValue] = [:]
+    var driftedProposalIds: Set<String> { Set(driftedProposals.keys) }
 
     /// Per-card F128 local edits (project / group / pin / memberEfforts).
     var f128Drafts: [String: ThreadApproveDraft] = [:]
@@ -60,10 +89,14 @@ final class TodoStore {
 
     /// Items currently submitting a write (`OwnerAttentionItem.id`).
     private(set) var writingItemIds: Set<String> = []
-    /// Items settled during the current panel opening; kept visible with receipts until panel closes.
+    /// Items confirmed settled/gone during the current panel opening; kept visible with receipts until panel closes.
     private(set) var decidedItemIds: Set<String> = []
     private(set) var receiptsByItemId: [String: TodoTransientReceipt] = [:]
     private(set) var lastUndoBanner: TodoTransientReceipt?
+
+    /// Pending write attempts & observed HTTP status for read-only re-read (`rereadItem`), never re-written.
+    private var pendingAttempts: [String: OwnerAttentionAttemptQuery] = [:]
+    private var writeSeenByItemId: [String: DecisionWriteSeen] = [:]
 
     /// On-demand full draft text reads keyed by `threadId`.
     private(set) var draftFullText: [String: TodoDraftFullTextState] = [:]
@@ -75,10 +108,27 @@ final class TodoStore {
     private(set) var historyPreparing = false
     private(set) var historyLoadingMore = false
     private(set) var historyError: String?
+
     private(set) var handledMentions: [JSONValue] = []
+    private(set) var handledMentionsHasMore = false
+    private(set) var handledMentionsLoadingMore = false
+    private var handledMentionsNextOffset = 0
+
     private(set) var ignoredItems: [JSONValue] = []
+    private(set) var ignoredItemsHasMore = false
+    private(set) var ignoredItemsLoadingMore = false
+    private var ignoredItemsNextOffset = 0
+
+    private(set) var historyActionError: String?
+    private(set) var restoringHistoryKeys: Set<String> = []
+    private(set) var restoredHistoryKeys: Set<String> = []
 
     private var refreshTask: Task<Void, Never>?
+    private var pairingEpoch = 0
+    private var refreshSeq = 0
+    private var historySeq = 0
+    private var activeClientKey: String?
+    private var activeOwnerUserId: String?
     private var lastAppliedSnapshotVersion = -1
     private static let languageDefaultsKey = "catcafe.shell.language"
 
@@ -132,6 +182,12 @@ final class TodoStore {
     func reset() {
         refreshTask?.cancel()
         refreshTask = nil
+        pairingEpoch += 1
+        refreshSeq += 1
+        historySeq += 1
+        activeClientKey = nil
+        activeOwnerUserId = nil
+        lastAppliedSnapshotVersion = -1
         snapshot = nil
         manifest = []
         attentionGroups = []
@@ -141,7 +197,7 @@ final class TodoStore {
         hostCopyOlderFallback = false
         originalRecords = [:]
         verifiedProposalIds = []
-        driftedProposalIds = []
+        driftedProposals = [:]
         f128Drafts = [:]
         f128Instructions = [:]
         roundInstructions = [:]
@@ -152,6 +208,8 @@ final class TodoStore {
         decidedItemIds = []
         receiptsByItemId = [:]
         lastUndoBanner = nil
+        pendingAttempts = [:]
+        writeSeenByItemId = [:]
         draftFullText = [:]
         historyPage = nil
         historyItems = []
@@ -160,22 +218,44 @@ final class TodoStore {
         historyLoadingMore = false
         historyError = nil
         handledMentions = []
+        handledMentionsHasMore = false
+        handledMentionsLoadingMore = false
+        handledMentionsNextOffset = 0
         ignoredItems = []
-        lastAppliedSnapshotVersion = -1
+        ignoredItemsHasMore = false
+        ignoredItemsLoadingMore = false
+        ignoredItemsNextOffset = 0
+        historyActionError = nil
+        restoringHistoryKeys = []
+        restoredHistoryKeys = []
     }
 
     func onPanelClose() {
         decidedItemIds = []
         receiptsByItemId = [:]
         lastUndoBanner = nil
+        pendingAttempts = [:]
+        writeSeenByItemId = [:]
+    }
+
+    private func ensurePairingScope(for client: GatewayClient) -> Int {
+        let ep = client.endpoint
+        let key = "\(ep.fingerprint)|\(ep.tunnelHost ?? ep.ip ?? ""):\(ep.port)"
+        if let active = activeClientKey, active != key {
+            reset()
+        }
+        activeClientKey = key
+        return pairingEpoch
     }
 
     // MARK: - Runtime Refresh
 
     func syncRuntimeCopy(client: GatewayClient?) async {
         guard let client else { return }
+        let epoch = ensurePairingScope(for: client)
         do {
             let result = try await client.fetchShellCopy(ifNoneMatch: copyStore.currentETag)
+            guard epoch == pairingEpoch else { return }
             switch result {
             case .updated(let table, let etag):
                 copyStore.updateRuntime(table, etag: etag)
@@ -197,57 +277,120 @@ final class TodoStore {
 
     func refresh(client: GatewayClient?, fresh: Bool = false) async {
         guard let client else { return }
+        let epoch = ensurePairingScope(for: client)
+        refreshSeq += 1
+        let seq = refreshSeq
         loading = snapshot == nil
         errorMessage = nil
-        defer { loading = false }
+        defer {
+            if epoch == pairingEpoch && seq == refreshSeq {
+                loading = false
+            }
+        }
 
         async let copyTask: Void = syncRuntimeCopy(client: client)
-        async let todoTask: OwnerAttentionSnapshotV1 = client.fetchTodo(fresh: fresh)
-        async let hubTask: ApprovalHubPendingResponse? = try? client.fetchApprovalHubPending()
+        async let todoTask: Result<OwnerAttentionSnapshotV1, Error> = {
+            do { return .success(try await client.fetchTodo(fresh: fresh)) }
+            catch { return .failure(error) }
+        }()
+        async let hubTask: Result<ApprovalHubPendingResponse, Error> = {
+            do { return .success(try await client.fetchApprovalHubPending()) }
+            catch { return .failure(error) }
+        }()
         async let groupsTask: ThreadAttentionConfigResponse? = try? client.fetchThreadAttentionConfig()
         async let catsTask: [HostCatMetadata]? = try? client.fetchCatsMetadata()
 
         _ = await copyTask
-        do {
-            let next = try await todoTask
-            if fresh || next.snapshotVersion >= lastAppliedSnapshotVersion {
+        let todoResult = await todoTask
+        let hubResult = await hubTask
+        let groupsResult = await groupsTask
+        let catsResult = await catsTask
+
+        // Reject any response from a previous pairing or superseded refresh request.
+        guard epoch == pairingEpoch && seq == refreshSeq else { return }
+
+        switch todoResult {
+        case .success(let next):
+            if let owner = activeOwnerUserId, owner != next.ownerUserId {
+                // Never mix another owner's snapshot into the active pairing session.
+                errorMessage = t("mailboxV2Copy.unavailableBanner")
+                manifest = []
+                verifiedProposalIds = []
+                return
+            }
+            // Strictly increasing per owner (even on fresh=1): lower or equal snapshotVersion never overwrites newer state.
+            if snapshot == nil || next.snapshotVersion > lastAppliedSnapshotVersion {
+                activeOwnerUserId = next.ownerUserId
                 lastAppliedSnapshotVersion = next.snapshotVersion
                 snapshot = next
             }
-        } catch {
+        case .failure(let error):
             errorMessage = AppModel.describe(error)
         }
 
-        if let hub = await hubTask {
-            manifest = hub.manifest
+        switch hubResult {
+        case .success(let hub):
+            if let hubOwner = hub.identity?["ownerUserId"]?.stringValue,
+               let activeOwner = activeOwnerUserId,
+               !hubOwner.isEmpty,
+               hubOwner != activeOwner {
+                manifest = []
+            } else {
+                manifest = hub.manifest
+            }
+        case .failure:
+            // Fail closed: an unavailable manifest withdraws native write eligibility until re-verified.
+            manifest = []
         }
-        if let groups = await groupsTask {
+
+        if let groups = groupsResult {
             attentionGroups = groups.groups
         }
-        if let cats = await catsTask {
+        if let cats = catsResult {
             catsMetadata = cats
         }
 
         if let current = snapshot {
-            await verifyOriginalProducers(for: current.items, client: client)
+            await verifyOriginalProducers(for: current.items, client: client, expectedEpoch: epoch, expectedSeq: seq)
         }
     }
 
     /// Re-reads original producer GET records for Batch 1 approvals (F128 / F139 / F221)
     /// so write buttons are never authorized from Hub summaries alone.
     func verifyOriginalProducers(for items: [OwnerAttentionItem], client: GatewayClient) async {
-        let approvals = items.compactMap { $0.decision?.approval }
+        let epoch = ensurePairingScope(for: client)
+        await verifyOriginalProducers(for: items, client: client, expectedEpoch: epoch, expectedSeq: nil)
+    }
+
+    private func verifyOriginalProducers(
+        for items: [OwnerAttentionItem],
+        client: GatewayClient,
+        expectedEpoch: Int,
+        expectedSeq: Int?
+    ) async {
+        let approvals = items.compactMap { boundApproval(for: $0) }
+        var disallowedIds = Set<String>()
         let uniqueByKey: [(producerId: String, proposalId: String)] = {
             var seen = Set<String>()
             var out: [(String, String)] = []
             for a in approvals {
                 let k = "\(a.sourceFeatureId):\(a.proposalId)"
-                guard !seen.contains(k), ApprovalCardVersionGate.canRenderNatively(producerId: a.sourceFeatureId, manifest: manifest) else { continue }
+                guard !seen.contains(k) else { continue }
                 seen.insert(k)
-                out.append((a.sourceFeatureId, a.proposalId))
+                if ApprovalCardVersionGate.canRenderNatively(producerId: a.sourceFeatureId, manifest: manifest) {
+                    out.append((a.sourceFeatureId, a.proposalId))
+                } else {
+                    disallowedIds.insert(a.proposalId)
+                }
             }
             return out
         }()
+
+        if expectedEpoch == pairingEpoch && (expectedSeq == nil || expectedSeq == refreshSeq) {
+            for id in disallowedIds {
+                verifiedProposalIds.remove(id)
+            }
+        }
 
         await withTaskGroup(of: (String, JSONValue?)?.self) { group in
             for entry in uniqueByKey {
@@ -271,9 +414,18 @@ final class TodoStore {
                     }
                 }
             }
+            var fetched: [(String, JSONValue?)] = []
             for await result in group {
-                guard let (proposalId, record) = result else { continue }
+                if let pair = result { fetched.append(pair) }
+            }
+            guard expectedEpoch == pairingEpoch && (expectedSeq == nil || expectedSeq == refreshSeq) else { return }
+            for (proposalId, record) in fetched {
                 if let record {
+                    // Hold F139 drift block until the original producer record genuinely changes.
+                    if let driftedSnapshot = driftedProposals[proposalId],
+                       !JSONValue.structurallyEqual(record, driftedSnapshot) {
+                        driftedProposals.removeValue(forKey: proposalId)
+                    }
                     originalRecords[proposalId] = record
                     verifiedProposalIds.insert(proposalId)
                 } else {
@@ -283,20 +435,31 @@ final class TodoStore {
         }
     }
 
-    func deriveCard(for item: OwnerAttentionItem, nowMs: Int64, knownHandles: [String]) -> ApprovalCardDerivation? {
+    // MARK: - Unified Card & Round Derivation
+
+    /// Rebinds the outer trusted snapshot's `ownerUserId` onto a host-projected `decision.approval`
+    /// (`companion-decision-items.ts` intentionally leaves `ownerUserId` on the outer snapshot).
+    private func boundApproval(for item: OwnerAttentionItem) -> ApprovalHubItem? {
         guard let approval = item.decision?.approval else { return nil }
+        guard let owner = snapshot?.ownerUserId, !owner.isEmpty else { return approval }
+        return approval.withBoundOwner(owner)
+    }
+
+    func deriveCard(for item: OwnerAttentionItem, nowMs: Int64, knownHandles: [String]) -> ApprovalCardDerivation? {
+        guard let approval = boundApproval(for: item) else { return nil }
         let proposalId = approval.proposalId
         let original = originalRecords[proposalId]
         let verified = verifiedProposalIds.contains(proposalId)
+        let isUnconfirmed = receiptsByItemId[item.id]?.isUnconfirmed == true
         let ui = ApprovalCardUIState(
             verified: verified,
             now: nowMs,
-            writeBlocked: writingItemIds.contains(item.id) || decidedItemIds.contains(item.id),
+            writeBlocked: writingItemIds.contains(item.id) || decidedItemIds.contains(item.id) || isUnconfirmed,
             busy: writingItemIds.contains(item.id),
             instruction: f128Instructions[proposalId],
             revisionSending: revisionSendingProposalIds.contains(proposalId),
             revisionSent: revisionSentProposalIds.contains(proposalId),
-            drifted: driftedProposalIds.contains(proposalId),
+            drifted: driftedProposals[proposalId] != nil,
             knownHandles: knownHandles
         )
         let input = ApprovalCardContractInput(
@@ -309,7 +472,47 @@ final class TodoStore {
         return ApprovalCardContract.deriveForApp(input: input, manifest: manifest)
     }
 
-    func deriveRound(for items: [OwnerAttentionItem], roundKey: String) -> ApprovalRoundDerivation {
+    private struct CardEligibility {
+        let derivation: ApprovalCardDerivation?
+        let canApprove: Bool
+        let canReject: Bool
+        let canRoundRevise: Bool
+    }
+
+    private func eligibility(for item: OwnerAttentionItem, nowMs: Int64) -> CardEligibility {
+        guard let derivation = deriveCard(for: item, nowMs: nowMs, knownHandles: []) else {
+            return CardEligibility(derivation: nil, canApprove: false, canReject: false, canRoundRevise: false)
+        }
+        let isNative = !derivation.isVersionFallback && derivation.mode == "native"
+        let canApprove = isNative && derivation.actions.contains(where: { $0.id == "approve" && $0.enabled })
+        let canReject = isNative && derivation.actions.contains(where: { $0.id == "reject" && $0.enabled })
+        let isUnconfirmed = receiptsByItemId[item.id]?.isUnconfirmed == true
+        let canRoundRevise = isNative
+            && derivation.producerId == "F128"
+            && derivation.receiptKeys.isEmpty
+            && !writingItemIds.contains(item.id)
+            && !decidedItemIds.contains(item.id)
+            && !isUnconfirmed
+        return CardEligibility(
+            derivation: derivation,
+            canApprove: canApprove,
+            canReject: canReject,
+            canRoundRevise: canRoundRevise
+        )
+    }
+
+    func deriveRound(
+        for items: [OwnerAttentionItem],
+        roundKey: String,
+        nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) -> ApprovalRoundDerivation {
+        var eligibleApproveIds = Set<String>()
+        var eligibleRevisionIds = Set<String>()
+        for item in items {
+            let check = eligibility(for: item, nowMs: nowMs)
+            if check.canApprove { eligibleApproveIds.insert(item.id) }
+            if check.canRoundRevise { eligibleRevisionIds.insert(item.id) }
+        }
         let input = ApprovalRoundContractInput(
             name: roundKey,
             items: items,
@@ -320,13 +523,26 @@ final class TodoStore {
             drafts: f128Drafts,
             localAsk: roundLocalAsks[roundKey]
         )
-        return ApprovalCardContract.deriveRound(input)
+        return ApprovalCardContract.deriveRound(
+            input,
+            eligibleApproveItemIds: eligibleApproveIds,
+            eligibleRevisionItemIds: eligibleRevisionIds
+        )
     }
 
     // MARK: - Single Card & Round Execution
 
     func executeCardAction(_ action: ApprovalContractAction, for item: OwnerAttentionItem, client: GatewayClient?) async {
-        guard let client, action.enabled, let approval = item.decision?.approval else { return }
+        guard let client, action.enabled, let approval = boundApproval(for: item) else { return }
+        let epoch = ensurePairingScope(for: client)
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        // Re-verify live eligibility from current manifest + verified original before sending.
+        guard let liveDerivation = deriveCard(for: item, nowMs: nowMs, knownHandles: []),
+              !liveDerivation.isVersionFallback,
+              liveDerivation.mode == "native",
+              liveDerivation.actions.contains(where: { $0.id == action.id && $0.enabled })
+        else { return }
+
         let proposalId = approval.proposalId
         writingItemIds.insert(item.id)
         if action.id == "request-revision" {
@@ -337,50 +553,107 @@ final class TodoStore {
             revisionSendingProposalIds.remove(proposalId)
         }
 
-        do {
-            switch (approval.sourceFeatureId, action.id) {
-            case ("F128", "approve"):
-                _ = try await client.approveThreadProposal(id: proposalId, body: action.request.body ?? .object([:]))
-            case ("F128", "reject"):
-                _ = try await client.rejectThreadProposal(id: proposalId, body: action.request.body ?? .object([:]))
-            case ("F128", "request-revision"):
+        if approval.sourceFeatureId == "F128" && action.id == "request-revision" {
+            do {
                 _ = try await client.requestThreadProposalRevision(id: proposalId, body: action.request.body ?? .object([:]))
+                guard epoch == pairingEpoch else { return }
                 revisionSentProposalIds.insert(proposalId)
                 f128Instructions[proposalId] = ""
                 receiptsByItemId[item.id] = TodoTransientReceipt(
                     text: t("mailboxV2RoundCopy.waitingNew"),
-                    isError: false,
-                    undoId: nil,
-                    undoAction: nil,
-                    targets: []
+                    isError: false
                 )
                 await refresh(client: client, fresh: true)
-                return
+            } catch {
+                guard epoch == pairingEpoch else { return }
+                // Keep typed revision instruction on failure so user never loses input.
+                receiptsByItemId[item.id] = TodoTransientReceipt(
+                    text: AppModel.describe(error),
+                    isError: true
+                )
+            }
+            return
+        }
+
+        let seen = await sendProducerDecision(
+            sourceFeatureId: approval.sourceFeatureId,
+            proposalId: proposalId,
+            actionId: action.id,
+            body: action.request.body,
+            item: item,
+            client: client,
+            epoch: epoch
+        )
+        guard epoch == pairingEpoch else { return }
+
+        if seen.isScheduleDrift {
+            let driftSnapshot = originalRecords[proposalId] ?? .null
+            driftedProposals[proposalId] = driftSnapshot
+            receiptsByItemId.removeValue(forKey: item.id)
+            // Re-read original record; drift lock remains active until the original record actually changes.
+            await verifyOriginalProducers(for: [item], client: client, expectedEpoch: epoch, expectedSeq: nil)
+            return
+        }
+
+        await confirmDecisionOutcome(
+            item: item,
+            approval: approval,
+            intent: action.id,
+            seen: seen.writeSeen,
+            client: client,
+            epoch: epoch,
+            refreshAfter: true
+        )
+    }
+
+    private struct ProducerSendResult {
+        let writeSeen: DecisionWriteSeen
+        let isScheduleDrift: Bool
+    }
+
+    private func sendProducerDecision(
+        sourceFeatureId: String,
+        proposalId: String,
+        actionId: String,
+        body: JSONValue?,
+        item: OwnerAttentionItem,
+        client: GatewayClient,
+        epoch: Int
+    ) async -> ProducerSendResult {
+        do {
+            switch (sourceFeatureId, actionId) {
+            case ("F128", "approve"):
+                _ = try await client.approveThreadProposal(id: proposalId, body: body ?? .object([:]))
+            case ("F128", "reject"):
+                _ = try await client.rejectThreadProposal(id: proposalId, body: body ?? .object([:]))
             case ("F139", "approve"):
-                _ = try await client.approveScheduleProposal(id: proposalId, body: action.request.body ?? .object([:]))
+                _ = try await client.approveScheduleProposal(id: proposalId, body: body ?? .object([:]))
             case ("F139", "reject"):
-                _ = try await client.rejectScheduleProposal(id: proposalId, body: action.request.body ?? .object([:]))
+                _ = try await client.rejectScheduleProposal(id: proposalId, body: body ?? .object([:]))
             case ("F221", "approve"):
-                let digest = action.request.body?["decisionDigest"]?.stringValue
+                let digest = body?["decisionDigest"]?.stringValue
                 _ = try await client.approveTasteProposal(id: proposalId, decisionDigest: digest)
             case ("F221", "reject"):
                 _ = try await client.rejectTasteProposal(id: proposalId)
             default:
-                return
+                return ProducerSendResult(writeSeen: DecisionWriteSeen(lost: false, status: nil), isScheduleDrift: false)
             }
-
-            // Re-read authoritative producer record & item state to confirm real outcome.
-            await confirmDecisionOutcome(item: item, approval: approval, intent: action.id, client: client)
+            return ProducerSendResult(writeSeen: DecisionWriteSeen(lost: false, status: 200), isScheduleDrift: false)
+        } catch let error as GatewayError {
+            if case .http(let status, let code, _) = error {
+                let mutationKind = originalRecords[proposalId]?["mutation"]?["kind"]?.stringValue
+                    ?? item.decision?.approval?.detail["mutationKind"]?.stringValue
+                let isDrift = sourceFeatureId == "F139"
+                    && actionId == "approve"
+                    && mutationKind != "create"
+                    && status == 409
+                    && code == "SCHEDULE_TASK_DRIFT"
+                let lost = status >= 500
+                return ProducerSendResult(writeSeen: DecisionWriteSeen(lost: lost, status: status), isScheduleDrift: isDrift)
+            }
+            return ProducerSendResult(writeSeen: DecisionWriteSeen(lost: true, status: nil), isScheduleDrift: false)
         } catch {
-            receiptsByItemId[item.id] = TodoTransientReceipt(
-                text: AppModel.describe(error),
-                isError: true,
-                undoId: nil,
-                undoAction: nil,
-                targets: []
-            )
-            // Re-read on error to reflect host truth (e.g. decided elsewhere or drifted).
-            await verifyOriginalProducers(for: [item], client: client)
+            return ProducerSendResult(writeSeen: DecisionWriteSeen(lost: true, status: nil), isScheduleDrift: false)
         }
     }
 
@@ -388,102 +661,321 @@ final class TodoStore {
         item: OwnerAttentionItem,
         approval: ApprovalHubItem,
         intent: String,
-        client: GatewayClient
+        seen: DecisionWriteSeen,
+        client: GatewayClient,
+        epoch: Int,
+        refreshAfter: Bool
     ) async {
-        await verifyOriginalProducers(for: [item], client: client)
         let attempt = OwnerAttentionAttemptQuery(
             intent: (intent == "approve" || intent == "reject") ? intent : nil,
-            decisionDigest: approval.detail["decisionDigest"]?.stringValue
+            decisionDigest: approval.sourceFeatureId == "F221" ? approval.detail["decisionDigest"]?.stringValue : nil
         )
-        let read = try? await client.fetchTodoItem(id: item.id, attempt: attempt)
-        if let read {
-            if read.state == "settled" || read.attempt?.outcome == "done" {
-                decidedItemIds.insert(item.id)
-                let label = intent == "approve" ? t("approvalResultLineCopy.resolutions.accepted") : t("approvalResultLineCopy.resolutions.rejected")
-                receiptsByItemId[item.id] = TodoTransientReceipt(text: label, isError: false, undoId: nil, undoAction: nil, targets: [])
-            } else if read.attempt?.outcome == "unconfirmed" || read.state == "unknown" {
-                receiptsByItemId[item.id] = TodoTransientReceipt(text: t("mailboxV2Copy.unconfirmedWrite"), isError: true, undoId: nil, undoAction: nil, targets: [])
-            } else if read.attempt?.reason == "decided_otherwise" {
-                decidedItemIds.insert(item.id)
-                receiptsByItemId[item.id] = TodoTransientReceipt(text: t("mailboxV2Copy.decidedElsewhere"), isError: false, undoId: nil, undoAction: nil, targets: [])
-            } else {
-                decidedItemIds.insert(item.id)
-                let label = intent == "approve" ? t("approvalResultLineCopy.resolutions.accepted") : t("approvalResultLineCopy.resolutions.rejected")
-                receiptsByItemId[item.id] = TodoTransientReceipt(text: label, isError: false, undoId: nil, undoAction: nil, targets: [])
-            }
-        } else {
-            decidedItemIds.insert(item.id)
-            let label = intent == "approve" ? t("approvalResultLineCopy.resolutions.accepted") : t("approvalResultLineCopy.resolutions.rejected")
-            receiptsByItemId[item.id] = TodoTransientReceipt(text: label, isError: false, undoId: nil, undoAction: nil, targets: [])
+        pendingAttempts[item.id] = attempt
+        writeSeenByItemId[item.id] = seen
+
+        await verifyOriginalProducers(for: [item], client: client, expectedEpoch: epoch, expectedSeq: nil)
+        guard epoch == pairingEpoch else { return }
+
+        do {
+            let read = try await client.fetchTodoItem(id: item.id, attempt: attempt)
+            guard epoch == pairingEpoch else { return }
+            applyItemRead(read, itemId: item.id, itemSnapshot: item)
+        } catch {
+            guard epoch == pairingEpoch else { return }
+            // Readback failed (e.g. 503 offline): hold unconfirmed, keep user inputs, NEVER mark decided or re-write.
+            receiptsByItemId[item.id] = TodoTransientReceipt(
+                text: t("mailboxV2Copy.unconfirmedRead"),
+                isError: true,
+                isUnconfirmed: true
+            )
         }
-        await refresh(client: client, fresh: true)
+
+        if refreshAfter {
+            await refresh(client: client, fresh: true)
+        }
+    }
+
+    /// Read-only confirmation re-read for an unconfirmed item (matches desktop `store.rereadItem`).
+    /// Never sends another write request.
+    func rereadItem(_ itemId: String, client: GatewayClient?) async {
+        guard let client else { return }
+        let epoch = ensurePairingScope(for: client)
+        let snapshotItem = snapshot?.items.first(where: { $0.id == itemId })
+        let attempt = pendingAttempts[itemId]
+        do {
+            let read = try await client.fetchTodoItem(id: itemId, attempt: attempt)
+            guard epoch == pairingEpoch else { return }
+            if let snapshotItem {
+                applyItemRead(read, itemId: itemId, itemSnapshot: snapshotItem)
+                await verifyOriginalProducers(for: [snapshotItem], client: client, expectedEpoch: epoch, expectedSeq: nil)
+            } else if read.state == "settled" || read.state == "gone" {
+                decidedItemIds.insert(itemId)
+                pendingAttempts.removeValue(forKey: itemId)
+                writeSeenByItemId.removeValue(forKey: itemId)
+                receiptsByItemId[itemId] = receiptForTerminalRead(read)
+            }
+        } catch {
+            guard epoch == pairingEpoch else { return }
+            receiptsByItemId[itemId] = TodoTransientReceipt(
+                text: t("mailboxV2Copy.unconfirmedRead"),
+                isError: true,
+                isUnconfirmed: true
+            )
+        }
+    }
+
+    /// Mirrors `applyItemRead` in desktop `host-attention-decision-writes.ts` + `describeOutcome` in `mailbox-v2-outcome.ts`.
+    /// Judges truth strictly from the host's by-id read, never from HTTP 2xx or local intent.
+    private func applyItemRead(_ read: OwnerAttentionItemReadV1, itemId: String, itemSnapshot: OwnerAttentionItem) {
+        let seen = writeSeenByItemId[itemId]
+        let previouslyUnconfirmed = receiptsByItemId[itemId]?.isUnconfirmed == true
+        let lost = seen?.lost == true || previouslyUnconfirmed
+
+        switch read.state {
+        case "settled":
+            pendingAttempts.removeValue(forKey: itemId)
+            writeSeenByItemId.removeValue(forKey: itemId)
+            decidedItemIds.insert(itemId)
+            receiptsByItemId[itemId] = receiptForTerminalRead(read)
+            return
+
+        case "gone":
+            pendingAttempts.removeValue(forKey: itemId)
+            writeSeenByItemId.removeValue(forKey: itemId)
+            decidedItemIds.insert(itemId)
+            let reasonKey = read.reason.map { "mailboxV2Copy.gone.\($0)" } ?? "mailboxV2Copy.gone.missing"
+            let text = copyStore.hasKey(reasonKey) ? t(reasonKey) : t("mailboxV2Copy.gone.missing")
+            receiptsByItemId[itemId] = TodoTransientReceipt(text: text, isError: false)
+            return
+
+        case "unknown":
+            receiptsByItemId[itemId] = TodoTransientReceipt(
+                text: t("mailboxV2Copy.unconfirmedRead"),
+                isError: true,
+                isUnconfirmed: true
+            )
+            return
+
+        default:
+            break
+        }
+
+        // `state == "open"`: item is still waiting at the producer. Never mark decided.
+        if let updatedItem = read.item {
+            replaceSnapshotItem(updatedItem)
+        }
+        if let judged = read.attempt {
+            if judged.outcome == "unconfirmed" {
+                receiptsByItemId[itemId] = TodoTransientReceipt(
+                    text: t("mailboxV2Copy.unconfirmedWrite"),
+                    isError: true,
+                    isUnconfirmed: true
+                )
+                return
+            }
+            if judged.outcome == "done" {
+                pendingAttempts.removeValue(forKey: itemId)
+                writeSeenByItemId.removeValue(forKey: itemId)
+                receiptsByItemId[itemId] = TodoTransientReceipt(
+                    text: t("mailboxV2Copy.decisionNotice.partly_done"),
+                    isError: false
+                )
+                return
+            }
+            if judged.outcome == "not_done" {
+                pendingAttempts.removeValue(forKey: itemId)
+                writeSeenByItemId.removeValue(forKey: itemId)
+                let noticeKey: String
+                if judged.reason == "changed" || judged.reason == "decided_otherwise" {
+                    noticeKey = "mailboxV2Copy.decisionNotice.changed"
+                } else {
+                    noticeKey = decisionNoticeKey(for: seen)
+                }
+                receiptsByItemId[itemId] = TodoTransientReceipt(text: t(noticeKey), isError: true)
+                return
+            }
+        }
+
+        let sameVersion = read.item == nil || read.item?.version == itemSnapshot.version
+        if sameVersion && lost {
+            receiptsByItemId[itemId] = TodoTransientReceipt(
+                text: t("mailboxV2Copy.unconfirmedWrite"),
+                isError: true,
+                isUnconfirmed: true
+            )
+            return
+        }
+        pendingAttempts.removeValue(forKey: itemId)
+        writeSeenByItemId.removeValue(forKey: itemId)
+        receiptsByItemId[itemId] = TodoTransientReceipt(text: t(decisionNoticeKey(for: seen)), isError: true)
+    }
+
+    private func receiptForTerminalRead(_ read: OwnerAttentionItemReadV1) -> TodoTransientReceipt {
+        let elsewhere = read.attempt?.outcome == "not_done" && read.attempt?.reason == "decided_otherwise"
+        let baseLabel: String = {
+            guard let settled = read.settled else { return t("mailboxV2Copy.outcome.closed") }
+            let kind = settled["kind"]?.stringValue
+            if kind == "approval" || settled["approval"] != nil {
+                let approval = settled["approval"]
+                let resolution = approval?["resolution"]?.stringValue
+                if resolution == "accepted" {
+                    let matState = approval?["materialization"]?["state"]?.stringValue
+                    let base = t("decisionResultCopy.approved")
+                    if let matState, matState != "not_started" {
+                        let execKey = "mailboxV2Copy.execution.\(matState)"
+                        if copyStore.hasKey(execKey) {
+                            return "\(base) · \(t(execKey))"
+                        }
+                    }
+                    return base
+                }
+                if resolution == "rejected" {
+                    return t("decisionResultCopy.declined")
+                }
+                return t("mailboxV2Copy.outcome.closed")
+            }
+            if kind == "interaction" {
+                return settled["status"]?.stringValue == "answered"
+                    ? t("mailboxV2Copy.outcome.answered")
+                    : t("mailboxV2Copy.outcome.declined")
+            }
+            if kind == "mention" {
+                let reason = settled["handledReason"]?.stringValue
+                let key = reason.map { "mailboxV2Copy.mentionHandled.\($0)" } ?? "mailboxV2Copy.mentionHandled.other"
+                return copyStore.hasKey(key) ? t(key) : t("mailboxV2Copy.mentionHandled.other")
+            }
+            return t("mailboxV2Copy.outcome.closed")
+        }()
+
+        if elsewhere {
+            return TodoTransientReceipt(
+                text: "\(baseLabel) · \(t("mailboxV2Copy.decidedElsewhere"))",
+                isError: true
+            )
+        }
+        return TodoTransientReceipt(text: baseLabel, isError: false)
+    }
+
+    private func decisionNoticeKey(for seen: DecisionWriteSeen?) -> String {
+        guard let seen, !seen.lost, let status = seen.status, status >= 400 else {
+            return "mailboxV2Copy.decisionNotice.still_open"
+        }
+        if status == 401 { return "mailboxV2Copy.decisionNotice.needs_login" }
+        if status == 403 { return "mailboxV2Copy.decisionNotice.no_permission" }
+        return "mailboxV2Copy.decisionNotice.refused"
+    }
+
+    private func replaceSnapshotItem(_ updated: OwnerAttentionItem) {
+        guard let current = snapshot,
+              let idx = current.items.firstIndex(where: { $0.id == updated.id })
+        else { return }
+        var nextItems = current.items
+        nextItems[idx] = updated
+        snapshot = OwnerAttentionSnapshotV1(
+            v: current.v,
+            ownerUserId: current.ownerUserId,
+            snapshotVersion: current.snapshotVersion,
+            generatedAt: current.generatedAt,
+            status: current.status,
+            sources: current.sources,
+            consistency: current.consistency,
+            counts: current.counts,
+            items: nextItems
+        )
     }
 
     func executeRoundApprove(roundKey: String, items: [OwnerAttentionItem], client: GatewayClient?) async {
         guard let client else { return }
-        let plan = deriveRound(for: items, roundKey: roundKey)
-        guard let approve = plan.approve, approve.enabled else { return }
+        let epoch = ensurePairingScope(for: client)
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let plan = deriveRound(for: items, roundKey: roundKey, nowMs: nowMs)
+        guard let approve = plan.approve, approve.enabled, !approve.boundRequests.isEmpty else { return }
+
         var local = roundLocalAsks[roundKey] ?? ApprovalRoundLocalAsk()
         local.approving = true
         roundLocalAsks[roundKey] = local
         defer {
-            var next = roundLocalAsks[roundKey] ?? ApprovalRoundLocalAsk()
-            next.approving = nil
-            roundLocalAsks[roundKey] = next
-        }
-        for (idx, req) in approve.requests.enumerated() {
-            let proposalId = approve.ids.indices.contains(idx) ? approve.ids[idx] : nil
-            let item = items.first(where: { $0.decision?.approval?.proposalId == proposalId })
-            if let item { writingItemIds.insert(item.id) }
-            defer { if let item { writingItemIds.remove(item.id) } }
-            do {
-                let featureId = item?.decision?.approval?.sourceFeatureId ?? plan.producerId
-                if featureId == "F128", let proposalId {
-                    _ = try await client.approveThreadProposal(id: proposalId, body: req.body ?? .object([:]))
-                } else if featureId == "F139", let proposalId {
-                    _ = try await client.approveScheduleProposal(id: proposalId, body: req.body ?? .object([:]))
-                }
-                if let item {
-                    decidedItemIds.insert(item.id)
-                    receiptsByItemId[item.id] = TodoTransientReceipt(
-                        text: t("approvalResultLineCopy.resolutions.accepted"),
-                        isError: false,
-                        undoId: nil,
-                        undoAction: nil,
-                        targets: []
-                    )
-                }
-            } catch {
-                if let item {
-                    receiptsByItemId[item.id] = TodoTransientReceipt(
-                        text: AppModel.describe(error),
-                        isError: true,
-                        undoId: nil,
-                        undoAction: nil,
-                        targets: []
-                    )
-                }
+            if epoch == pairingEpoch {
+                var next = roundLocalAsks[roundKey] ?? ApprovalRoundLocalAsk()
+                next.approving = nil
+                roundLocalAsks[roundKey] = next
             }
         }
-        await refresh(client: client, fresh: true)
+
+        // Iterate strictly by proposalId-bound requests; never zip `ids` and `requests` positionally.
+        for bound in approve.boundRequests {
+            guard epoch == pairingEpoch else { return }
+            guard let item = items.first(where: { $0.id == bound.itemId && $0.decision?.approval?.proposalId == bound.proposalId }),
+                  let approval = boundApproval(for: item),
+                  eligibility(for: item, nowMs: nowMs).canApprove
+            else { continue }
+
+            writingItemIds.insert(item.id)
+            defer { writingItemIds.remove(item.id) }
+
+            let seen = await sendProducerDecision(
+                sourceFeatureId: approval.sourceFeatureId,
+                proposalId: approval.proposalId,
+                actionId: "approve",
+                body: bound.request.body,
+                item: item,
+                client: client,
+                epoch: epoch
+            )
+            guard epoch == pairingEpoch else { return }
+
+            if seen.isScheduleDrift {
+                driftedProposals[approval.proposalId] = originalRecords[approval.proposalId] ?? .null
+                receiptsByItemId.removeValue(forKey: item.id)
+                await verifyOriginalProducers(for: [item], client: client, expectedEpoch: epoch, expectedSeq: nil)
+                continue
+            }
+
+            await confirmDecisionOutcome(
+                item: item,
+                approval: approval,
+                intent: "approve",
+                seen: seen.writeSeen,
+                client: client,
+                epoch: epoch,
+                refreshAfter: false
+            )
+        }
+        if epoch == pairingEpoch {
+            await refresh(client: client, fresh: true)
+        }
     }
 
     func executeRoundRevision(roundKey: String, items: [OwnerAttentionItem], client: GatewayClient?) async {
         guard let client else { return }
-        let plan = deriveRound(for: items, roundKey: roundKey)
+        let epoch = ensurePairingScope(for: client)
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let plan = deriveRound(for: items, roundKey: roundKey, nowMs: nowMs)
         guard let rev = plan.revision,
               let req = rev.request,
               let body = req.body,
-              let text = body["instruction"]?.stringValue, !text.isEmpty
+              let text = body["instruction"]?.stringValue, !text.isEmpty,
+              let proposalIds = body["proposalIds"]?.arrayValue?.compactMap(\.stringValue),
+              proposalIds.count >= 2
         else { return }
+
+        // Fail closed unless EVERY proposalId in the revision payload is currently verified & native.
+        let targetItems = items.filter { item in
+            guard let pid = item.decision?.approval?.proposalId else { return false }
+            return proposalIds.contains(pid)
+        }
+        guard targetItems.count == proposalIds.count,
+              targetItems.allSatisfy({ eligibility(for: $0, nowMs: nowMs).canRoundRevise })
+        else { return }
+
         var local = roundLocalAsks[roundKey] ?? ApprovalRoundLocalAsk()
         local.sending = true
         roundLocalAsks[roundKey] = local
-        let ids = items.map(\.id)
+        let ids = targetItems.map(\.id)
         for id in ids { writingItemIds.insert(id) }
         defer {
             for id in ids { writingItemIds.remove(id) }
-            if roundLocalAsks[roundKey]?.sending == true {
+            if epoch == pairingEpoch && roundLocalAsks[roundKey]?.sending == true {
                 var next = roundLocalAsks[roundKey] ?? ApprovalRoundLocalAsk()
                 next.sending = nil
                 roundLocalAsks[roundKey] = next
@@ -491,6 +983,7 @@ final class TodoStore {
         }
         do {
             _ = try await client.requestRoundProposalRevision(body: body)
+            guard epoch == pairingEpoch else { return }
             roundInstructions[roundKey] = ""
             roundLocalAsks[roundKey] = ApprovalRoundLocalAsk(
                 sending: nil,
@@ -499,13 +992,12 @@ final class TodoStore {
             )
             await refresh(client: client, fresh: true)
         } catch {
-            if let first = items.first {
+            guard epoch == pairingEpoch else { return }
+            // Keep `roundInstructions[roundKey]` intact so user never loses input on failure.
+            if let first = targetItems.first {
                 receiptsByItemId[first.id] = TodoTransientReceipt(
                     text: AppModel.describe(error),
-                    isError: true,
-                    undoId: nil,
-                    undoAction: nil,
-                    targets: []
+                    isError: true
                 )
             }
         }
@@ -513,44 +1005,42 @@ final class TodoStore {
 
     func clearExpired(items: [OwnerAttentionItem], client: GatewayClient?) async {
         guard let client else { return }
+        let epoch = ensurePairingScope(for: client)
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         for item in items {
-            guard let approval = item.decision?.approval,
+            guard epoch == pairingEpoch else { return }
+            guard let approval = boundApproval(for: item),
                   approval.isExpired(at: nowMs),
-                  ApprovalCardVersionGate.canRenderNatively(producerId: approval.sourceFeatureId, manifest: manifest)
+                  eligibility(for: item, nowMs: nowMs).canReject
             else { continue }
+
             writingItemIds.insert(item.id)
             defer { writingItemIds.remove(item.id) }
-            do {
-                switch approval.sourceFeatureId {
-                case "F128":
-                    _ = try await client.rejectThreadProposal(id: approval.proposalId)
-                case "F139":
-                    _ = try await client.rejectScheduleProposal(id: approval.proposalId)
-                case "F221":
-                    _ = try await client.rejectTasteProposal(id: approval.proposalId)
-                default:
-                    continue
-                }
-                decidedItemIds.insert(item.id)
-                receiptsByItemId[item.id] = TodoTransientReceipt(
-                    text: t("approvalResultLineCopy.resolutions.rejected"),
-                    isError: false,
-                    undoId: nil,
-                    undoAction: nil,
-                    targets: []
-                )
-            } catch {
-                receiptsByItemId[item.id] = TodoTransientReceipt(
-                    text: AppModel.describe(error),
-                    isError: true,
-                    undoId: nil,
-                    undoAction: nil,
-                    targets: []
-                )
-            }
+
+            let seen = await sendProducerDecision(
+                sourceFeatureId: approval.sourceFeatureId,
+                proposalId: approval.proposalId,
+                actionId: "reject",
+                body: .object([:]),
+                item: item,
+                client: client,
+                epoch: epoch
+            )
+            guard epoch == pairingEpoch else { return }
+
+            await confirmDecisionOutcome(
+                item: item,
+                approval: approval,
+                intent: "reject",
+                seen: seen.writeSeen,
+                client: client,
+                epoch: epoch,
+                refreshAfter: false
+            )
         }
-        await refresh(client: client, fresh: true)
+        if epoch == pairingEpoch {
+            await refresh(client: client, fresh: true)
+        }
     }
 
     // MARK: - Owner-Attention Actions (@you / Stale / Drafts / Quiet)
@@ -562,6 +1052,7 @@ final class TodoStore {
         client: GatewayClient?
     ) async {
         guard let client, !items.isEmpty else { return }
+        let epoch = ensurePairingScope(for: client)
         let targets = items.map { OwnerAttentionActionTarget(id: $0.id, version: $0.version) }
         for item in items { writingItemIds.insert(item.id) }
         defer { for item in items { writingItemIds.remove(item.id) } }
@@ -569,41 +1060,143 @@ final class TodoStore {
         do {
             let req = OwnerAttentionActionRequest(action: action, items: targets, needsOwner: needsOwner)
             let res = try await client.performTodoAction(req)
-            let doneKey = "mailboxV2Copy.actionDone.\(action)"
-            let doneLabel = copyStore.hasKey(doneKey) ? t(doneKey) : t("mailboxV2Copy.actionDone.other")
+            guard epoch == pairingEpoch else { return }
+            applyAttentionActionResult(action: action, items: items, targets: targets, res: res)
+            if res.outcome == "done" {
+                await refresh(client: client, fresh: false)
+            }
+        } catch {
+            guard epoch == pairingEpoch else { return }
             let receipt = TodoTransientReceipt(
-                text: doneLabel,
-                isError: false,
-                undoId: res.undoId,
-                undoAction: (action == "ignore" || action == "mark_done") ? "undo_ignore" : nil,
+                text: t("mailboxV2Copy.unconfirmedWrite"),
+                isError: true,
+                isUnconfirmed: true,
+                targets: targets
+            )
+            for item in items { receiptsByItemId[item.id] = receipt }
+        }
+    }
+
+    /// Mirrors `applyActionResult` in desktop `host-attention-action-result.ts`.
+    private func applyAttentionActionResult(
+        action: String,
+        items: [OwnerAttentionItem],
+        targets: [OwnerAttentionActionTarget],
+        res: OwnerAttentionActionResponse
+    ) {
+        let outcome = res.outcome ?? (res.ok == true ? "done" : "unconfirmed")
+
+        if outcome == "unconfirmed" {
+            let receipt = TodoTransientReceipt(
+                text: t("mailboxV2Copy.unconfirmedWrite"),
+                isError: true,
+                isUnconfirmed: true,
                 targets: targets
             )
             for item in items {
-                decidedItemIds.insert(item.id)
+                decidedItemIds.remove(item.id)
                 receiptsByItemId[item.id] = receipt
             }
-            if res.undoId != nil {
-                lastUndoBanner = receipt
+            return
+        }
+
+        let readsById = Dictionary(uniqueKeysWithValues: (res.items ?? []).map { ($0.id, $0) })
+
+        if outcome == "not_done" {
+            let noticeKey: String = {
+                switch res.reason {
+                case "changed": return "mailboxV2Copy.decisionNotice.changed"
+                case "not_applicable": return "mailboxV2Copy.decisionNotice.not_applicable"
+                case "read_failed": return "mailboxV2Copy.decisionNotice.read_failed"
+                case "not_landed": return "mailboxV2Copy.decisionNotice.still_open"
+                default: return "mailboxV2Copy.decisionNotice.still_open"
+                }
+            }()
+            for item in items {
+                if let read = readsById[item.id] {
+                    if read.state != "open" {
+                        applyItemRead(read, itemId: item.id, itemSnapshot: item)
+                        continue
+                    }
+                    if let updated = read.item {
+                        replaceSnapshotItem(updated)
+                    }
+                }
+                decidedItemIds.remove(item.id)
+                receiptsByItemId[item.id] = TodoTransientReceipt(
+                    text: t(noticeKey),
+                    isError: true,
+                    targets: targets
+                )
             }
-            await refresh(client: client, fresh: false)
-        } catch {
-            let receipt = TodoTransientReceipt(text: AppModel.describe(error), isError: true, undoId: nil, undoAction: nil, targets: targets)
-            for item in items { receiptsByItemId[item.id] = receipt }
+            return
+        }
+
+        guard outcome == "done" else {
+            let receipt = TodoTransientReceipt(
+                text: t("mailboxV2Copy.unconfirmedWrite"),
+                isError: true,
+                isUnconfirmed: true,
+                targets: targets
+            )
+            for item in items {
+                decidedItemIds.remove(item.id)
+                receiptsByItemId[item.id] = receipt
+            }
+            return
+        }
+
+        if action == "mark_seen" {
+            return
+        }
+        if action == "set_verdict" || action == "undo_ignore" || action == "restore_decision" {
+            for item in items {
+                decidedItemIds.remove(item.id)
+                receiptsByItemId.removeValue(forKey: item.id)
+                if let read = readsById[item.id], read.state == "open", let updated = read.item {
+                    replaceSnapshotItem(updated)
+                }
+            }
+            return
+        }
+
+        let doneKey = "mailboxV2Copy.actionDone.\(action)"
+        let doneLabel = copyStore.hasKey(doneKey) ? t(doneKey) : t("mailboxV2Copy.actionDone.other")
+        let receipt = TodoTransientReceipt(
+            text: doneLabel,
+            isError: false,
+            undoId: res.undoId,
+            undoAction: (action == "ignore" || action == "mark_done") ? "undo_ignore" : nil,
+            targets: targets
+        )
+        for item in items {
+            decidedItemIds.insert(item.id)
+            receiptsByItemId[item.id] = receipt
+        }
+        if res.undoId != nil {
+            lastUndoBanner = receipt
         }
     }
 
     func undoLastAction(client: GatewayClient?) async {
         guard let client, let banner = lastUndoBanner, let undoId = banner.undoId else { return }
+        let epoch = ensurePairingScope(for: client)
         lastUndoBanner = nil
         do {
             let req = OwnerAttentionActionRequest(action: "undo_ignore", items: banner.targets, undoId: undoId)
-            _ = try await client.performTodoAction(req)
-            for target in banner.targets {
-                decidedItemIds.remove(target.id)
-                receiptsByItemId.removeValue(forKey: target.id)
+            let res = try await client.performTodoAction(req)
+            guard epoch == pairingEpoch else { return }
+            if res.outcome == "done" || (res.outcome == nil && res.ok == true) {
+                for target in banner.targets {
+                    decidedItemIds.remove(target.id)
+                    receiptsByItemId.removeValue(forKey: target.id)
+                }
+                await refresh(client: client, fresh: false)
+            } else {
+                errorMessage = t(res.outcome == "unconfirmed" ? "mailboxV2Copy.unconfirmedWrite" : "mailboxV2Copy.decisionNotice.still_open")
             }
-            await refresh(client: client, fresh: false)
         } catch {
+            guard epoch == pairingEpoch else { return }
             errorMessage = AppModel.describe(error)
         }
     }
@@ -612,9 +1205,11 @@ final class TodoStore {
 
     func loadDraftFullText(threadId: String, client: GatewayClient?) async {
         guard let client else { return }
+        let epoch = ensurePairingScope(for: client)
         draftFullText[threadId] = .loading
         do {
             let raw = try await client.fetchConversationDraft(conversationId: threadId)
+            guard epoch == pairingEpoch else { return }
             let draft = raw["draft"] ?? raw
             if let text = draft["text"]?.stringValue, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 draftFullText[threadId] = .loaded(text)
@@ -622,29 +1217,91 @@ final class TodoStore {
                 draftFullText[threadId] = .gone
             }
         } catch {
+            guard epoch == pairingEpoch else { return }
             draftFullText[threadId] = .failed
         }
     }
 
-    // MARK: - Handled / Ignored History
+    // MARK: - Handled / Ignored History (Separate Pagination & Restore)
+
+    static func historyRowKey(_ raw: JSONValue) -> String {
+        let ref = raw["decisionRef"]?.stringValue ?? raw["id"]?.stringValue ?? ""
+        if let msgId = raw["userMention"]?["messageId"]?.stringValue, !msgId.isEmpty {
+            return "\(ref)::\(msgId)"
+        }
+        return ref
+    }
+
+    private static func parseMentionsPage(_ payload: JSONValue, requestedOffset: Int) -> (items: [JSONValue], nextOffset: Int, hasMore: Bool) {
+        let items = payload["items"]?.arrayValue ?? []
+        let pageOffset = payload["page"]?["offset"]?.intValue ?? payload["offset"]?.intValue ?? requestedOffset
+        let nextOffset = pageOffset + items.count
+        let hasMore: Bool = {
+            if let explicit = payload["page"]?["hasMore"]?.boolValue { return explicit }
+            if let total = payload["totalCount"]?.intValue { return nextOffset < total }
+            return false
+        }()
+        return (items, nextOffset, hasMore)
+    }
 
     func loadHandledHistory(client: GatewayClient?, showIgnored: Bool = false) async {
         guard let client else { return }
+        let epoch = ensurePairingScope(for: client)
+        historySeq += 1
+        let seq = historySeq
         historyLoading = true
         historyError = nil
+        historyActionError = nil
         historyPreparing = false
-        defer { historyLoading = false }
+        defer {
+            if epoch == pairingEpoch && seq == historySeq {
+                historyLoading = false
+            }
+        }
 
-        async let settledTask: ApprovalHistoryPageResult = client.fetchApprovalHistoryPage(limit: 30)
-        async let mentionsTask: JSONValue? = try? client.fetchHandledMentions(
-            personalView: showIgnored ? "ignored" : "visible",
-            mentionPeriod: showIgnored ? "all" : "handled",
-            offset: 0,
-            limit: 20
-        )
+        if showIgnored {
+            do {
+                let raw = try await client.fetchHandledMentions(
+                    personalView: "ignored",
+                    mentionPeriod: "all",
+                    offset: 0,
+                    limit: 20
+                )
+                guard epoch == pairingEpoch && seq == historySeq else { return }
+                let parsed = Self.parseMentionsPage(raw, requestedOffset: 0)
+                ignoredItems = parsed.items
+                ignoredItemsNextOffset = parsed.nextOffset
+                ignoredItemsHasMore = parsed.hasMore
+            } catch {
+                guard epoch == pairingEpoch && seq == historySeq else { return }
+                historyError = AppModel.describe(error)
+            }
+            return
+        }
 
-        do {
-            let result = try await settledTask
+        async let settledTask: Result<ApprovalHistoryPageResult, Error> = {
+            do { return .success(try await client.fetchApprovalHistoryPage(limit: 30)) }
+            catch { return .failure(error) }
+        }()
+        async let mentionsTask: Result<JSONValue, Error> = {
+            do {
+                return .success(try await client.fetchHandledMentions(
+                    personalView: "visible",
+                    mentionPeriod: "handled",
+                    offset: 0,
+                    limit: 20
+                ))
+            } catch {
+                return .failure(error)
+            }
+        }()
+
+        let settledResult = await settledTask
+        let mentionsResult = await mentionsTask
+        guard epoch == pairingEpoch && seq == historySeq else { return }
+
+        switch settledResult {
+        case .success(let result):
             switch result {
             case .ready(let page):
                 historyPage = page
@@ -653,37 +1310,192 @@ final class TodoStore {
             case .preparing:
                 historyPreparing = true
             }
-        } catch {
+        case .failure(let error):
             historyError = AppModel.describe(error)
         }
 
-        if let m = await mentionsTask {
-            let list = m["items"]?.arrayValue ?? []
-            if showIgnored {
-                ignoredItems = list
-            } else {
-                handledMentions = list
+        switch mentionsResult {
+        case .success(let raw):
+            let parsed = Self.parseMentionsPage(raw, requestedOffset: 0)
+            handledMentions = parsed.items
+            handledMentionsNextOffset = parsed.nextOffset
+            handledMentionsHasMore = parsed.hasMore
+        case .failure(let error):
+            if historyError == nil && historyItems.isEmpty {
+                historyError = AppModel.describe(error)
             }
         }
     }
 
-    func loadMoreHandledHistory(client: GatewayClient?) async {
+    func loadMoreHandledHistory(client: GatewayClient?, showIgnored: Bool = false) async {
+        guard let client else { return }
+        if showIgnored {
+            await loadMoreIgnoredItems(client: client)
+            return
+        }
+        let hasMoreSettled = historyPage?.page.hasMore == true && historyPage?.page.nextCursor != nil
+        if hasMoreSettled {
+            await loadMoreSettledApprovals(client: client)
+        }
+        if handledMentionsHasMore {
+            await loadMoreHandledMentions(client: client)
+        }
+    }
+
+    func loadMoreSettledApprovals(client: GatewayClient?) async {
         guard let client,
               !historyLoadingMore,
               let cursor = historyPage?.page.nextCursor,
               historyPage?.page.hasMore == true
         else { return }
+        let epoch = ensurePairingScope(for: client)
+        let seq = historySeq
         historyLoadingMore = true
-        defer { historyLoadingMore = false }
+        defer {
+            if epoch == pairingEpoch { historyLoadingMore = false }
+        }
         do {
             let result = try await client.fetchApprovalHistoryPage(limit: 30, cursor: cursor)
+            guard epoch == pairingEpoch && seq == historySeq else { return }
             if case .ready(let page) = result {
                 historyPage = page
                 let existingIds = Set(historyItems.map(\.id))
                 historyItems.append(contentsOf: page.items.filter { !existingIds.contains($0.id) })
             }
         } catch {
+            guard epoch == pairingEpoch && seq == historySeq else { return }
             historyError = AppModel.describe(error)
+        }
+    }
+
+    func loadMoreHandledMentions(client: GatewayClient?) async {
+        guard let client, !handledMentionsLoadingMore, handledMentionsHasMore else { return }
+        let epoch = ensurePairingScope(for: client)
+        let seq = historySeq
+        let offset = handledMentionsNextOffset
+        handledMentionsLoadingMore = true
+        defer {
+            if epoch == pairingEpoch { handledMentionsLoadingMore = false }
+        }
+        do {
+            let raw = try await client.fetchHandledMentions(
+                personalView: "visible",
+                mentionPeriod: "handled",
+                offset: offset,
+                limit: 20
+            )
+            guard epoch == pairingEpoch && seq == historySeq else { return }
+            let parsed = Self.parseMentionsPage(raw, requestedOffset: offset)
+            let existing = Set(handledMentions.map(Self.historyRowKey))
+            let fresh = parsed.items.filter { !existing.contains(Self.historyRowKey($0)) }
+            handledMentions.append(contentsOf: fresh)
+            handledMentionsNextOffset = parsed.nextOffset
+            handledMentionsHasMore = parsed.hasMore && !parsed.items.isEmpty
+        } catch {
+            guard epoch == pairingEpoch && seq == historySeq else { return }
+            historyError = AppModel.describe(error)
+        }
+    }
+
+    func loadMoreIgnoredItems(client: GatewayClient?) async {
+        guard let client, !ignoredItemsLoadingMore, ignoredItemsHasMore else { return }
+        let epoch = ensurePairingScope(for: client)
+        let seq = historySeq
+        let offset = ignoredItemsNextOffset
+        ignoredItemsLoadingMore = true
+        defer {
+            if epoch == pairingEpoch { ignoredItemsLoadingMore = false }
+        }
+        do {
+            let raw = try await client.fetchHandledMentions(
+                personalView: "ignored",
+                mentionPeriod: "all",
+                offset: offset,
+                limit: 20
+            )
+            guard epoch == pairingEpoch && seq == historySeq else { return }
+            let parsed = Self.parseMentionsPage(raw, requestedOffset: offset)
+            let existing = Set(ignoredItems.map(Self.historyRowKey))
+            let fresh = parsed.items.filter { !existing.contains(Self.historyRowKey($0)) }
+            ignoredItems.append(contentsOf: fresh)
+            ignoredItemsNextOffset = parsed.nextOffset
+            ignoredItemsHasMore = parsed.hasMore && !parsed.items.isEmpty
+        } catch {
+            guard epoch == pairingEpoch && seq == historySeq else { return }
+            historyError = AppModel.describe(error)
+        }
+    }
+
+    /// Put a handled `@` mention back on To-do via `POST /v1/todo/history/mentions/restore`.
+    func restoreHandledMention(raw: JSONValue, client: GatewayClient?) async {
+        guard let client,
+              let mention = raw["userMention"],
+              mention["handled"]?.boolValue == true,
+              let threadId = mention["threadId"]?.stringValue, !threadId.isEmpty,
+              let messageId = mention["messageId"]?.stringValue, !messageId.isEmpty,
+              let expectedRevision = mention["expectedRevision"]?.intValue
+        else { return }
+        let key = Self.historyRowKey(raw)
+        let epoch = ensurePairingScope(for: client)
+        restoringHistoryKeys.insert(key)
+        historyActionError = nil
+        defer { restoringHistoryKeys.remove(key) }
+        do {
+            _ = try await client.restoreHandledMention(
+                threadId: threadId,
+                messageId: messageId,
+                expectedRevision: expectedRevision
+            )
+            guard epoch == pairingEpoch else { return }
+            restoredHistoryKeys.insert(key)
+            await refresh(client: client, fresh: false)
+        } catch let error as GatewayError {
+            guard epoch == pairingEpoch else { return }
+            if case .http(409, _, _) = error {
+                historyActionError = t("mailboxEntryCopy.mentionRestoreChanged")
+            } else {
+                historyActionError = t("mailboxEntryCopy.mentionRestoreFailed")
+            }
+        } catch {
+            guard epoch == pairingEpoch else { return }
+            historyActionError = t("mailboxEntryCopy.mentionRestoreFailed")
+        }
+    }
+
+    /// Put an ignored decision back on To-do via `POST /v1/todo/actions` (`restore_decision`).
+    func restoreIgnoredDecision(raw: JSONValue, client: GatewayClient?) async {
+        guard let client, raw["preferenceCoordinate"] != nil else { return }
+        let itemId: String? = {
+            if let approval = raw["approval"],
+               let feature = approval["sourceFeatureId"]?.stringValue,
+               let pid = approval["proposalId"]?.stringValue {
+                return "approval:\(feature):\(pid)"
+            }
+            return raw["decisionRef"]?.stringValue
+        }()
+        guard let itemId, !itemId.isEmpty else { return }
+        let key = Self.historyRowKey(raw)
+        let epoch = ensurePairingScope(for: client)
+        restoringHistoryKeys.insert(key)
+        historyActionError = nil
+        defer { restoringHistoryKeys.remove(key) }
+        do {
+            let req = OwnerAttentionActionRequest(
+                action: "restore_decision",
+                items: [OwnerAttentionActionTarget(id: itemId, version: "")]
+            )
+            let res = try await client.performTodoAction(req)
+            guard epoch == pairingEpoch else { return }
+            if res.outcome == "done" || (res.outcome == nil && res.ok == true) {
+                restoredHistoryKeys.insert(key)
+                ignoredItems.removeAll { Self.historyRowKey($0) == key }
+                await refresh(client: client, fresh: false)
+            } else {
+                historyActionError = t(res.outcome == "unconfirmed" ? "mailboxV2Copy.unconfirmedWrite" : "mailboxV2Copy.decisionNotice.still_open")
+            }
+        } catch {
+            guard epoch == pairingEpoch else { return }
+            historyActionError = AppModel.describe(error)
         }
     }
 }

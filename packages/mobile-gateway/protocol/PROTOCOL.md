@@ -521,6 +521,7 @@ All routes below are explicitly allowlisted (never a generic reverse proxy), req
 - `GET /v1/approval-hub/pending` → `GET /api/approval-hub/pending` (preserves `manifest` carrying per-producer `cardContractVersion`).
 - `GET /v1/approval-hub/settled/page` (`limit`, `cursor`, `producer`, `resolution`) → `GET /api/approval-hub/settled/page`.
 - `GET /v1/todo/history/mentions` (`personalView`, `mentionPeriod`, `offset`, `limit`) → read-only `GET /api/concierge/work/decisions?view=unified&includeUserMentions=true&...`.
+- `POST /v1/todo/history/mentions/restore` → `POST /api/concierge/work/mentions/restore` (put a handled `@` back on To-do).
 - `GET /v1/config/thread-attention` → `GET /api/config/thread-attention` (attention groups for F128 group picker).
 - `GET /v1/cats/metadata` → `GET /api/cats` (full cat metadata for F128 effort & provider options).
 - `GET /v1/conversations/:id/draft` → `GET /api/threads/:id/composer-draft` (full draft text for the To-do Drafts group).

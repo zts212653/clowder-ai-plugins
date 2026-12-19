@@ -52,33 +52,87 @@ final class PhoneTodoBilingualUITests: XCTestCase {
         XCTAssertTrue(app.buttons["todoRoundApproveAll-round_demo_todo_1"].label.contains("全部同意"), "F128 round Approve all in zh")
         let f139Approve = app.buttons["todoAction-sched_demo_1-approve"]
         must(f139Approve, 8, tag: "zh-f139-approve")
-        waitUntilEnabled(f139Approve, timeout: 8, message: "F139 approve enabled after original GET verification")
+        waitUntilEnabled(f139Approve, timeout: 8, message: "F139 approve enabled after original GET verification on host-stripped owner")
+        // Verify F139 displays full cron expression, timezone, and params right below custom-cron summary.
+        let cronLine = element("todoF139CronLine-sched_demo_1")
+        must(cronLine, 5, tag: "zh-f139-cron-line")
+        XCTAssertTrue(cronLine.label.contains("0 9 * * 1-5") && cronLine.label.contains("America/Los_Angeles"), "F139 must show cron + timezone, saw: \(cronLine.label)")
         shot("todo-01-zh-decisions")
 
-        // Scroll to F221 + F225 fallback card.
-        scrollTo(element("todoFallbackCard-handoff_demo_1"), maxSwipes: 5)
+        // Scroll to F221 (public + sensitive correction) + F225 fallback + long non-approval card.
+        scrollTo(element("todoNativeCard-F221-taste_demo_sensitive_2"), maxSwipes: 8)
         must(element("todoNativeCard-F221-taste_demo_1"), 5, tag: "zh-f221-card")
+        // Sensitive F221 keeps original quote collapsed by default (`originalOpen: false`) until tapped,
+        // and localizes `correctionReason` (`原记录已经过时`, never raw `outdated`).
+        XCTAssertFalse(
+            app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SENSITIVE_QUOTE_HIDDEN_BY_DEFAULT")).firstMatch.exists,
+            "Sensitive F221 quote must start collapsed when originalOpen is false"
+        )
+        let sensitiveToggle = app.buttons["todoF221OriginalToggle-taste_demo_sensitive_2"]
+        scrollTo(sensitiveToggle, maxSwipes: 4)
+        must(sensitiveToggle, 5, tag: "zh-f221-sensitive-toggle")
+        sensitiveToggle.tap()
+        XCTAssertTrue(
+            app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SENSITIVE_QUOTE_HIDDEN_BY_DEFAULT")).firstMatch.waitForExistence(timeout: 4),
+            "Tapping 原话和修正内容 expands sensitive F221 quote"
+        )
+        XCTAssertTrue(
+            app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "原记录已经过时")).firstMatch.exists,
+            "F221 correctionReason must render localized desktop copy, not raw code"
+        )
+        XCTAssertFalse(app.staticTexts["outdated"].exists, "Raw correctionReason code must not render")
+
+        scrollTo(element("todoFallbackCard-handoff_demo_1"), maxSwipes: 6)
         let zhFallbackNotice = element("todoFallbackNotice-handoff_demo_1")
         must(zhFallbackNotice, 5, tag: "zh-f225-fallback-notice")
         XCTAssertTrue(zhFallbackNotice.label.contains("这一类暂时到电脑上处理"), "F225 fallback notice in zh, saw: \(zhFallbackNotice.label)")
         XCTAssertFalse(app.buttons["todoAction-handoff_demo_1-approve"].exists, "Unsupported F225 must render 0 approve buttons")
         XCTAssertFalse(app.buttons["todoAction-handoff_demo_1-reject"].exists, "Unsupported F225 must render 0 reject buttons")
+        // Non-approval decision renders full untruncated `decision.summary` (ending in END MARKER), not 80-char clipped `ask`.
+        scrollTo(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "END MARKER")).firstMatch, maxSwipes: 6)
+        XCTAssertTrue(
+            app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "END MARKER")).firstMatch.exists,
+            "Non-approval read-only card must render full untruncated summary"
+        )
         shot("todo-02-zh-cards-and-fallback")
 
         // Scroll to @you, stale fold, Drafts, Reminders, Quiet.
-        scrollTo(app.staticTexts["草稿"], maxSwipes: 6)
+        scrollTo(app.staticTexts["草稿"], maxSwipes: 12)
         XCTAssertTrue(app.staticTexts["@你"].exists, "Chinese @you group")
         XCTAssertTrue(app.staticTexts["放了一周以上"].exists, "Chinese week-old fold header")
         XCTAssertTrue(app.staticTexts["草稿"].exists, "Chinese Drafts header")
-        scrollTo(app.staticTexts["猫说不用你做的"], maxSwipes: 4)
+        scrollTo(app.staticTexts["猫说不用你做的"], maxSwipes: 6)
         XCTAssertTrue(app.staticTexts["提醒"].exists, "Chinese Reminders header")
         XCTAssertTrue(app.staticTexts["猫说不用你做的"].exists, "Chinese Quiet header")
         shot("todo-03-zh-mentions-drafts-reminders")
 
-        // Switch to Handled tab in zh.
+        // Switch to Handled tab in zh: verify settled approvals + real userMention.content + 21-item pagination!
         app.buttons["todoTabHandled"].tap()
         XCTAssertTrue(app.staticTexts["Polish v6 conversation header & receipts"].waitForExistence(timeout: 8), "Settled F128 item visible in zh Handled")
+        XCTAssertTrue(
+            app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Handled history message #1:")).firstMatch.waitForExistence(timeout: 6),
+            "Handled mention must render real userMention.content, not generic 对话中的请求"
+        )
+        XCTAssertFalse(app.staticTexts["对话中的请求"].exists, "Generic 对话中的请求 summary must not replace real mention content")
         shot("todo-04-zh-handled")
+
+        // Scroll to Load more on Handled mentions -> fetches page 2 (offset=20&limit=20) and shows item #21.
+        let loadMoreMentions = app.buttons["todoHistoryMentionsLoadMore"]
+        scrollHandledTo(loadMoreMentions, maxSwipes: 22)
+        must(loadMoreMentions, 5, tag: "zh-history-mentions-load-more")
+        loadMoreMentions.tap()
+        let item21 = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Handled history message #21:")).firstMatch
+        scrollHandledTo(item21, maxSwipes: 6)
+        XCTAssertTrue(item21.waitForExistence(timeout: 6), "21st handled mention must load on second page")
+
+        // Check Ignored sub-tab shows ignored decision with restore action.
+        app.buttons["todoHistoryTabIgnored"].tap()
+        XCTAssertTrue(
+            app.staticTexts["Deferred exploration thread (ignored)"].waitForExistence(timeout: 6),
+            "Ignored tab must display ignored decision"
+        )
+        must(app.buttons["todoHistoryRestore-0"], 5, tag: "ignored-restore-btn")
+        app.buttons["todoHistoryTabHandled"].tap()
 
         // ============================================================
         // PASS 2: ENGLISH (en) on the EXACT SAME dataset
@@ -93,18 +147,18 @@ final class PhoneTodoBilingualUITests: XCTestCase {
         XCTAssertTrue(app.buttons["todoRoundApproveAll-round_demo_todo_1"].label.contains("Approve all"), "F128 round Approve all in en")
         shot("todo-05-en-decisions")
 
-        scrollTo(element("todoFallbackCard-handoff_demo_1"), maxSwipes: 5)
+        scrollTo(element("todoFallbackCard-handoff_demo_1"), maxSwipes: 12)
         let enFallbackNotice = element("todoFallbackNotice-handoff_demo_1")
         must(enFallbackNotice, 5, tag: "en-f225-fallback-notice")
         XCTAssertTrue(enFallbackNotice.label.contains("Handle this one on desktop for now"), "F225 fallback notice in en, saw: \(enFallbackNotice.label)")
         XCTAssertFalse(app.buttons["todoAction-handoff_demo_1-approve"].exists, "Unsupported F225 must still render 0 approve buttons in en")
         shot("todo-06-en-cards-and-fallback")
 
-        scrollTo(app.staticTexts["Drafts"], maxSwipes: 6)
+        scrollTo(app.staticTexts["Drafts"], maxSwipes: 12)
         XCTAssertTrue(app.staticTexts["@you"].exists, "English @you group")
         XCTAssertTrue(app.staticTexts["Waiting over a week"].exists, "English week-old fold header")
         XCTAssertTrue(app.staticTexts["Drafts"].exists, "English Drafts header")
-        scrollTo(app.staticTexts["Cat says not needed"], maxSwipes: 4)
+        scrollTo(app.staticTexts["Cat says not needed"], maxSwipes: 6)
         XCTAssertTrue(app.staticTexts["Reminders"].exists, "English Reminders header")
         XCTAssertTrue(app.staticTexts["Cat says not needed"].exists, "English Quiet header")
         shot("todo-07-en-mentions-drafts-reminders")
@@ -120,7 +174,7 @@ final class PhoneTodoBilingualUITests: XCTestCase {
         app.buttons["todoTabNeedsMe"].tap()
 
         // 1. Expand Draft -> fetches full text from GET /v1/conversations/thread_demo_phone/draft.
-        scrollTo(element("todoDraft-draft:thread_demo_phone"), maxSwipes: 8)
+        scrollTo(element("todoDraft-draft:thread_demo_phone"), maxSwipes: 14)
         let draftToggle = app.buttons["todoDraftToggle-draft:thread_demo_phone"]
         must(draftToggle, 6, tag: "draft-toggle")
         draftToggle.tap()
@@ -130,7 +184,7 @@ final class PhoneTodoBilingualUITests: XCTestCase {
         )
 
         // 2. Ignore @you mention -> verify Undo bar -> tap Undo -> item returns.
-        scrollUpTo(element("todoMention-mention:msg_demo_mention_1"), maxSwipes: 6)
+        scrollUpTo(element("todoMention-mention:msg_demo_mention_1"), maxSwipes: 12)
         let ignoreBtn = app.buttons["todoMentionIgnore-mention:msg_demo_mention_1"]
         must(ignoreBtn, 5, tag: "mention-ignore-btn")
         ignoreBtn.tap()
@@ -141,7 +195,7 @@ final class PhoneTodoBilingualUITests: XCTestCase {
 
         // 3. Approve F221 Taste card -> verify request carries decisionDigest.
         let seqBeforeTaste = mock.lastSeq()
-        scrollUpTo(element("todoNativeCard-F221-taste_demo_1"), maxSwipes: 6)
+        scrollUpTo(element("todoNativeCard-F221-taste_demo_1"), maxSwipes: 12)
         let tasteApprove = app.buttons["todoAction-taste_demo_1-approve"]
         must(tasteApprove, 6, tag: "taste-approve-btn")
         tasteApprove.tap()
@@ -160,7 +214,7 @@ final class PhoneTodoBilingualUITests: XCTestCase {
 
         // 4. Approve F128 Round via Approve all -> verify both proposals post approve.
         let seqBeforeRound = mock.lastSeq()
-        scrollUpTo(element("todoRoundApproveAll-round_demo_todo_1"), maxSwipes: 6)
+        scrollUpTo(element("todoRoundApproveAll-round_demo_todo_1"), maxSwipes: 12)
         let approveAll = app.buttons["todoRoundApproveAll-round_demo_todo_1"]
         must(approveAll, 6, tag: "round-approve-all")
         approveAll.tap()
@@ -176,9 +230,26 @@ final class PhoneTodoBilingualUITests: XCTestCase {
         }
         XCTAssertTrue(roundApprovedIds.contains("/v1/proposals/prop_demo_round_1/approve"), "Round approve must approve proposal 1")
         XCTAssertTrue(roundApprovedIds.contains("/v1/proposals/prop_demo_round_2/approve"), "Round approve must approve proposal 2")
+
+        // 5. Close To-do sheet (in English mode) and verify Sub-threads strip reads desktop headerCountsCopy.subThreads ("Sub-threads").
+        app.buttons["todoCloseButton"].tap()
+        must(element("star-thread_demo_main"), 10, tag: "home-after-todo")
+        element("star-thread_demo_main").tap()
+        let childrenRow = element("childrenRow")
+        must(childrenRow, 10, tag: "en-subthreads-row")
+        XCTAssertTrue(childrenRow.label.contains("Sub-threads"), "Sub-threads strip must switch to English desktop copy, saw: \(childrenRow.label)")
     }
 
     // MARK: - Helpers
+
+    private func scrollHandledTo(_ target: XCUIElement, maxSwipes: Int) {
+        let scroll = app.scrollViews["todoHandledScroll"]
+        let container = scroll.exists ? scroll : app.scrollViews.firstMatch
+        for _ in 0..<maxSwipes {
+            if target.exists && target.isHittable { return }
+            container.swipeUp()
+        }
+    }
 
     private func scrollTo(_ target: XCUIElement, maxSwipes: Int) {
         let scroll = app.scrollViews["todoNeedsMeScroll"]

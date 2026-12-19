@@ -175,10 +175,10 @@ struct ChildrenSheet: View {
             total = list.total ?? total
             running = list.running ?? running
         }
-        guard let total else { return String(localized: "子对话") }
-        return (running ?? 0) > 0
-            ? String(localized: "子对话 \(total) · \(running ?? 0) 条在跑")
-            : String(localized: "子对话 \(total)")
+        let base = app.todo.t("headerCountsCopy.subThreads")
+        guard let total else { return base }
+        let summaryText = app.todo.t("headerCountsCopy.subThreadsSummary", args: [.int(total), .int(running ?? 0)])
+        return "\(base) \(summaryText)"
     }
 
     private func fetch() async {

@@ -236,7 +236,8 @@ struct ConversationScreen: View {
                     }
                 }
                 if let children = store.children, children.total > 0 {
-                    Button("子对话（\(children.total)）", systemImage: "arrow.turn.down.right") {
+                    let subLabel = "\(app.todo.t("headerCountsCopy.subThreads")) \(app.todo.t("headerCountsCopy.subThreadsSummary", args: [.int(children.total), .int(children.running)]))"
+                    Button(subLabel, systemImage: "arrow.turn.down.right") {
                         showChildren = true
                     }
                 }
@@ -321,7 +322,8 @@ struct ConversationScreen: View {
                 }
             }
             if let children = store.children, children.total > 0 {
-                Button("子对话（\(children.total)）", systemImage: "arrow.turn.down.right") {
+                let subLabel = "\(app.todo.t("headerCountsCopy.subThreads")) \(app.todo.t("headerCountsCopy.subThreadsSummary", args: [.int(children.total), .int(children.running)]))"
+                Button(subLabel, systemImage: "arrow.turn.down.right") {
                     showChildren = true
                 }
             }
@@ -444,9 +446,9 @@ struct ConversationScreen: View {
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.turn.down.right")
                         .font(.system(size: 12, weight: .medium))
-                    Text("子对话 \(children.total)")
+                    Text("\(app.todo.t("headerCountsCopy.subThreads")) \(children.total)")
                     if children.running > 0 {
-                        Text("· \(children.running) 条在跑")
+                        Text("· \(app.todo.t("headerCountsCopy.subThreadsRunning", args: [.int(children.running)]))")
                             .foregroundStyle(Palette.infoText)
                             .fontWeight(.medium)
                     }

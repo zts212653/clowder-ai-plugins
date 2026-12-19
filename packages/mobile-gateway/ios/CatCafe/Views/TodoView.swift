@@ -455,44 +455,121 @@ struct TodoPanelSheet: View {
     // MARK: - Handled / Ignored Tab
 
     private var handledBody: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 6) {
-                    historySubTab(.history, title: todo.t("mailboxV2Copy.handledFooter"))
-                    historySubTab(.ignored, title: todo.t("mailboxV2Copy.mentionHandled.ignored"))
+        let activeEmpty = historyTab == .history
+            ? (todo.historyItems.isEmpty && todo.handledMentions.isEmpty)
+            : todo.ignoredItems.isEmpty
+
+        return VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                historySubTab(.history, title: todo.t("mailboxV2Copy.handledFooter"))
+                    .accessibilityIdentifier("todoHistoryTabHandled")
+                historySubTab(.ignored, title: todo.t("mailboxV2Copy.mentionHandled.ignored"))
+                    .accessibilityIdentifier("todoHistoryTabIgnored")
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(Palette.surface1)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let actionErr = todo.historyActionError {
+                    Text(actionErr)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(Palette.criticalText)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Palette.criticalSoft, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
 
-                if todo.historyLoading && todo.historyItems.isEmpty {
+                if todo.historyLoading && activeEmpty {
                     ProgressView().frame(maxWidth: .infinity).padding(.top, 48)
-                } else if todo.historyPreparing {
+                } else if historyTab == .history && todo.historyPreparing && todo.handledMentions.isEmpty {
                     Text(todo.t("mailboxV2Copy.rereading"))
                         .font(.system(size: 13.5))
                         .foregroundStyle(Palette.muted)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 40)
-                } else if let err = todo.historyError, todo.historyItems.isEmpty {
+                } else if let err = todo.historyError, activeEmpty {
                     RetryNote(text: err) {
                         Task { await todo.loadHandledHistory(client: app.client, showIgnored: historyTab == .ignored) }
                     }
                 } else if historyTab == .history {
                     if todo.historyItems.isEmpty && todo.handledMentions.isEmpty {
-                        Text(todo.t("approvalHistoryCopy.empty"))
+                        Text(todo.t("handledHistoryCopy.empty"))
                             .font(.system(size: 14))
                             .foregroundStyle(Palette.muted)
                             .frame(maxWidth: .infinity)
                             .padding(.top, 48)
                     } else {
-                        ForEach(todo.historyItems) { settled in
-                            settledRow(settled)
+                        if !todo.historyItems.isEmpty {
+                            groupHeader(todo.t("handledHistoryCopy.decisions"), count: todo.historyItems.count)
+                            ForEach(todo.historyItems) { settled in
+                                settledRow(settled)
+                            }
+                            if todo.historyPage?.page.hasMore == true {
+                                let remaining = max(1, (todo.historyPage?.count ?? todo.historyItems.count) - todo.historyItems.count)
+                                Button {
+                                    Task { await todo.loadMoreSettledApprovals(client: app.client) }
+                                } label: {
+                                    Text(todo.historyLoadingMore
+                                         ? todo.t("approvalHistoryCopy.loading")
+                                         : todo.t("approvalHistoryCopy.more", args: [.int(remaining)]))
+                                        .font(.system(size: 13.5, weight: .medium))
+                                        .foregroundStyle(Palette.primary)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 10)
+                                        .background(Palette.surface2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(todo.historyLoadingMore)
+                                .accessibilityIdentifier("todoHistorySettledLoadMore")
+                            }
                         }
-                        if todo.historyPage?.page.hasMore == true {
-                            let remaining = max(1, (todo.historyPage?.count ?? todo.historyItems.count) - todo.historyItems.count)
+
+                        if !todo.handledMentions.isEmpty {
+                            groupHeader(todo.t("handledHistoryCopy.mentions"), count: todo.handledMentions.count)
+                            ForEach(Array(todo.handledMentions.enumerated()), id: \.offset) { idx, raw in
+                                handledAttentionRow(raw, ignored: false, index: idx)
+                            }
+                            if todo.handledMentionsHasMore {
+                                Button {
+                                    Task { await todo.loadMoreHandledMentions(client: app.client) }
+                                } label: {
+                                    Text(todo.handledMentionsLoadingMore
+                                         ? todo.t("handledHistoryCopy.readingMore")
+                                         : todo.t("handledHistoryCopy.readMore"))
+                                        .font(.system(size: 13.5, weight: .medium))
+                                        .foregroundStyle(Palette.primary)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 10)
+                                        .background(Palette.surface2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(todo.handledMentionsLoadingMore)
+                                .accessibilityIdentifier("todoHistoryMentionsLoadMore")
+                            }
+                        }
+                    }
+                } else {
+                    if todo.ignoredItems.isEmpty {
+                        Text(todo.t("handledHistoryCopy.ignoredEmpty"))
+                            .font(.system(size: 14))
+                            .foregroundStyle(Palette.muted)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 48)
+                    } else {
+                        ForEach(Array(todo.ignoredItems.enumerated()), id: \.offset) { idx, raw in
+                            handledAttentionRow(raw, ignored: true, index: idx)
+                        }
+                        if todo.ignoredItemsHasMore {
                             Button {
-                                Task { await todo.loadMoreHandledHistory(client: app.client) }
+                                Task { await todo.loadMoreIgnoredItems(client: app.client) }
                             } label: {
-                                Text(todo.historyLoadingMore
-                                     ? todo.t("approvalHistoryCopy.loading")
-                                     : todo.t("approvalHistoryCopy.more", args: [.int(remaining)]))
+                                Text(todo.ignoredItemsLoadingMore
+                                     ? todo.t("handledHistoryCopy.readingMore")
+                                     : todo.t("handledHistoryCopy.readMore"))
                                     .font(.system(size: 13.5, weight: .medium))
                                     .foregroundStyle(Palette.primary)
                                     .frame(maxWidth: .infinity)
@@ -500,24 +577,8 @@ struct TodoPanelSheet: View {
                                     .background(Palette.surface2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
                             .buttonStyle(.plain)
-                            .disabled(todo.historyLoadingMore)
-                        }
-                        if !todo.handledMentions.isEmpty {
-                            ForEach(Array(todo.handledMentions.enumerated()), id: \.offset) { _, raw in
-                                ignoredRow(raw)
-                            }
-                        }
-                    }
-                } else {
-                    if todo.ignoredItems.isEmpty {
-                        Text(todo.t("mailboxV2Copy.emptyAll"))
-                            .font(.system(size: 14))
-                            .foregroundStyle(Palette.muted)
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 48)
-                    } else {
-                        ForEach(Array(todo.ignoredItems.enumerated()), id: \.offset) { _, raw in
-                            ignoredRow(raw)
+                            .disabled(todo.ignoredItemsLoadingMore)
+                            .accessibilityIdentifier("todoHistoryIgnoredLoadMore")
                         }
                     }
                 }
@@ -526,6 +587,7 @@ struct TodoPanelSheet: View {
             .padding(.vertical, 14)
         }
         .accessibilityIdentifier("todoHandledScroll")
+        }
     }
 
     private func historySubTab(_ target: HistoryTab, title: String) -> some View {
@@ -589,18 +651,143 @@ struct TodoPanelSheet: View {
         )
     }
 
-    private func ignoredRow(_ raw: JSONValue) -> some View {
-        let title = raw["summary"]?.stringValue
-            ?? raw["approval"]?["summary"]?.stringValue
-            ?? raw["mention"]?["content"]?.stringValue
-            ?? raw["title"]?.stringValue
-            ?? raw["id"]?.stringValue
-            ?? ""
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(title)
+    /// Renders one handled `@` mention or ignored item matching desktop `HandledAttentionRow` + `UserMentionDetails`.
+    /// Reads real message text and coordinates from `userMention` (never the generic `"对话中的请求"` summary)
+    /// and distinguishes restorable items from non-restorable ones.
+    private func handledAttentionRow(_ raw: JSONValue, ignored: Bool, index: Int) -> some View {
+        let rowKey = TodoStore.historyRowKey(raw)
+        let mention = raw["userMention"]
+        let isMention = mention != nil && mention?.isNull != true
+        let handledReason = mention?["handledReason"]?.stringValue
+        let statusLabel: String = {
+            if ignored || handledReason == "ignored" { return todo.t("handledHistoryCopy.ignoredResult") }
+            switch handledReason {
+            case "replied": return todo.t("handledHistoryCopy.replied")
+            case "done": return todo.t("handledHistoryCopy.done")
+            case "viewed": return todo.t("handledHistoryCopy.viewed")
+            default: return todo.t("handledHistoryCopy.handledJustNow")
+            }
+        }()
+        let kindLabel = isMention ? todo.t("handledHistoryCopy.mentions") : todo.t("handledHistoryCopy.decisions")
+        let catId = mention?["catId"]?.stringValue ?? raw["approval"]?["requesterCatId"]?.stringValue
+        let catName = todo.catDisplayName(catId, fallbackCats: app.mentionCats)
+        let threadTitle = mention?["threadTitle"]?.stringValue ?? raw["threadTitle"]?.stringValue
+        let timestamp = mention?["handledAt"]?.int64Value
+            ?? mention?["timestamp"]?.int64Value
+            ?? raw["approval"]?["createdAt"]?.int64Value
+
+        let bodyText: String = {
+            if let content = mention?["content"]?.stringValue, !content.isEmpty {
+                return content
+            }
+            if let approvalSummary = raw["approval"]?["summary"]?.stringValue, !approvalSummary.isEmpty {
+                return approvalSummary
+            }
+            return raw["summary"]?.stringValue ?? raw["title"]?.stringValue ?? raw["decisionRef"]?.stringValue ?? ""
+        }()
+
+        let openCoords: (threadId: String, messageId: String?)? = {
+            if let tid = mention?["threadId"]?.stringValue, !tid.isEmpty {
+                return (tid, mention?["messageId"]?.stringValue)
+            }
+            let nav = raw["approval"]?["navigation"]
+            if let tid = nav?["originRef"]?["threadId"]?.stringValue, !tid.isEmpty {
+                return (tid, nav?["approvalCardRef"]?["messageId"]?.stringValue)
+            }
+            if let tid = nav?["approvalCardRef"]?["threadId"]?.stringValue, !tid.isEmpty {
+                return (tid, nav?["approvalCardRef"]?["messageId"]?.stringValue)
+            }
+            if let tid = nav?["legacyThreadId"]?.stringValue ?? raw["threadId"]?.stringValue, !tid.isEmpty {
+                return (tid, nil)
+            }
+            return nil
+        }()
+
+        let canRestoreMention = isMention
+            && mention?["handled"]?.boolValue == true
+            && mention?["expectedRevision"]?.intValue != nil
+        let canRestoreDecision = ignored && !isMention && raw["preferenceCoordinate"] != nil && raw["preferenceCoordinate"]?.isNull != true
+        let isRestoring = todo.restoringHistoryKeys.contains(rowKey)
+        let isRestored = todo.restoredHistoryKeys.contains(rowKey)
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(ignored ? Palette.muted : Palette.info)
+                    .frame(width: 6, height: 6)
+                Text(statusLabel)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(ignored ? Palette.muted : Palette.ink)
+                Text(kindLabel)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Palette.faint)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Palette.surface2, in: Capsule())
+                if !catName.isEmpty {
+                    Text(catName)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Palette.catNameColor(catId))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if let timestamp, timestamp > 0 {
+                    Text(TimeText.short(timestamp))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Palette.faint)
+                }
+            }
+
+            if let threadTitle, !threadTitle.isEmpty {
+                Text(threadTitle)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(1)
+            }
+
+            Text(bodyText)
                 .font(.system(size: 13.5))
-                .foregroundStyle(Palette.body)
-                .lineLimit(3)
+                .foregroundStyle(Palette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 10) {
+                if let openCoords {
+                    Button {
+                        openConversation(openCoords.threadId, openCoords.messageId)
+                    } label: {
+                        Text(todo.t("mailboxV2Copy.openInPlace"))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Palette.primary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("todoHistoryOpen-\(index)")
+                }
+
+                if !isRestored && (canRestoreMention || canRestoreDecision) {
+                    Button {
+                        Task {
+                            if canRestoreMention {
+                                await todo.restoreHandledMention(raw: raw, client: app.client)
+                            } else if canRestoreDecision {
+                                await todo.restoreIgnoredDecision(raw: raw, client: app.client)
+                            }
+                        }
+                    } label: {
+                        Text(isRestoring
+                             ? todo.t("mailboxEntryCopy.mentionRestoring")
+                             : todo.t(canRestoreMention ? "mailboxEntryCopy.mentionRestore" : "mailboxEntryCopy.restore"))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Palette.body)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Palette.surface2, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isRestoring)
+                    .accessibilityIdentifier("todoHistoryRestore-\(index)")
+                }
+                Spacer(minLength: 0)
+            }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -609,6 +796,8 @@ struct TodoPanelSheet: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(Palette.hairline, lineWidth: 1)
         )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("todoHistoryRow-\(ignored ? "ignored" : "handled")-\(index)")
     }
 
     // MARK: - Helpers

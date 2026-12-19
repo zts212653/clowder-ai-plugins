@@ -21,6 +21,20 @@ final class ShellCopyTests: XCTestCase {
         XCTAssertTrue(restZh.contains("3"), "Expected count in zh copy, got: \(restZh)")
         XCTAssertTrue(restEn.contains("3"), "Expected count in en copy, got: \(restEn)")
         XCTAssertNotEqual(restZh, restEn)
+
+        // Host #8519 synced headerCountsCopy.subThreads* keys + effortCopy + handledHistoryCopy + F221 corrections.
+        XCTAssertEqual(store.currentVersion, "6c00e7824bd0131877eacf2c6b3308fb7ac7991d80a02473389248924928fa3c")
+        XCTAssertEqual(store.text("headerCountsCopy.subThreads", language: .zh), "子对话")
+        XCTAssertEqual(store.text("headerCountsCopy.subThreads", language: .en), "Sub-threads")
+        XCTAssertEqual(store.text("headerCountsCopy.subThreadsRunning", args: [.int(2)], language: .zh), "2 条在跑")
+        XCTAssertEqual(store.text("headerCountsCopy.subThreadsRunning", args: [.int(2)], language: .en), "2 running")
+        XCTAssertEqual(store.text("headerCountsCopy.subThreadsSummary", args: [.int(3), .int(2)], language: .zh), "3 · 2 条在跑")
+        XCTAssertEqual(store.text("headerCountsCopy.subThreadsSummary", args: [.int(3), .int(0)], language: .en), "3")
+        XCTAssertEqual(store.text("domainApprovalCopy.corrections.outdated", language: .zh), "原记录已经过时")
+        XCTAssertEqual(store.text("domainApprovalCopy.corrections.outdated", language: .en), "The original record is outdated")
+        XCTAssertTrue(store.hasKey("effortCopy.shortDefault"))
+        XCTAssertTrue(store.hasKey("handledHistoryCopy.readMore"))
+        XCTAssertTrue(store.hasKey("mailboxEntryCopy.mentionRestore"))
     }
 
     func testUnknownRuntimeOpFallsBackToBundledSameKey() throws {

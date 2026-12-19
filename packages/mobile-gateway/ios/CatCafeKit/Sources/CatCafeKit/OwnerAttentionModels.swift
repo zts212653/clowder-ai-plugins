@@ -130,6 +130,61 @@ public struct ApprovalHubItem: Codable, Sendable, Hashable {
     public let materialization: ApprovalMaterialization
     public let round: ApprovalRoundInfo?
 
+    public init(
+        proposalId: String,
+        sourceFeatureId: String,
+        ownerUserId: String?,
+        requesterCatId: String,
+        createdAt: Int64,
+        expiresAt: Int64?,
+        inlineApprovable: Bool,
+        decisionMode: String?,
+        summary: String,
+        detail: [String: JSONValue],
+        navigation: ApprovalNavigation,
+        resolution: String,
+        materialization: ApprovalMaterialization,
+        round: ApprovalRoundInfo?
+    ) {
+        self.proposalId = proposalId
+        self.sourceFeatureId = sourceFeatureId
+        self.ownerUserId = ownerUserId
+        self.requesterCatId = requesterCatId
+        self.createdAt = createdAt
+        self.expiresAt = expiresAt
+        self.inlineApprovable = inlineApprovable
+        self.decisionMode = decisionMode
+        self.summary = summary
+        self.detail = detail
+        self.navigation = navigation
+        self.resolution = resolution
+        self.materialization = materialization
+        self.round = round
+    }
+
+    /// Rebinds the outer snapshot's `ownerUserId` onto a host-projected `decision.approval`
+    /// (`companion-decision-items.ts` strips `ownerUserId` onto the outer snapshot).
+    /// Preserves any already-present `ownerUserId` so mismatched-owner checks stay strict.
+    public func withBoundOwner(_ snapshotOwnerUserId: String) -> ApprovalHubItem {
+        guard ownerUserId == nil, !snapshotOwnerUserId.isEmpty else { return self }
+        return ApprovalHubItem(
+            proposalId: proposalId,
+            sourceFeatureId: sourceFeatureId,
+            ownerUserId: snapshotOwnerUserId,
+            requesterCatId: requesterCatId,
+            createdAt: createdAt,
+            expiresAt: expiresAt,
+            inlineApprovable: inlineApprovable,
+            decisionMode: decisionMode,
+            summary: summary,
+            detail: detail,
+            navigation: navigation,
+            resolution: resolution,
+            materialization: materialization,
+            round: round
+        )
+    }
+
     public var isExpiredAtNow: Bool {
         guard let expiresAt else { return false }
         return expiresAt < Int64(Date().timeIntervalSince1970 * 1000)
@@ -213,6 +268,20 @@ public enum ApprovalHistoryPageResult: Sendable {
     case preparing
 }
 
+/// Structured work detail extracted from `linkedNeedsMe` matching desktop `work-detail.ts`.
+public struct NonApprovalWorkDetail: Sendable, Hashable {
+    public let workTitle: String?
+    public let recommendation: String?
+    public let systemRecommendationKey: String?
+    public let goal: String?
+    public let ownerCatId: String?
+    public let hasPreparedWork: Bool
+
+    public var isEmpty: Bool {
+        workTitle == nil && recommendation == nil && systemRecommendationKey == nil && goal == nil && !hasPreparedWork
+    }
+}
+
 /// Lossless `UnifiedAttentionItemV1` wrapper for `OwnerAttentionDecisionItem.decision`.
 public struct UnifiedAttentionDecision: Codable, Sendable, Hashable {
     public let approval: ApprovalHubItem?
@@ -246,6 +315,79 @@ public struct UnifiedAttentionDecision: Codable, Sendable, Hashable {
 
     public func encode(to encoder: Encoder) throws {
         try raw.encode(to: encoder)
+    }
+
+    /// Full untruncated host decision summary (unlike `OwnerAttentionItem.ask` which the host clips to 80 chars).
+    public var fullSummary: String? {
+        guard let s = raw["summary"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else {
+            return nil
+        }
+        return s
+    }
+
+    public var decisionRef: String? {
+        raw["decisionRef"]?.stringValue
+    }
+
+    public var preferenceCoordinate: JSONValue? {
+        raw["preferenceCoordinate"]
+    }
+
+    /// Mirrors `readWorkDetail` + `readWorkSystemRecommendation` in desktop `work-detail.ts`.
+    public var workDetail: NonApprovalWorkDetail {
+        let rowKind = raw["kind"]?.stringValue
+        guard let linkedNeedsMe, let rowKind else {
+            return NonApprovalWorkDetail(
+                workTitle: nil,
+                recommendation: nil,
+                systemRecommendationKey: nil,
+                goal: nil,
+                ownerCatId: nil,
+                hasPreparedWork: false
+            )
+        }
+        let found = linkedNeedsMe.first { entry in
+            entry["receipt"]?["eligible"]?.boolValue == true
+                && entry["receipt"]?["kind"]?.stringValue == rowKind
+                && entry["ownerRead"]?.objectValue != nil
+        }
+        guard let entry = found,
+              let receipt = entry["receipt"],
+              let ownerRead = entry["ownerRead"]
+        else {
+            return NonApprovalWorkDetail(
+                workTitle: nil,
+                recommendation: nil,
+                systemRecommendationKey: nil,
+                goal: nil,
+                ownerCatId: nil,
+                hasPreparedWork: false
+            )
+        }
+        func nonBlank(_ v: JSONValue?) -> String? {
+            guard let s = v?.stringValue, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return s
+        }
+        let outcome = ownerRead["brief"]?["outcome"]
+        let goal = outcome?["state"]?.stringValue == "known" ? nonBlank(outcome?["value"]) : nil
+        let prepared = ownerRead["preparedArtifact"]
+        let preparedFields = ["artifactRef", "artifactRevision", "completenessRef", "previewRef", "openInWorkspaceRef"]
+        let hasPreparedWork = prepared?.objectValue != nil && preparedFields.allSatisfy { nonBlank(prepared?[$0]) != nil }
+        let producerId = receipt["producer"]?["producerId"]?.stringValue
+        let subjectRef = receipt["producer"]?["subjectRef"]?.stringValue
+        let sysKey: String? = (producerId == "f290.collective_work_result"
+            && subjectRef != nil
+            && decisionRef == "\(producerId!):\(subjectRef!)")
+            ? "mailboxEntryCopy.collectiveResultReady"
+            : nil
+        return NonApprovalWorkDetail(
+            workTitle: nonBlank(ownerRead["work"]?["title"]),
+            recommendation: nonBlank(receipt["recommendation"]),
+            systemRecommendationKey: sysKey,
+            goal: goal,
+            ownerCatId: nonBlank(ownerRead["work"]?["ownerCatId"]),
+            hasPreparedWork: hasPreparedWork
+        )
     }
 
     /// Mirrors `decisionKindKey` in `host-attention-decision-kind.ts`.
@@ -342,6 +484,28 @@ public struct OwnerAttentionSnapshotV1: Codable, Sendable {
     public let consistency: OwnerAttentionConsistency
     public let counts: OwnerAttentionCounts
     public let items: [OwnerAttentionItem]
+
+    public init(
+        v: Int,
+        ownerUserId: String,
+        snapshotVersion: Int,
+        generatedAt: Int64,
+        status: String,
+        sources: OwnerAttentionSources,
+        consistency: OwnerAttentionConsistency,
+        counts: OwnerAttentionCounts,
+        items: [OwnerAttentionItem]
+    ) {
+        self.v = v
+        self.ownerUserId = ownerUserId
+        self.snapshotVersion = snapshotVersion
+        self.generatedAt = generatedAt
+        self.status = status
+        self.sources = sources
+        self.consistency = consistency
+        self.counts = counts
+        self.items = items
+    }
 
     public func items(in group: OwnerAttentionGroup) -> [OwnerAttentionItem] {
         items.filter { $0.group == group }
@@ -442,6 +606,16 @@ public struct ThreadAttentionConfigResponse: Codable, Sendable {
     public let groups: [ThreadAttentionGroup]
 }
 
+public struct CatEffortOptions: Sendable, Hashable {
+    public let inherited: String
+    public let options: [String]
+
+    public init(inherited: String, options: [String]) {
+        self.inherited = inherited
+        self.options = options
+    }
+}
+
 public struct HostCatMetadata: Codable, Sendable, Hashable, Identifiable {
     public let id: String
     public let displayName: String?
@@ -458,6 +632,94 @@ public struct HostCatMetadata: Codable, Sendable, Hashable, Identifiable {
         if let nickname, !nickname.isEmpty { return nickname }
         if let displayName, !displayName.isEmpty { return displayName }
         return id
+    }
+
+    /// Mirrors `effortOptions(cat)` in desktop `member-effort.ts` + `packages/shared/src/cli-effort.ts`.
+    public var effortOptions: CatEffortOptions? {
+        guard let provider = clientId?.lowercased() else { return nil }
+        let model: String? = {
+            if agyProfile?["carrier"]?.stringValue == "native",
+               let m = agyProfile?["model"]?.stringValue, !m.isEmpty {
+                return m
+            }
+            return defaultModel
+        }()
+        let slug = Self.normalizeModelSlug(model)
+        let options: [String]? = {
+            switch provider {
+            case "anthropic":
+                if let slug, (slug.contains("haiku") || slug.contains("3-5") || slug.contains("3.5") || slug.contains("sonnet-4") || slug.contains("opus-4")) {
+                    return ["low", "medium", "high", "max"]
+                }
+                return ["low", "medium", "high", "xhigh", "max"]
+            case "openai":
+                guard let slug else { return ["low", "medium", "high", "xhigh"] }
+                if slug.contains("luna") { return ["low", "medium", "high", "xhigh", "max"] }
+                if slug.hasPrefix("gpt-6.1") || slug.hasPrefix("gpt-6.2") || slug.hasPrefix("gpt-6.3") {
+                    return ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
+                }
+                if slug == "gpt-5.6" || slug == "gpt-5.6-sol" || slug == "gpt-5.6-terra" || slug == "gpt-6-astra" || slug == "gpt-6-sol" {
+                    return ["low", "medium", "high", "xhigh", "max", "ultra"]
+                }
+                return ["low", "medium", "high", "xhigh"]
+            case "kimi":
+                guard let slug, slug.hasPrefix("k3") else { return nil }
+                return ["low", "high", "max"]
+            case "google", "antigravity":
+                return Self.googleEffortOptions(for: slug)
+            default:
+                return nil
+            }
+        }()
+        guard let options else { return nil }
+        let cliEffort = cli?["effort"]?.stringValue
+        let inferredGoogle = (provider == "google" || provider == "antigravity") ? Self.inferGoogleEffort(slug: slug, options: options) : nil
+        let providerDefault: String = {
+            if configurationSource == "native_tool" { return "" }
+            switch provider {
+            case "anthropic": return "max"
+            case "openai": return "xhigh"
+            case "kimi", "google", "antigravity": return "high"
+            default: return ""
+            }
+        }()
+        let inherited = (cliEffort?.isEmpty == false ? cliEffort! : nil) ?? inferredGoogle ?? providerDefault
+        return CatEffortOptions(inherited: inherited, options: options)
+    }
+
+    private static func normalizeModelSlug(_ model: String?) -> String? {
+        guard let model else { return nil }
+        let parts = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().split(separator: "/").filter { !$0.isEmpty }
+        guard let last = parts.last else { return nil }
+        return String(last)
+    }
+
+    private static func googleEffortOptions(for slug: String?) -> [String]? {
+        guard let slug else { return ["low", "medium", "high"] }
+        let suffixes = ["-low", "-medium", "-high", "-xhigh", "-max"]
+        var base = slug
+        for s in suffixes where base.hasSuffix(s) {
+            base = String(base.dropLast(s.count))
+            break
+        }
+        if base.hasPrefix("gemini-4-hydrogen") || base.hasPrefix("gemini-4-neon") || base.hasPrefix("gemini-helium") {
+            return ["low", "medium", "high", "xhigh"]
+        }
+        if base.hasPrefix("gemini-3.1-pro") {
+            return ["low", "high"]
+        }
+        if base.hasPrefix("gemini-4-carbon") || base.hasPrefix("gemini-4-argon") || base.hasPrefix("gemini-3.") {
+            return ["low", "medium", "high"]
+        }
+        return nil
+    }
+
+    private static func inferGoogleEffort(slug: String?, options: [String]) -> String? {
+        guard let slug else { return nil }
+        for tier in ["low", "medium", "high", "xhigh", "max"] where slug.hasSuffix("-\(tier)") {
+            return options.contains(tier) ? tier : nil
+        }
+        return nil
     }
 }
 

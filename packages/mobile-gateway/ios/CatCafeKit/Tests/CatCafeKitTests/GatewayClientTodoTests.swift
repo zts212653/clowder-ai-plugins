@@ -106,4 +106,30 @@ final class GatewayClientTodoTests: XCTestCase {
         XCTAssertEqual(ev.snapshotVersion, 77)
         XCTAssertEqual(ev.generatedAt, 1700000001000)
     }
+
+    func testHandledMentionsPaginationAndRestoreCalls() async throws {
+        let client = makeClient()
+        var capturedQueries: [String] = []
+        var capturedRestorePath: String?
+        TodoStubProtocol.handler = { req in
+            if req.url?.path == "/v1/todo/history/mentions" {
+                capturedQueries.append(req.url?.query ?? "")
+                let body = "{\"items\":[],\"page\":{\"offset\":20,\"limit\":20,\"hasMore\":false},\"totalCount\":21}"
+                return (200, ["Content-Type": "application/json"], Data(body.utf8))
+            }
+            if req.httpMethod == "POST", req.url?.path == "/v1/todo/history/mentions/restore" {
+                capturedRestorePath = req.url?.path
+                return (200, ["Content-Type": "application/json"], Data("{\"ok\":true,\"status\":\"restored\"}".utf8))
+            }
+            return (404, [:], Data())
+        }
+
+        let page2 = try await client.fetchHandledMentions(personalView: "visible", mentionPeriod: "handled", offset: 20, limit: 20)
+        XCTAssertEqual(page2["page"]?["offset"]?.intValue, 20)
+        XCTAssertTrue(capturedQueries.first?.contains("offset=20") == true)
+
+        let restored = try await client.restoreHandledMention(threadId: "t-1", messageId: "m-1", expectedRevision: 3)
+        XCTAssertEqual(capturedRestorePath, "/v1/todo/history/mentions/restore")
+        XCTAssertEqual(restored["status"]?.stringValue, "restored")
+    }
 }

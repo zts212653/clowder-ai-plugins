@@ -194,6 +194,11 @@ export function createTodoRoutes(s: RouteServices, guards: TodoRouteGuards) {
     return forwardGet(`/api/concierge/work/decisions?${out.toString()}`, res);
   }
 
+  /** `POST /v1/todo/history/mentions/restore` → `POST /api/concierge/work/mentions/restore` (put handled `@` back on To-do). */
+  async function restoreHandledMention(device: DeviceRecord, req: IncomingMessage, res: ServerResponse): Promise<void> {
+    return forwardPost('/api/concierge/work/mentions/restore', device, req, res);
+  }
+
   /** `GET /v1/ui/shell-copy` → `GET /api/ui/shell-copy` (ETag + If-None-Match 304). */
   async function shellCopy(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const inm = req.headers['if-none-match'];
@@ -280,6 +285,7 @@ export function createTodoRoutes(s: RouteServices, guards: TodoRouteGuards) {
     approvalHubPending,
     approvalHubSettledPage,
     handledMentions,
+    restoreHandledMention,
     shellCopy,
     threadAttentionConfig,
     catsMetadata,

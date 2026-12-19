@@ -400,10 +400,10 @@ class State:
             {"id": "grp_demo_infra", "name": "Core Infra"},
         ]
         self.todo_cats_meta = [
-            {"id": "opus55", "name": "宪宪", "nickname": "宪宪", "displayName": "布偶猫 Opus 5.5", "provider": "anthropic", "model": "Opus 5.5", "supportsEffort": True, "supportedEfforts": ["low", "medium", "high", "max"]},
-            {"id": "codex63-astra", "name": "小星星", "nickname": "小星星", "displayName": "缅因猫 Astra", "provider": "openai", "model": "GPT-6.3 Astra", "supportsEffort": True, "supportedEfforts": ["low", "medium", "high", "xhigh"]},
-            {"id": "gemini-neon", "name": "奶盖", "nickname": "奶盖", "displayName": "暹罗猫 Neon", "provider": "google", "model": "Gemini 4 Neon", "supportsEffort": True, "supportedEfforts": ["low", "medium", "high", "xhigh"]},
-            {"id": "codex61-sol", "name": "小太阳", "nickname": "小太阳", "displayName": "缅因猫 Sol", "provider": "openai", "model": "GPT-6.1 Sol", "supportsEffort": True, "supportedEfforts": ["low", "medium", "high"]},
+            {"id": "opus55", "nickname": "宪宪", "displayName": "布偶猫 Opus 5.5", "clientId": "anthropic", "defaultModel": "claude-opus-5-5", "cli": {"effort": "max"}},
+            {"id": "codex63-astra", "nickname": "小星星", "displayName": "缅因猫 Astra", "clientId": "openai", "defaultModel": "gpt-6.3-astra", "cli": {"effort": "xhigh"}},
+            {"id": "gemini-neon", "nickname": "奶盖", "displayName": "暹罗猫 Neon", "clientId": "google", "defaultModel": "gemini-4-neon-xhigh", "cli": {"effort": "xhigh"}},
+            {"id": "codex61-sol", "nickname": "小太阳", "displayName": "缅因猫 Sol", "clientId": "openai", "defaultModel": "gpt-6.1-sol", "cli": {"effort": "high"}},
         ]
         self.shell_copy_bytes = b'{"v":1,"version":"empty","entries":{}}'
         self.shell_copy_etag = '"mock-empty"'
@@ -1103,6 +1103,7 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
             p2_id = "prop_demo_round_2"
             s1_id = "sched_demo_1"
             t1_id = "taste_demo_1"
+            t2_id = "taste_demo_sensitive_2"
             h1_id = "handoff_demo_1"
 
             def nav(tid, mid):
@@ -1120,7 +1121,7 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
                 "projectPath": "/workspace/demo-plugins",
                 "initialMessage": "@gemini-neon Wire the Batch 1 **To-do** parity pass and verify both languages.",
                 "reportingMode": "final-only",
-                "declaredWorkMode": "implementation",
+                "declaredWorkMode": "subtask",
                 "memberEfforts": {"gemini-neon": "high"},
                 "suggestedGroupId": "grp_demo_mobile",
                 "suggestedPinned": True,
@@ -1133,7 +1134,7 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
                 "projectPath": "/workspace/demo-plugins",
                 "initialMessage": "@codex63-astra Review Batch 1 native cards and fallback safety.",
                 "reportingMode": "final-only",
-                "declaredWorkMode": "review",
+                "declaredWorkMode": "investigation",
                 "memberEfforts": {"codex63-astra": "medium"},
                 "suggestedGroupId": "grp_demo_mobile",
                 "suggestedPinned": False,
@@ -1155,6 +1156,22 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
                 "tags": ["parity", "mobile"],
                 "quotes": ["Phone and desktop are one product — only the layout adapts."],
                 "decisionDigest": "sha256:demo_taste_digest_1",
+            }
+            t2_detail = {
+                "takeaway": "Review sensitive correction rule with collapsed original quote.",
+                "scene": "Private family workflow boundary",
+                "dimension": "architecture-aesthetics",
+                "privacy": "sensitive",
+                "tags": ["privacy", "correction"],
+                "quotes": ["SENSITIVE_QUOTE_HIDDEN_BY_DEFAULT"],
+                "correction": {
+                    "reason": "outdated",
+                    "suggestedPatch": {
+                        "takeaway": "Use updated bilingual desktop wording instead of legacy shortcut.",
+                        "dimension": "architecture-aesthetics",
+                    },
+                },
+                "decisionDigest": "sha256:demo_taste_digest_2",
             }
             h1_detail = {
                 "summary": "Carry ongoing thread context to a fresh session with verified handoff notes.",
@@ -1223,8 +1240,20 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
                     "status": "pending",
                     "decisionDigest": "sha256:demo_taste_digest_1",
                 },
+                t2_id: {
+                    "proposalId": t2_id,
+                    "status": "pending",
+                    "decisionDigest": "sha256:demo_taste_digest_2",
+                },
             }
 
+            long_review_summary = (
+                "A complete work review needs a decision on the new revision before this evening, "
+                "including the full verification checklist and final sentence. END MARKER"
+            )
+
+            # Mirror real host companion-decision-items.ts:99: `ownerUserId` is omitted from inner
+            # `decision.approval` and supplied by the outer `OwnerAttentionSnapshotV1.ownerUserId`.
             self.todo_items = [
                 {
                     "id": f"decision:approval:F128:{p1_id}",
@@ -1240,7 +1269,6 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
                         "approval": {
                             "proposalId": p1_id,
                             "sourceFeatureId": "F128",
-                            "ownerUserId": "owner_demo",
                             "requesterCatId": "opus55",
                             "createdAt": now - 180_000,
                             "inlineApprovable": True,
@@ -1277,7 +1305,6 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
                         "approval": {
                             "proposalId": p2_id,
                             "sourceFeatureId": "F128",
-                            "ownerUserId": "owner_demo",
                             "requesterCatId": "opus55",
                             "createdAt": now - 175_000,
                             "inlineApprovable": True,
@@ -1305,7 +1332,6 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
                         "approval": {
                             "proposalId": s1_id,
                             "sourceFeatureId": "F139",
-                            "ownerUserId": "owner_demo",
                             "requesterCatId": "codex61-sol",
                             "createdAt": now - 240_000,
                             "inlineApprovable": True,
@@ -1332,7 +1358,6 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
                         "approval": {
                             "proposalId": t1_id,
                             "sourceFeatureId": "F221",
-                            "ownerUserId": "owner_demo",
                             "requesterCatId": "gemini-neon",
                             "createdAt": now - 300_000,
                             "inlineApprovable": True,
@@ -1340,6 +1365,32 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
                             "summary": "Keep desktop wording verbatim on shared mobile surfaces",
                             "detail": t1_detail,
                             "navigation": nav("thread_demo_phone", "msg_demo_taste_1"),
+                            "resolution": "open",
+                            "materialization": {"state": "not_started"},
+                        }
+                    },
+                },
+                {
+                    "id": f"decision:approval:F221:{t2_id}",
+                    "version": "v1",
+                    "group": "decisions",
+                    "threadId": "thread_demo_phone",
+                    "threadTitle": "手机 App 第一版",
+                    "catId": "gemini-neon",
+                    "ask": "Review sensitive correction rule with collapsed original quote",
+                    "at": now - 310_000,
+                    "kind": "decision",
+                    "decision": {
+                        "approval": {
+                            "proposalId": t2_id,
+                            "sourceFeatureId": "F221",
+                            "requesterCatId": "gemini-neon",
+                            "createdAt": now - 310_000,
+                            "inlineApprovable": True,
+                            "decisionMode": "inline",
+                            "summary": "Review sensitive correction rule with collapsed original quote",
+                            "detail": t2_detail,
+                            "navigation": nav("thread_demo_phone", "msg_demo_taste_2"),
                             "resolution": "open",
                             "materialization": {"state": "not_started"},
                         }
@@ -1359,7 +1410,6 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
                         "approval": {
                             "proposalId": h1_id,
                             "sourceFeatureId": "F225",
-                            "ownerUserId": "owner_demo",
                             "requesterCatId": "opus55",
                             "createdAt": now - 360_000,
                             "inlineApprovable": True,
@@ -1370,6 +1420,36 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
                             "resolution": "open",
                             "materialization": {"state": "not_started"},
                         }
+                    },
+                },
+                {
+                    "id": "decision:review_demo_long",
+                    "version": "v1",
+                    "group": "other",
+                    "threadId": "thread_demo_phone",
+                    "threadTitle": "手机 App 第一版",
+                    "catId": "codex63-astra",
+                    "ask": long_review_summary[:79] + "…",
+                    "at": now - 390_000,
+                    "kind": "decision",
+                    "decision": {
+                        "decisionRef": "f309.content_review:review_demo_long",
+                        "kind": "judgment",
+                        "summary": long_review_summary,
+                        "linkedNeedsMe": [
+                            {
+                                "receipt": {
+                                    "eligible": True,
+                                    "kind": "judgment",
+                                    "producer": {"producerId": "f309.content_review", "subjectRef": "review_demo_long"},
+                                    "recommendation": "Approve revision 2 after checking screenshots.",
+                                },
+                                "ownerRead": {
+                                    "work": {"title": "Mobile parity walkthrough", "ownerCatId": "gemini-neon"},
+                                    "brief": {"outcome": {"state": "known", "value": "Confirm desktop and phone parity"}},
+                                },
+                            }
+                        ],
                     },
                 },
                 {
@@ -1483,9 +1563,44 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
                     "navigation": nav("thread_demo_main", "msg_demo_settled_2"),
                 },
             ]
-            self.todo_handled_mentions = []
-            self.todo_ignored = []
+            self.todo_handled_mentions = [
+                {
+                    "decisionRef": f"user_mention:thread_demo_main:msg_hist_{i}",
+                    "kind": "user_mention",
+                    "summary": "对话中的请求",
+                    "userMention": {
+                        "threadId": "thread_demo_main",
+                        "threadTitle": "家里的大事",
+                        "messageId": f"msg_hist_{i}",
+                        "catId": "codex63-astra",
+                        "content": f"Handled history message #{i}: verified desktop parity item.",
+                        "timestamp": now - (i * 60_000),
+                        "handled": True,
+                        "handledReason": "done" if i % 2 == 1 else "replied",
+                        "handledAt": now - (i * 30_000),
+                        "expectedRevision": i,
+                    },
+                }
+                for i in range(1, 22)
+            ]
+            self.todo_ignored = [
+                {
+                    "decisionRef": "approval:F128:prop_demo_ignored_1",
+                    "kind": "approval",
+                    "summary": "Deferred exploration thread (ignored)",
+                    "preferenceCoordinate": {"kind": "approval", "sourceFeatureId": "F128", "proposalId": "prop_demo_ignored_1"},
+                    "approval": {
+                        "proposalId": "prop_demo_ignored_1",
+                        "sourceFeatureId": "F128",
+                        "requesterCatId": "opus55",
+                        "createdAt": now - 5_000_000,
+                        "summary": "Deferred exploration thread (ignored)",
+                        "navigation": nav("thread_demo_main", "msg_demo_ignored_1"),
+                    },
+                }
+            ]
             self.todo_undo_store = {}
+            self.todo_settled_by_item_id = {}
             ver = self.todo_snapshot_version
         self.emit("attention", {"snapshotVersion": ver, "generatedAt": now})
         return {"snapshotVersion": ver, "count": len(self.todo_items)}
@@ -1527,26 +1642,88 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
                 self.todo_ignored = [x for x in self.todo_ignored if x.get("id") not in {i["id"] for i in saved}]
                 self.todo_snapshot_version += 1
                 ver = self.todo_snapshot_version
-                out = {"v": 1, "action": action, "succeeded": [i["id"] for i in saved], "failed": [], "snapshotVersion": ver}
+                item_reads = [
+                    {"v": 1, "ownerUserId": "owner_demo", "id": i["id"], "readAt": now, "state": "open", "item": copy.deepcopy(i)}
+                    for i in saved
+                ]
+                out = {"v": 1, "action": action, "outcome": "done", "items": item_reads, "snapshotVersion": ver}
+            elif action == "restore_decision":
+                self.todo_ignored = [
+                    x for x in self.todo_ignored
+                    if x.get("decisionRef") not in ids and x.get("id") not in ids
+                ]
+                self.todo_snapshot_version += 1
+                ver = self.todo_snapshot_version
+                item_reads = [
+                    {"v": 1, "ownerUserId": "owner_demo", "id": target_id, "readAt": now, "state": "open", "item": None}
+                    for target_id in ids
+                ]
+                out = {"v": 1, "action": action, "outcome": "done", "items": item_reads, "snapshotVersion": ver}
             else:
                 matched = [it for it in self.todo_items if it["id"] in ids]
+                item_reads = []
                 if action == "set_verdict":
                     needs_owner = bool(body.get("needsOwner"))
                     for it in matched:
                         it["group"] = "mentions" if needs_owner else "quiet"
+                        item_reads.append({"v": 1, "ownerUserId": "owner_demo", "id": it["id"], "readAt": now, "state": "open", "item": copy.deepcopy(it)})
                 elif action in ("ignore", "mark_done", "not_now", "discard_draft"):
                     self.todo_items = [it for it in self.todo_items if it["id"] not in ids]
                     if action == "ignore":
                         undo_id = f"undo_demo_{now}"
                         self.todo_undo_store[undo_id] = copy.deepcopy(matched)
                         for it in matched:
-                            self.todo_ignored.insert(0, {"id": it["id"], "summary": it.get("ask") or it["id"]})
+                            m = it.get("mention") or {}
+                            self.todo_ignored.insert(0, {
+                                "decisionRef": it["id"],
+                                "kind": "user_mention",
+                                "summary": "对话中的请求",
+                                "userMention": {
+                                    "threadId": it.get("threadId") or "thread_demo_main",
+                                    "threadTitle": it.get("threadTitle") or "",
+                                    "messageId": m.get("messageId") or it["id"],
+                                    "catId": it.get("catId") or "",
+                                    "content": m.get("content") or it.get("ask") or it["id"],
+                                    "timestamp": it.get("at") or now,
+                                    "handled": True,
+                                    "handledReason": "ignored",
+                                    "handledAt": now,
+                                    "expectedRevision": m.get("expectedRevision") or 1,
+                                },
+                            })
+                            item_reads.append({"v": 1, "ownerUserId": "owner_demo", "id": it["id"], "readAt": now, "state": "settled", "settled": {"kind": "mention", "handledReason": "ignored"}})
                     elif action == "mark_done":
+                        undo_id = f"undo_demo_{now}"
+                        self.todo_undo_store[undo_id] = copy.deepcopy(matched)
                         for it in matched:
-                            self.todo_handled_mentions.insert(0, {"id": it["id"], "summary": it.get("ask") or it["id"]})
+                            m = it.get("mention") or {}
+                            self.todo_handled_mentions.insert(0, {
+                                "decisionRef": it["id"],
+                                "kind": "user_mention",
+                                "summary": "对话中的请求",
+                                "userMention": {
+                                    "threadId": it.get("threadId") or "thread_demo_main",
+                                    "threadTitle": it.get("threadTitle") or "",
+                                    "messageId": m.get("messageId") or it["id"],
+                                    "catId": it.get("catId") or "",
+                                    "content": m.get("content") or it.get("ask") or it["id"],
+                                    "timestamp": it.get("at") or now,
+                                    "handled": True,
+                                    "handledReason": "done",
+                                    "handledAt": now,
+                                    "expectedRevision": m.get("expectedRevision") or 1,
+                                },
+                            })
+                            item_reads.append({"v": 1, "ownerUserId": "owner_demo", "id": it["id"], "readAt": now, "state": "settled", "settled": {"kind": "mention", "handledReason": "done"}})
+                    elif action == "discard_draft":
+                        for it in matched:
+                            item_reads.append({"v": 1, "ownerUserId": "owner_demo", "id": it["id"], "readAt": now, "state": "gone", "reason": "missing"})
+                    else:
+                        for it in matched:
+                            item_reads.append({"v": 1, "ownerUserId": "owner_demo", "id": it["id"], "readAt": now, "state": "open", "item": copy.deepcopy(it)})
                 self.todo_snapshot_version += 1
                 ver = self.todo_snapshot_version
-                out = {"v": 1, "action": action, "succeeded": [i["id"] for i in matched], "failed": [], "snapshotVersion": ver}
+                out = {"v": 1, "action": action, "outcome": "done", "items": item_reads, "snapshotVersion": ver}
                 if undo_id:
                     out["undoId"] = undo_id
         self.emit("attention", {"snapshotVersion": ver, "generatedAt": now})
@@ -1563,7 +1740,7 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
             self.todo_items = [it for it in self.todo_items if it["id"] != item_id]
             if removed is not None:
                 app_obj = (removed.get("decision") or {}).get("approval") or {}
-                self.todo_settled.insert(0, {
+                settled_entry = {
                     "proposalId": proposal_id,
                     "sourceFeatureId": feature_id,
                     "ownerUserId": "owner_demo",
@@ -1573,7 +1750,12 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
                     "decidedAt": now,
                     "decidedBy": "owner_demo",
                     "navigation": app_obj.get("navigation"),
-                })
+                    "materialization": {"state": "not_started"},
+                }
+                self.todo_settled.insert(0, settled_entry)
+                if not hasattr(self, "todo_settled_by_item_id"):
+                    self.todo_settled_by_item_id = {}
+                self.todo_settled_by_item_id[item_id] = settled_entry
             self.todo_snapshot_version += 1
             ver = self.todo_snapshot_version
         self.emit("attention", {"snapshotVersion": ver, "generatedAt": now})
@@ -1917,17 +2099,42 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, STATE.todo_snapshot())
         if len(parts) == 4 and parts[:3] == ["v1", "todo", "items"]:
             item_id = parts[3]
+            now = now_ms()
             with STATE.lock:
                 found = next((it for it in STATE.todo_items if it["id"] == item_id), None)
-                ver = STATE.todo_snapshot_version
+                settled = getattr(STATE, "todo_settled_by_item_id", {}).get(item_id)
             if found:
-                return self.send_json(200, {"v": 1, "id": item_id, "state": "open", "snapshotVersion": ver, "item": copy.deepcopy(found)})
-            return self.send_json(200, {"v": 1, "id": item_id, "state": "settled", "snapshotVersion": ver, "attempt": {"outcome": "done"}})
+                return self.send_json(200, {
+                    "v": 1,
+                    "ownerUserId": "owner_demo",
+                    "id": item_id,
+                    "readAt": now,
+                    "state": "open",
+                    "item": copy.deepcopy(found),
+                })
+            return self.send_json(200, {
+                "v": 1,
+                "ownerUserId": "owner_demo",
+                "id": item_id,
+                "readAt": now,
+                "state": "settled",
+                "settled": {"kind": "approval", "approval": copy.deepcopy(settled or {"resolution": "accepted", "materialization": {"state": "not_started"}})},
+                "attempt": {"outcome": "done"},
+            })
         if parts == ["v1", "todo", "history", "mentions"]:
             personal_view = query.get("personalView", "visible")
+            offset = int(query.get("offset") or 0)
+            limit = int(query.get("limit") or 20)
             with STATE.lock:
-                items = copy.deepcopy(STATE.todo_ignored if personal_view == "ignored" else STATE.todo_handled_mentions)
-            return self.send_json(200, {"items": items, "total": len(items)})
+                pool = STATE.todo_ignored if personal_view == "ignored" else STATE.todo_handled_mentions
+                total = len(pool)
+                page_items = copy.deepcopy(pool[offset:offset + limit])
+            has_more = (offset + len(page_items)) < total
+            return self.send_json(200, {
+                "items": page_items,
+                "page": {"offset": offset, "limit": limit, "hasMore": has_more},
+                "totalCount": total,
+            })
         if parts == ["v1", "approval-hub", "pending"]:
             with STATE.lock:
                 approvals = [copy.deepcopy(it["decision"]["approval"]) for it in STATE.todo_items if (it.get("decision") or {}).get("approval")]
@@ -2128,6 +2335,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {})
         if parts == ["v1", "todo", "actions"]:
             return self.send_json(200, STATE.todo_action(body))
+        if parts == ["v1", "todo", "history", "mentions", "restore"]:
+            msg_id = body.get("messageId")
+            with STATE.lock:
+                STATE.todo_handled_mentions = [
+                    x for x in STATE.todo_handled_mentions
+                    if (x.get("userMention") or {}).get("messageId") != msg_id
+                ]
+            return self.send_json(200, {"ok": True, "status": "restored", "messageId": msg_id})
         if parts == ["v1", "proposals", "request-revision"]:
             return self.send_json(200, STATE.todo_request_revision(body.get("proposalIds") or [], body.get("instruction") or ""))
         if len(parts) == 4 and parts[:2] == ["v1", "proposals"]:

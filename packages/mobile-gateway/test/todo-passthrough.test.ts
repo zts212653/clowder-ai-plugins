@@ -116,8 +116,17 @@ test('to-do passthrough: forwards owner-attention, approval-hub, shell-copy ETag
           v: 1,
           personalView: query.get('personalView'),
           mentionPeriod: query.get('mentionPeriod'),
+          offset: Number(query.get('offset') ?? 0),
+          limit: Number(query.get('limit') ?? 20),
           items: [],
+          page: { offset: Number(query.get('offset') ?? 0), limit: Number(query.get('limit') ?? 20), hasMore: false },
         },
+      };
+    }
+    if (method === 'POST' && path === '/api/concierge/work/mentions/restore') {
+      return {
+        status: 200,
+        body: { restored: true, threadId: body.threadId, messageId: body.messageId, expectedRevision: body.expectedRevision },
       };
     }
     if (method === 'POST' && path === '/api/proposals/example-prop-1/approve') {
@@ -203,10 +212,21 @@ test('to-do passthrough: forwards owner-attention, approval-hub, shell-copy ETag
     assert.equal(settled200.status, 200);
     assert.equal(settled200.body.page.limit, 30);
 
-    // 6. Handled mentions read-only (never triggers concierge writes).
-    const handled = await call(g.port, 'GET', '/v1/todo/history/mentions?personalView=ignored&mentionPeriod=all&offset=0&limit=20', { key });
+    // 6. Handled mentions read-only + explicit restore passthrough.
+    const handled = await call(g.port, 'GET', '/v1/todo/history/mentions?personalView=ignored&mentionPeriod=all&offset=20&limit=20', { key });
     assert.equal(handled.status, 200);
     assert.equal(handled.body.personalView, 'ignored');
+    assert.equal(handled.body.offset, 20);
+    assert.equal(g.upstream.conciergeWrites.length, 0);
+
+    const restored = await call(g.port, 'POST', '/v1/todo/history/mentions/restore', {
+      key,
+      body: { threadId: 't-1', messageId: 'm-1', expectedRevision: 2 },
+    });
+    assert.equal(restored.status, 200);
+    assert.equal(restored.body.restored, true);
+    assert.equal(restored.body.messageId, 'm-1');
+    assert.equal(restored.body.expectedRevision, 2);
     assert.equal(g.upstream.conciergeWrites.length, 0);
 
     // 7. Dynamic option sources + full draft text read.

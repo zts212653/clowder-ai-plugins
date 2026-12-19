@@ -821,7 +821,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     }
     if (path === '/api/cats') return json(res, 200, { cats: state.cats });
     if (path === '/api/config/cat-order') return json(res, 200, { catOrder: state.catOrder ?? [] });
-    if (path.startsWith('/api/concierge/') && req.method !== 'GET') {
+    if (path.startsWith('/api/concierge/') && req.method !== 'GET' && path !== '/api/concierge/work/mentions/restore') {
       conciergeWrites.push(`${req.method} ${path}`);
       return json(res, 200, { threadId: 'thread_demo_created_by_mistake' });
     }

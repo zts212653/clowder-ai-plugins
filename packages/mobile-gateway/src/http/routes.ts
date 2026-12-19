@@ -726,6 +726,10 @@ export function createRoutes(s: RouteServices) {
       if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
       return todo.handledMentions(url, res);
     }
+    if (path === '/v1/todo/history/mentions/restore') {
+      if (method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
+      return todo.restoreHandledMention(device, req, res);
+    }
     const todoItemMatch = path.match(/^\/v1\/todo\/items\/([^/]+)$/);
     if (todoItemMatch) {
       if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
