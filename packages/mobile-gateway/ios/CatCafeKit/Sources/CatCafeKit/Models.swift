@@ -1550,13 +1550,14 @@ public enum WorksFilter: String, Codable, Hashable, Sendable, CaseIterable, Iden
 
     public var id: String { rawValue }
 
-    public var label: String {
+    /// Desktop key for the same filter; wire values stay independent of the interface language.
+    public var copyKey: String {
         switch self {
-        case .recent: "最近"
-        case .placed: "摆出来的"
-        case .html: "网页"
-        case .image: "图片"
-        case .video: "视频"
+        case .recent: "worksPanelCopy.filters.all"
+        case .placed: "worksPanelCopy.onHome"
+        case .html: "worksPanelCopy.filters.widget"
+        case .image: "worksPanelCopy.filters.image"
+        case .video: "worksPanelCopy.filters.video"
         }
     }
 }
