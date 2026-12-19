@@ -1,0 +1,1386 @@
+{
+  "v": 1,
+  "producerId": "F231",
+  "cardContractVersion": 2,
+  "cases": [
+    {
+      "input": {
+        "name": "F231-pending",
+        "item": {
+          "proposalId": "example-f231",
+          "sourceFeatureId": "F231",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "expiresAt": 1700086400000,
+          "inlineApprovable": false,
+          "summary": "Example profile update",
+          "detail": {
+            "rationale": "Keep the complete example",
+            "targetLayer": "primer",
+            "targetPath": "example/profile.md"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "example-source"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-card-F231"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-f231",
+          "status": "pending"
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        },
+        "originalCard": {
+          "cardRef": {
+            "threadId": "example-origin",
+            "messageId": "example-card-F231",
+            "blockId": "profile-update-example-f231"
+          },
+          "block": {
+            "v": 1,
+            "kind": "card",
+            "id": "profile-update-example-f231",
+            "title": "档案更新提议（primer）",
+            "bodyMarkdown": "Keep clear examples.\n\n**当前内容：**\n```\nShort examples.\n```\n\n**提议改为：**\n```\nClear examples.\n```",
+            "fields": [
+              {
+                "label": "目标",
+                "value": "example/profile.md"
+              },
+              {
+                "label": "来源",
+                "value": "cat-declared（example）"
+              }
+            ],
+            "meta": {
+              "approval": {
+                "producerId": "F231",
+                "canonicalProposalId": "example-f231"
+              }
+            },
+            "actions": [
+              {
+                "label": "approve",
+                "action": "profile-update:approve",
+                "payload": {
+                  "proposalId": "example-f231"
+                }
+              },
+              {
+                "label": "reject",
+                "action": "profile-update:reject",
+                "payload": {
+                  "proposalId": "example-f231"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "producerId": "F231",
+        "cardContractVersion": 2,
+        "proposalId": "example-f231",
+        "title": "档案更新提议（primer）",
+        "mode": "native",
+        "read": "/api/profile-updates/example-f231",
+        "fields": [],
+        "content": {
+          "bodyMarkdown": "Keep clear examples.\n\n**当前内容：**\n```\nShort examples.\n```\n\n**提议改为：**\n```\nClear examples.\n```",
+          "diff": {
+            "rationale": "Keep clear examples.",
+            "before": "Short examples.",
+            "after": "Clear examples."
+          },
+          "targetKey": "originalApprovalCopy.relationshipProfile",
+          "signal": "cat-declared（example）",
+          "originalFields": [
+            {
+              "label": "目标",
+              "value": "example/profile.md"
+            },
+            {
+              "label": "来源",
+              "value": "cat-declared（example）"
+            }
+          ]
+        },
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": true,
+            "copyKey": "originalApprovalCopy.approveProfile",
+            "request": {
+              "method": "POST",
+              "path": "/api/profile-updates/example-f231/approve",
+              "body": {}
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": true,
+            "copyKey": "originalApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/profile-updates/example-f231/reject",
+              "body": {}
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "F231-approving",
+        "item": {
+          "proposalId": "example-f231",
+          "sourceFeatureId": "F231",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "expiresAt": 1700086400000,
+          "inlineApprovable": false,
+          "summary": "Example profile update",
+          "detail": {
+            "rationale": "Keep the complete example",
+            "targetLayer": "primer",
+            "targetPath": "example/profile.md"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "example-source"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-card-F231"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-f231",
+          "status": "approving"
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        },
+        "originalCard": {
+          "cardRef": {
+            "threadId": "example-origin",
+            "messageId": "example-card-F231",
+            "blockId": "profile-update-example-f231"
+          },
+          "block": {
+            "v": 1,
+            "kind": "card",
+            "id": "profile-update-example-f231",
+            "title": "档案更新提议（primer）",
+            "bodyMarkdown": "Keep clear examples.\n\n**当前内容：**\n```\nShort examples.\n```\n\n**提议改为：**\n```\nClear examples.\n```",
+            "fields": [
+              {
+                "label": "目标",
+                "value": "example/profile.md"
+              },
+              {
+                "label": "来源",
+                "value": "cat-declared（example）"
+              }
+            ],
+            "meta": {
+              "approval": {
+                "producerId": "F231",
+                "canonicalProposalId": "example-f231"
+              }
+            },
+            "actions": [
+              {
+                "label": "approve",
+                "action": "profile-update:approve",
+                "payload": {
+                  "proposalId": "example-f231"
+                }
+              },
+              {
+                "label": "reject",
+                "action": "profile-update:reject",
+                "payload": {
+                  "proposalId": "example-f231"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "producerId": "F231",
+        "cardContractVersion": 2,
+        "proposalId": "example-f231",
+        "title": "档案更新提议（primer）",
+        "mode": "native",
+        "read": "/api/profile-updates/example-f231",
+        "fields": [],
+        "content": {
+          "bodyMarkdown": "Keep clear examples.\n\n**当前内容：**\n```\nShort examples.\n```\n\n**提议改为：**\n```\nClear examples.\n```",
+          "diff": {
+            "rationale": "Keep clear examples.",
+            "before": "Short examples.",
+            "after": "Clear examples."
+          },
+          "targetKey": "originalApprovalCopy.relationshipProfile",
+          "signal": "cat-declared（example）",
+          "originalFields": [
+            {
+              "label": "目标",
+              "value": "example/profile.md"
+            },
+            {
+              "label": "来源",
+              "value": "cat-declared（example）"
+            }
+          ]
+        },
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": false,
+            "copyKey": "originalApprovalCopy.approveProfile",
+            "request": {
+              "method": "POST",
+              "path": "/api/profile-updates/example-f231/approve",
+              "body": {}
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": false,
+            "copyKey": "originalApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/profile-updates/example-f231/reject",
+              "body": {}
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "F231-approved",
+        "item": {
+          "proposalId": "example-f231",
+          "sourceFeatureId": "F231",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "expiresAt": 1700086400000,
+          "inlineApprovable": false,
+          "summary": "Example profile update",
+          "detail": {
+            "rationale": "Keep the complete example",
+            "targetLayer": "primer",
+            "targetPath": "example/profile.md"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "example-source"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-card-F231"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-f231",
+          "status": "approved"
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        },
+        "originalCard": {
+          "cardRef": {
+            "threadId": "example-origin",
+            "messageId": "example-card-F231",
+            "blockId": "profile-update-example-f231"
+          },
+          "block": {
+            "v": 1,
+            "kind": "card",
+            "id": "profile-update-example-f231",
+            "title": "档案更新提议（primer）",
+            "bodyMarkdown": "Keep clear examples.\n\n**当前内容：**\n```\nShort examples.\n```\n\n**提议改为：**\n```\nClear examples.\n```",
+            "fields": [
+              {
+                "label": "目标",
+                "value": "example/profile.md"
+              },
+              {
+                "label": "来源",
+                "value": "cat-declared（example）"
+              }
+            ],
+            "meta": {
+              "approval": {
+                "producerId": "F231",
+                "canonicalProposalId": "example-f231"
+              }
+            },
+            "actions": [
+              {
+                "label": "approve",
+                "action": "profile-update:approve",
+                "payload": {
+                  "proposalId": "example-f231"
+                }
+              },
+              {
+                "label": "reject",
+                "action": "profile-update:reject",
+                "payload": {
+                  "proposalId": "example-f231"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "producerId": "F231",
+        "cardContractVersion": 2,
+        "proposalId": "example-f231",
+        "title": "档案更新提议（primer）",
+        "mode": "native",
+        "read": "/api/profile-updates/example-f231",
+        "fields": [],
+        "content": {
+          "bodyMarkdown": "Keep clear examples.\n\n**当前内容：**\n```\nShort examples.\n```\n\n**提议改为：**\n```\nClear examples.\n```",
+          "diff": {
+            "rationale": "Keep clear examples.",
+            "before": "Short examples.",
+            "after": "Clear examples."
+          },
+          "targetKey": "originalApprovalCopy.relationshipProfile",
+          "signal": "cat-declared（example）",
+          "originalFields": [
+            {
+              "label": "目标",
+              "value": "example/profile.md"
+            },
+            {
+              "label": "来源",
+              "value": "cat-declared（example）"
+            }
+          ]
+        },
+        "actions": [],
+        "receiptKeys": ["originalApprovalCopy.approvedProfile"]
+      }
+    },
+    {
+      "input": {
+        "name": "F231-rejected",
+        "item": {
+          "proposalId": "example-f231",
+          "sourceFeatureId": "F231",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "expiresAt": 1700086400000,
+          "inlineApprovable": false,
+          "summary": "Example profile update",
+          "detail": {
+            "rationale": "Keep the complete example",
+            "targetLayer": "primer",
+            "targetPath": "example/profile.md"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "example-source"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-card-F231"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-f231",
+          "status": "rejected"
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        },
+        "originalCard": {
+          "cardRef": {
+            "threadId": "example-origin",
+            "messageId": "example-card-F231",
+            "blockId": "profile-update-example-f231"
+          },
+          "block": {
+            "v": 1,
+            "kind": "card",
+            "id": "profile-update-example-f231",
+            "title": "档案更新提议（primer）",
+            "bodyMarkdown": "Keep clear examples.\n\n**当前内容：**\n```\nShort examples.\n```\n\n**提议改为：**\n```\nClear examples.\n```",
+            "fields": [
+              {
+                "label": "目标",
+                "value": "example/profile.md"
+              },
+              {
+                "label": "来源",
+                "value": "cat-declared（example）"
+              }
+            ],
+            "meta": {
+              "approval": {
+                "producerId": "F231",
+                "canonicalProposalId": "example-f231"
+              }
+            },
+            "actions": [
+              {
+                "label": "approve",
+                "action": "profile-update:approve",
+                "payload": {
+                  "proposalId": "example-f231"
+                }
+              },
+              {
+                "label": "reject",
+                "action": "profile-update:reject",
+                "payload": {
+                  "proposalId": "example-f231"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "producerId": "F231",
+        "cardContractVersion": 2,
+        "proposalId": "example-f231",
+        "title": "档案更新提议（primer）",
+        "mode": "native",
+        "read": "/api/profile-updates/example-f231",
+        "fields": [],
+        "content": {
+          "bodyMarkdown": "Keep clear examples.\n\n**当前内容：**\n```\nShort examples.\n```\n\n**提议改为：**\n```\nClear examples.\n```",
+          "diff": {
+            "rationale": "Keep clear examples.",
+            "before": "Short examples.",
+            "after": "Clear examples."
+          },
+          "targetKey": "originalApprovalCopy.relationshipProfile",
+          "signal": "cat-declared（example）",
+          "originalFields": [
+            {
+              "label": "目标",
+              "value": "example/profile.md"
+            },
+            {
+              "label": "来源",
+              "value": "cat-declared（example）"
+            }
+          ]
+        },
+        "actions": [],
+        "receiptKeys": ["originalApprovalCopy.rejectedProfile"]
+      }
+    },
+    {
+      "input": {
+        "name": "F231-pending-unverified",
+        "item": {
+          "proposalId": "example-f231",
+          "sourceFeatureId": "F231",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "expiresAt": 1700086400000,
+          "inlineApprovable": false,
+          "summary": "Example profile update",
+          "detail": {
+            "rationale": "Keep the complete example",
+            "targetLayer": "primer",
+            "targetPath": "example/profile.md"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "example-source"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-card-F231"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-f231",
+          "status": "pending"
+        },
+        "ui": {
+          "verified": false,
+          "now": 1700000001000
+        },
+        "originalCard": {
+          "cardRef": {
+            "threadId": "example-origin",
+            "messageId": "example-card-F231",
+            "blockId": "profile-update-example-f231"
+          },
+          "block": {
+            "v": 1,
+            "kind": "card",
+            "id": "profile-update-example-f231",
+            "title": "档案更新提议（primer）",
+            "bodyMarkdown": "Keep clear examples.\n\n**当前内容：**\n```\nShort examples.\n```\n\n**提议改为：**\n```\nClear examples.\n```",
+            "fields": [
+              {
+                "label": "目标",
+                "value": "example/profile.md"
+              },
+              {
+                "label": "来源",
+                "value": "cat-declared（example）"
+              }
+            ],
+            "meta": {
+              "approval": {
+                "producerId": "F231",
+                "canonicalProposalId": "example-f231"
+              }
+            },
+            "actions": [
+              {
+                "label": "approve",
+                "action": "profile-update:approve",
+                "payload": {
+                  "proposalId": "example-f231"
+                }
+              },
+              {
+                "label": "reject",
+                "action": "profile-update:reject",
+                "payload": {
+                  "proposalId": "example-f231"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "producerId": "F231",
+        "cardContractVersion": 2,
+        "proposalId": "example-f231",
+        "title": "档案更新提议（primer）",
+        "mode": "read-only",
+        "read": "/api/profile-updates/example-f231",
+        "fields": [],
+        "content": {
+          "bodyMarkdown": "Keep clear examples.\n\n**当前内容：**\n```\nShort examples.\n```\n\n**提议改为：**\n```\nClear examples.\n```",
+          "diff": {
+            "rationale": "Keep clear examples.",
+            "before": "Short examples.",
+            "after": "Clear examples."
+          },
+          "targetKey": "originalApprovalCopy.relationshipProfile",
+          "signal": "cat-declared（example）",
+          "originalFields": [
+            {
+              "label": "目标",
+              "value": "example/profile.md"
+            },
+            {
+              "label": "来源",
+              "value": "cat-declared（example）"
+            }
+          ]
+        },
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": false,
+            "copyKey": "originalApprovalCopy.approveProfile",
+            "request": {
+              "method": "POST",
+              "path": "/api/profile-updates/example-f231/approve",
+              "body": {}
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": false,
+            "copyKey": "originalApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/profile-updates/example-f231/reject",
+              "body": {}
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "F231-pending-busy",
+        "item": {
+          "proposalId": "example-f231",
+          "sourceFeatureId": "F231",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "expiresAt": 1700086400000,
+          "inlineApprovable": false,
+          "summary": "Example profile update",
+          "detail": {
+            "rationale": "Keep the complete example",
+            "targetLayer": "primer",
+            "targetPath": "example/profile.md"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "example-source"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-card-F231"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-f231",
+          "status": "pending"
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000,
+          "busy": true
+        },
+        "originalCard": {
+          "cardRef": {
+            "threadId": "example-origin",
+            "messageId": "example-card-F231",
+            "blockId": "profile-update-example-f231"
+          },
+          "block": {
+            "v": 1,
+            "kind": "card",
+            "id": "profile-update-example-f231",
+            "title": "档案更新提议（primer）",
+            "bodyMarkdown": "Keep clear examples.\n\n**当前内容：**\n```\nShort examples.\n```\n\n**提议改为：**\n```\nClear examples.\n```",
+            "fields": [
+              {
+                "label": "目标",
+                "value": "example/profile.md"
+              },
+              {
+                "label": "来源",
+                "value": "cat-declared（example）"
+              }
+            ],
+            "meta": {
+              "approval": {
+                "producerId": "F231",
+                "canonicalProposalId": "example-f231"
+              }
+            },
+            "actions": [
+              {
+                "label": "approve",
+                "action": "profile-update:approve",
+                "payload": {
+                  "proposalId": "example-f231"
+                }
+              },
+              {
+                "label": "reject",
+                "action": "profile-update:reject",
+                "payload": {
+                  "proposalId": "example-f231"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "producerId": "F231",
+        "cardContractVersion": 2,
+        "proposalId": "example-f231",
+        "title": "档案更新提议（primer）",
+        "mode": "native",
+        "read": "/api/profile-updates/example-f231",
+        "fields": [],
+        "content": {
+          "bodyMarkdown": "Keep clear examples.\n\n**当前内容：**\n```\nShort examples.\n```\n\n**提议改为：**\n```\nClear examples.\n```",
+          "diff": {
+            "rationale": "Keep clear examples.",
+            "before": "Short examples.",
+            "after": "Clear examples."
+          },
+          "targetKey": "originalApprovalCopy.relationshipProfile",
+          "signal": "cat-declared（example）",
+          "originalFields": [
+            {
+              "label": "目标",
+              "value": "example/profile.md"
+            },
+            {
+              "label": "来源",
+              "value": "cat-declared（example）"
+            }
+          ]
+        },
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": false,
+            "copyKey": "originalApprovalCopy.approveProfile",
+            "request": {
+              "method": "POST",
+              "path": "/api/profile-updates/example-f231/approve",
+              "body": {}
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": false,
+            "copyKey": "originalApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/profile-updates/example-f231/reject",
+              "body": {}
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "F231-pending-write-blocked",
+        "item": {
+          "proposalId": "example-f231",
+          "sourceFeatureId": "F231",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "expiresAt": 1700086400000,
+          "inlineApprovable": false,
+          "summary": "Example profile update",
+          "detail": {
+            "rationale": "Keep the complete example",
+            "targetLayer": "primer",
+            "targetPath": "example/profile.md"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "example-source"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-card-F231"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-f231",
+          "status": "pending"
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000,
+          "writeBlocked": true
+        },
+        "originalCard": {
+          "cardRef": {
+            "threadId": "example-origin",
+            "messageId": "example-card-F231",
+            "blockId": "profile-update-example-f231"
+          },
+          "block": {
+            "v": 1,
+            "kind": "card",
+            "id": "profile-update-example-f231",
+            "title": "档案更新提议（primer）",
+            "bodyMarkdown": "Keep clear examples.\n\n**当前内容：**\n```\nShort examples.\n```\n\n**提议改为：**\n```\nClear examples.\n```",
+            "fields": [
+              {
+                "label": "目标",
+                "value": "example/profile.md"
+              },
+              {
+                "label": "来源",
+                "value": "cat-declared（example）"
+              }
+            ],
+            "meta": {
+              "approval": {
+                "producerId": "F231",
+                "canonicalProposalId": "example-f231"
+              }
+            },
+            "actions": [
+              {
+                "label": "approve",
+                "action": "profile-update:approve",
+                "payload": {
+                  "proposalId": "example-f231"
+                }
+              },
+              {
+                "label": "reject",
+                "action": "profile-update:reject",
+                "payload": {
+                  "proposalId": "example-f231"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "producerId": "F231",
+        "cardContractVersion": 2,
+        "proposalId": "example-f231",
+        "title": "档案更新提议（primer）",
+        "mode": "native",
+        "read": "/api/profile-updates/example-f231",
+        "fields": [],
+        "content": {
+          "bodyMarkdown": "Keep clear examples.\n\n**当前内容：**\n```\nShort examples.\n```\n\n**提议改为：**\n```\nClear examples.\n```",
+          "diff": {
+            "rationale": "Keep clear examples.",
+            "before": "Short examples.",
+            "after": "Clear examples."
+          },
+          "targetKey": "originalApprovalCopy.relationshipProfile",
+          "signal": "cat-declared（example）",
+          "originalFields": [
+            {
+              "label": "目标",
+              "value": "example/profile.md"
+            },
+            {
+              "label": "来源",
+              "value": "cat-declared（example）"
+            }
+          ]
+        },
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": false,
+            "copyKey": "originalApprovalCopy.approveProfile",
+            "request": {
+              "method": "POST",
+              "path": "/api/profile-updates/example-f231/approve",
+              "body": {}
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": false,
+            "copyKey": "originalApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/profile-updates/example-f231/reject",
+              "body": {}
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "F231-pending-unknown",
+        "item": {
+          "proposalId": "example-f231",
+          "sourceFeatureId": "F231",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "expiresAt": 1700086400000,
+          "inlineApprovable": false,
+          "summary": "Example profile update",
+          "detail": {
+            "rationale": "Keep the complete example",
+            "targetLayer": "primer",
+            "targetPath": "example/profile.md"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "example-source"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-card-F231"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": null,
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        },
+        "originalCard": {
+          "cardRef": {
+            "threadId": "example-origin",
+            "messageId": "example-card-F231",
+            "blockId": "profile-update-example-f231"
+          },
+          "block": {
+            "v": 1,
+            "kind": "card",
+            "id": "profile-update-example-f231",
+            "title": "档案更新提议（primer）",
+            "bodyMarkdown": "Keep clear examples.\n\n**当前内容：**\n```\nShort examples.\n```\n\n**提议改为：**\n```\nClear examples.\n```",
+            "fields": [
+              {
+                "label": "目标",
+                "value": "example/profile.md"
+              },
+              {
+                "label": "来源",
+                "value": "cat-declared（example）"
+              }
+            ],
+            "meta": {
+              "approval": {
+                "producerId": "F231",
+                "canonicalProposalId": "example-f231"
+              }
+            },
+            "actions": [
+              {
+                "label": "approve",
+                "action": "profile-update:approve",
+                "payload": {
+                  "proposalId": "example-f231"
+                }
+              },
+              {
+                "label": "reject",
+                "action": "profile-update:reject",
+                "payload": {
+                  "proposalId": "example-f231"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "producerId": "F231",
+        "cardContractVersion": 2,
+        "proposalId": "example-f231",
+        "title": "档案更新提议（primer）",
+        "mode": "read-only",
+        "read": "/api/profile-updates/example-f231",
+        "fields": [],
+        "content": {
+          "bodyMarkdown": "Keep clear examples.\n\n**当前内容：**\n```\nShort examples.\n```\n\n**提议改为：**\n```\nClear examples.\n```",
+          "diff": {
+            "rationale": "Keep clear examples.",
+            "before": "Short examples.",
+            "after": "Clear examples."
+          },
+          "targetKey": "originalApprovalCopy.relationshipProfile",
+          "signal": "cat-declared（example）",
+          "originalFields": [
+            {
+              "label": "目标",
+              "value": "example/profile.md"
+            },
+            {
+              "label": "来源",
+              "value": "cat-declared（example）"
+            }
+          ]
+        },
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": false,
+            "copyKey": "originalApprovalCopy.approveProfile",
+            "request": {
+              "method": "POST",
+              "path": "/api/profile-updates/example-f231/approve",
+              "body": {}
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": false,
+            "copyKey": "originalApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/profile-updates/example-f231/reject",
+              "body": {}
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "F231-pending-foreign-card",
+        "item": {
+          "proposalId": "example-f231",
+          "sourceFeatureId": "F231",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "expiresAt": 1700086400000,
+          "inlineApprovable": false,
+          "summary": "Example profile update",
+          "detail": {
+            "rationale": "Keep the complete example",
+            "targetLayer": "primer",
+            "targetPath": "example/profile.md"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "example-source"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-card-F231"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-f231",
+          "status": "pending"
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        },
+        "originalCard": {
+          "cardRef": {
+            "threadId": "example-origin",
+            "messageId": "example-foreign-message",
+            "blockId": "profile-update-example-f231"
+          },
+          "block": {
+            "v": 1,
+            "kind": "card",
+            "id": "profile-update-example-f231",
+            "title": "档案更新提议（primer）",
+            "bodyMarkdown": "Keep clear examples.\n\n**当前内容：**\n```\nShort examples.\n```\n\n**提议改为：**\n```\nClear examples.\n```",
+            "fields": [
+              {
+                "label": "目标",
+                "value": "example/profile.md"
+              },
+              {
+                "label": "来源",
+                "value": "cat-declared（example）"
+              }
+            ],
+            "meta": {
+              "approval": {
+                "producerId": "F231",
+                "canonicalProposalId": "example-f231"
+              }
+            },
+            "actions": [
+              {
+                "label": "approve",
+                "action": "profile-update:approve",
+                "payload": {
+                  "proposalId": "example-f231"
+                }
+              },
+              {
+                "label": "reject",
+                "action": "profile-update:reject",
+                "payload": {
+                  "proposalId": "example-f231"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "producerId": "F231",
+        "cardContractVersion": 2,
+        "proposalId": "example-f231",
+        "title": "档案更新提议（primer）",
+        "mode": "read-only",
+        "read": "/api/profile-updates/example-f231",
+        "fields": [],
+        "content": {
+          "bodyMarkdown": "Keep clear examples.\n\n**当前内容：**\n```\nShort examples.\n```\n\n**提议改为：**\n```\nClear examples.\n```",
+          "diff": {
+            "rationale": "Keep clear examples.",
+            "before": "Short examples.",
+            "after": "Clear examples."
+          },
+          "targetKey": "originalApprovalCopy.relationshipProfile",
+          "signal": "cat-declared（example）",
+          "originalFields": [
+            {
+              "label": "目标",
+              "value": "example/profile.md"
+            },
+            {
+              "label": "来源",
+              "value": "cat-declared（example）"
+            }
+          ]
+        },
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": false,
+            "copyKey": "originalApprovalCopy.approveProfile",
+            "request": {
+              "method": "POST",
+              "path": "/api/profile-updates/example-f231/approve",
+              "body": {}
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": false,
+            "copyKey": "originalApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/profile-updates/example-f231/reject",
+              "body": {}
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "F231-pending-canonical-copy",
+        "item": {
+          "proposalId": "example-f231",
+          "sourceFeatureId": "F231",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "expiresAt": 1700086400000,
+          "inlineApprovable": false,
+          "summary": "Example profile update",
+          "detail": {
+            "rationale": "Keep the complete example",
+            "targetLayer": "primer",
+            "targetPath": "example/profile.md"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "example-source"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-card-F231"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-f231",
+          "status": "pending"
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        },
+        "originalCard": {
+          "cardRef": {
+            "threadId": "example-origin",
+            "messageId": "example-card-F231",
+            "blockId": "profile-update-example-f231"
+          },
+          "block": {
+            "v": 1,
+            "kind": "card",
+            "id": "profile-update-example-f231",
+            "title": "提议更新共享事实档案（corpus）",
+            "bodyMarkdown": "Keep clear examples.\n\n**当前内容：**\n```\nShort examples.\n```\n\n**提议改为：**\n```\nClear examples.\n```",
+            "fields": [
+              {
+                "label": "目标",
+                "value": "example/profile.md"
+              },
+              {
+                "label": "来源",
+                "value": "cat-declared（example）"
+              }
+            ],
+            "meta": {
+              "approval": {
+                "producerId": "F231",
+                "canonicalProposalId": "example-f231"
+              }
+            },
+            "actions": [
+              {
+                "label": "approve",
+                "action": "profile-update:approve",
+                "payload": {
+                  "proposalId": "example-f231"
+                }
+              },
+              {
+                "label": "reject",
+                "action": "profile-update:reject",
+                "payload": {
+                  "proposalId": "example-f231"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "producerId": "F231",
+        "cardContractVersion": 2,
+        "proposalId": "example-f231",
+        "title": "提议更新共享事实档案（corpus）",
+        "mode": "native",
+        "read": "/api/profile-updates/example-f231",
+        "fields": [],
+        "content": {
+          "bodyMarkdown": "Keep clear examples.\n\n**当前内容：**\n```\nShort examples.\n```\n\n**提议改为：**\n```\nClear examples.\n```",
+          "diff": {
+            "rationale": "Keep clear examples.",
+            "before": "Short examples.",
+            "after": "Clear examples."
+          },
+          "targetKey": "originalApprovalCopy.sharedProfile",
+          "signal": "cat-declared（example）",
+          "originalFields": [
+            {
+              "label": "目标",
+              "value": "example/profile.md"
+            },
+            {
+              "label": "来源",
+              "value": "cat-declared（example）"
+            }
+          ],
+          "titleKey": "originalApprovalCopy.profileTitle"
+        },
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": true,
+            "copyKey": "originalApprovalCopy.approveProfile",
+            "request": {
+              "method": "POST",
+              "path": "/api/profile-updates/example-f231/approve",
+              "body": {}
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": true,
+            "copyKey": "originalApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/profile-updates/example-f231/reject",
+              "body": {}
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    }
+  ],
+  "rounds": []
+}

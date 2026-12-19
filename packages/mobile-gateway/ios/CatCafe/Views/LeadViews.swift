@@ -57,14 +57,7 @@ struct LeadReplyView: View {
         }
         .padding(.horizontal, -10)
         .padding(.vertical, -6)
-        .contextMenu {
-            if let onQuote, !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Button("引用", systemImage: "quote.opening") { onQuote(message.text) }
-            }
-            if !message.text.isEmpty {
-                Button("拷贝", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
-            }
-        }
+        .contextMenu { MessageTextActions(text: message.text, onQuote: onQuote) }
     }
 }
 
@@ -135,6 +128,7 @@ extension View {
 /// own lines between tool calls; detail is each tool call, fetched once per reply. The view
 /// is one switch for the whole conversation, remembered on the host.
 struct ProcessCard: View {
+    @Environment(AppModel.self) private var app
     let messageId: String
     let process: ProcessSummary
     let store: ConversationStore
@@ -143,7 +137,7 @@ struct ProcessCard: View {
         let view = store.processView
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 8) {
-                Text(process.headline)
+                Text(headline)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Palette.ink)
                     .lineLimit(1)
@@ -168,10 +162,18 @@ struct ProcessCard: View {
         .accessibilityIdentifier("process-\(messageId)")
     }
 
+    private var headline: String {
+        let title = process.toolCalls > 0 ? app.todo.t("replyLayersCopy.record.toolCalls", args: [.int(process.toolCalls)])
+            : app.todo.t("replyLayersCopy.record.title")
+        guard let ms = process.durationMs else { return title }
+        return title + " · " + app.todo.t("replyLayersCopy.record.duration", args: [.int64(ms)])
+    }
+
     @ViewBuilder private var brief: some View {
-        if !process.brief.isEmpty {
+        let lines = process.briefLines { app.todo.copyStore.hasKey($0) ? app.todo.t($0) : nil }
+        if !lines.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(process.brief.enumerated()), id: \.offset) { _, line in
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text("·").foregroundStyle(Palette.muted).frame(width: 12, alignment: .trailing)
                         Text(line).foregroundStyle(Palette.body).fixedSize(horizontal: false, vertical: true)
@@ -188,14 +190,14 @@ struct ProcessCard: View {
         case .loaded(let detail)?:
             VStack(alignment: .leading, spacing: 5) {
                 if detail.steps.isEmpty {
-                    Text("这一轮没有调用工具").font(.system(size: 13.5)).foregroundStyle(Palette.muted)
+                    Text(app.todo.t("replyLayersCopy.record.toolCalls", args: [.int(0)])).font(.system(size: 13.5)).foregroundStyle(Palette.muted)
                 }
                 ForEach(Array(detail.steps.enumerated()), id: \.offset) { index, step in
                     ProcessStepRow(number: index + 1, step: step)
                         .accessibilityIdentifier("processStep-\(messageId)-\(index + 1)")
                 }
                 if detail.more > 0 {
-                    Text("还有 \(detail.more) 次")
+                    Text(app.todo.t("trajectoryCopy.hidden", args: [.int(detail.more)]))
                         .font(.system(size: 13))
                         .foregroundStyle(Palette.muted)
                         .padding(.leading, 18)
@@ -204,12 +206,12 @@ struct ProcessCard: View {
             }
         case .failed(let reason)?:
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("没取到过程：\(reason)")
+                Text(app.todo.t("replyLayersCopy.status.failedBecause", args: [.string(reason)]))
                     .font(.system(size: 13))
                     .foregroundStyle(Palette.criticalText)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
-                Button("重试") { store.loadProcessDetail(messageId) }
+                Button(app.todo.t("processTalkCopy.retry")) { store.loadProcessDetail(messageId) }
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Palette.primaryActive)
                     .accessibilityIdentifier("processRetry-\(messageId)")
@@ -217,7 +219,7 @@ struct ProcessCard: View {
         case .loading?, nil:
             HStack(spacing: 7) {
                 ProgressView().controlSize(.small)
-                Text("在取过程…").font(.system(size: 13)).foregroundStyle(Palette.muted)
+                Text(app.todo.t("processTalkCopy.loading")).font(.system(size: 13)).foregroundStyle(Palette.muted)
             }
             .accessibilityIdentifier("processLoading-\(messageId)")
         }
@@ -226,6 +228,7 @@ struct ProcessCard: View {
 
 /// One tool call: its number, the tool, what it did; a mark when it failed or is still running.
 struct ProcessStepRow: View {
+    @Environment(AppModel.self) private var app
     let number: Int
     let step: ProcessStep
 
@@ -236,7 +239,7 @@ struct ProcessStepRow: View {
                 .monospacedDigit()
                 .foregroundStyle(Palette.muted)
                 .frame(minWidth: 12, alignment: .trailing)
-            (Text(step.tool).fontWeight(.medium).foregroundColor(Palette.ink)
+            (Text(step.toolCopyKey.flatMap { app.todo.copyStore.hasKey($0) ? app.todo.t($0) : nil } ?? step.tool).fontWeight(.medium).foregroundColor(Palette.ink)
                 + Text(step.summary.isEmpty ? "" : "  \(step.summary)").foregroundColor(Palette.body))
                 .font(.system(size: 13.5))
                 .lineSpacing(2)
@@ -247,9 +250,9 @@ struct ProcessStepRow: View {
                 Image(systemName: "exclamationmark.circle.fill")
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.critical)
-                    .accessibilityLabel("出错")
+                    .accessibilityLabel(app.todo.t("trajectoryCopy.error"))
             case .running:
-                ProgressView().controlSize(.mini).accessibilityLabel("还在跑")
+                ProgressView().controlSize(.mini).accessibilityLabel(app.todo.t("trajectoryCopy.running"))
             case .ok, .unknown:
                 EmptyView()
             }
@@ -260,14 +263,15 @@ struct ProcessStepRow: View {
 
 /// 简略 / 细节, small enough to sit in the card's header.
 struct ProcessViewSwitch: View {
+    @Environment(AppModel.self) private var app
     let selection: ProcessView
     let messageId: String
     var onSelect: (ProcessView) -> Void
 
     var body: some View {
         HStack(spacing: 0) {
-            segment(.brief, "简略", id: "processBrief-\(messageId)")
-            segment(.detail, "细节", id: "processDetail-\(messageId)")
+            segment(.brief, app.todo.t("replyLayersCopy.settings.collapsed"), id: "processBrief-\(messageId)")
+            segment(.detail, app.todo.t("replyLayersCopy.settings.expanded"), id: "processDetail-\(messageId)")
         }
         .padding(2)
         .background(Palette.surface3, in: RoundedRectangle(cornerRadius: 7))

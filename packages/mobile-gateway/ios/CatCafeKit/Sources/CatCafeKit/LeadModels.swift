@@ -13,19 +13,38 @@ public struct ProcessSummary: Codable, Hashable, Sendable {
     /// line counting the tools by kind when it wrote none.
     public var brief: [String]
 
+    public struct ToolCount: Codable, Hashable, Sendable {
+        public var tool: String
+        public var toolCopyKey: String?
+        public var count: Int
+    }
+
+    /// Present only for generated summaries. Never interpret the author's own lines as tool labels.
+    public var briefTools: [ToolCount]?
+
+    public func briefLines(label: (String) -> String?) -> [String] {
+        guard let tools = briefTools, !tools.isEmpty else { return brief }
+        var parts = tools.map { entry in
+            (entry.toolCopyKey.flatMap(label) ?? entry.tool) + " ×" + String(entry.count)
+        }
+        if tools.reduce(0, { $0 + $1.count }) < toolCalls { parts.append("…") }
+        return [parts.joined(separator: " · ")]
+    }
+
     public init(toolCalls: Int, durationMs: Int64? = nil, brief: [String] = []) {
         self.toolCalls = toolCalls
         self.durationMs = durationMs
         self.brief = brief
     }
 
-    enum CodingKeys: String, CodingKey { case toolCalls, durationMs, brief }
+    enum CodingKeys: String, CodingKey { case toolCalls, durationMs, brief, briefTools }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         toolCalls = try c.decodeIfPresent(Int.self, forKey: .toolCalls) ?? 0
         durationMs = try c.decodeIfPresent(Int64.self, forKey: .durationMs)
         brief = try c.decodeIfPresent([String].self, forKey: .brief) ?? []
+        briefTools = try c.decodeIfPresent([ToolCount].self, forKey: .briefTools)
     }
 
     /// The card's header: 「6 次工具调用 · 1 分 35 秒」, or 「过程记录」 for a reply that has earlier
@@ -108,6 +127,7 @@ public struct ProcessStep: Codable, Hashable, Sendable {
 
     /// The tool's human name, e.g. 「运行命令」.
     public var tool: String
+    public var toolCopyKey: String?
     /// One line about what it did or found.
     public var summary: String
     public var status: Status
@@ -120,11 +140,12 @@ public struct ProcessStep: Codable, Hashable, Sendable {
         self.at = at
     }
 
-    enum CodingKeys: String, CodingKey { case tool, summary, status, at }
+    enum CodingKeys: String, CodingKey { case tool, toolCopyKey, summary, status, at }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         tool = try c.decodeIfPresent(String.self, forKey: .tool) ?? ""
+        toolCopyKey = try c.decodeIfPresent(String.self, forKey: .toolCopyKey)
         summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
         status = try c.decodeIfPresent(Status.self, forKey: .status) ?? .ok
         at = try c.decodeIfPresent(EpochMs.self, forKey: .at)

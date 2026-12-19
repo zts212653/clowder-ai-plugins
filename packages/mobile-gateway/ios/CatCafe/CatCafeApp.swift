@@ -133,6 +133,7 @@ struct RootView: View {
 
 /// v6 bottom 3-tab bar: 「首页 · 作品 · 总」.
 struct BottomTabBar: View {
+    @Environment(AppModel.self) private var app
     @Binding var selection: AppTab
 
     var body: some View {
@@ -142,7 +143,7 @@ struct BottomTabBar: View {
                     .font(.system(size: 18, weight: .regular))
                     .foregroundStyle(active ? Palette.ink : Palette.faint)
             }
-            tabButton(.works, title: "作品", id: "tabWorks") { active in
+            tabButton(.works, title: app.todo.t("worksPanelCopy.title"), id: "tabWorks") { active in
                 Image(systemName: active ? "square.grid.2x2.fill" : "square.grid.2x2")
                     .font(.system(size: 18, weight: .regular))
                     .foregroundStyle(active ? Palette.ink : Palette.faint)

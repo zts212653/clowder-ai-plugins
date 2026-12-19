@@ -1,7 +1,7 @@
 import CatCafeKit
 import SwiftUI
 
-/// Renders either a version-gated native approval card (F128 / F139 / F221), a read-only fallback card
+/// Renders either a version-gated native approval card (F128 / F139 / F221 / F225 / F231), a read-only fallback card
 /// for unimplemented/mismatched-version producers, or a non-approval decision item (other pending).
 struct TodoDecisionCardView: View {
     @Environment(AppModel.self) private var app
@@ -9,6 +9,7 @@ struct TodoDecisionCardView: View {
     let onOpenThread: (String, String?) -> Void
 
     @State private var showEditFields = false
+    @State private var rejectingHandoff: OwnerAttentionItem?
     @State private var f139DetailsExpanded: Bool? = nil
     @State private var f221OriginalExpanded: Bool? = nil
 
@@ -39,26 +40,29 @@ struct TodoDecisionCardView: View {
             headerRow(
                 badge: producerBadgeLabel(approval.sourceFeatureId),
                 catId: approval.requesterCatId,
-                title: derivation.title,
-                threadId: approval.navigation.threadId ?? item.threadId,
+                title: derivation.content?["titleKey"]?.stringValue.map { todo.t($0) } ?? derivation.title,
+                threadId: OriginalApprovalProducer(rawValue: approval.sourceFeatureId) == nil
+                    ? (approval.navigation.threadId ?? item.threadId) : (approval.navigation.approvalCardRef?.threadId ?? item.threadId),
                 messageId: approval.navigation.approvalCardRef?.messageId
             )
 
             // Full lossless original detail text — never truncated or rewritten.
             if let originalText = derivation.originalText, !originalText.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    ForEach(originalText.keys.sorted(), id: \.self) { key in
-                        if let val = originalText[key], !val.isNull {
-                            let formatted = formatFallbackValue(val)
-                            if !formatted.isEmpty {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(key)
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(Palette.faint)
-                                    MarkdownView(text: formatted, fontSize: 13.5, fill: true)
-                                }
-                            }
+                    let original = OriginalApprovalProducer(rawValue: approval.sourceFeatureId) != nil
+                    if original, let title = originalText["original.title"]?.stringValue, title != derivation.title {
+                        Text(verbatim: title).fontWeight(.medium)
+                    }
+                    if original, let body = originalText["original.bodyMarkdown"]?.stringValue {
+                        Text(verbatim: body).font(.system(size: 13.5)).textSelection(.enabled)
+                    }
+                    if original, let fields = originalText["original.fields"]?.arrayValue {
+                        ForEach(Array(fields.enumerated()), id: \.offset) { _, field in
+                            fallbackField(field["label"]?.stringValue ?? "", field["value"] ?? field)
                         }
+                    }
+                    ForEach(approval.detail.keys.sorted(), id: \.self) { key in
+                        if let val = approval.detail[key], !val.isNull { fallbackField(key, val) }
                     }
                 }
                 .padding(10)
@@ -107,7 +111,7 @@ struct TodoDecisionCardView: View {
         .accessibilityIdentifier("todoFallbackCard-\(approval.proposalId)")
     }
 
-    // MARK: - Native Cards (F128 / F139 / F221)
+    // MARK: - Native Cards (F128 / F139 / F221 / F225 / F231)
 
     @ViewBuilder
     private func nativeCard(approval: ApprovalHubItem, derivation: ApprovalCardDerivation) -> some View {
@@ -115,8 +119,9 @@ struct TodoDecisionCardView: View {
             headerRow(
                 badge: producerBadgeLabel(approval.sourceFeatureId),
                 catId: approval.requesterCatId,
-                title: derivation.title,
-                threadId: approval.navigation.threadId ?? item.threadId,
+                title: derivation.content?["titleKey"]?.stringValue.map { todo.t($0) } ?? derivation.title,
+                threadId: OriginalApprovalProducer(rawValue: approval.sourceFeatureId) == nil
+                    ? (approval.navigation.threadId ?? item.threadId) : (approval.navigation.approvalCardRef?.threadId ?? item.threadId),
                 messageId: approval.navigation.approvalCardRef?.messageId
             )
 
@@ -127,6 +132,8 @@ struct TodoDecisionCardView: View {
                 f139Body(approval: approval, derivation: derivation)
             case "F221":
                 f221Body(approval: approval, derivation: derivation)
+            case "F225", "F231":
+                OriginalApprovalBody(item: item, card: derivation)
             default:
                 EmptyView()
             }
@@ -173,6 +180,9 @@ struct TodoDecisionCardView: View {
                 && todo.receiptsByItemId[item.id]?.isUnconfirmed != true {
                 actionBar(derivation.actions)
             }
+        }
+        .sheet(item: $rejectingHandoff, onDismiss: { todo.setEditing(item.id, editing: false) }) { presented in
+            HandoffFeedbackSheet(item: presented)
         }
         .padding(14)
         .background(Palette.canvas, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -1061,7 +1071,12 @@ struct TodoDecisionCardView: View {
             ForEach(actions) { action in
                 let isPrimary = action.id == "approve" || action.id == "request-revision"
                 Button {
-                    Task { await todo.executeCardAction(action, for: item, client: app.client) }
+                    if item.decision?.approval?.sourceFeatureId == "F225" && action.id == "reject" {
+                        todo.setEditing(item.id, editing: true)
+                        rejectingHandoff = item
+                    } else {
+                        Task { await todo.executeCardAction(action, for: item, client: app.client) }
+                    }
                 } label: {
                     Text(todo.t(action.copyKey))
                         .font(.system(size: 13.5, weight: .semibold))
@@ -1113,6 +1128,9 @@ struct TodoDecisionCardView: View {
     }
 
     private func producerBadgeLabel(_ producerId: String) -> String {
+        if OriginalApprovalProducer(rawValue: producerId) != nil {
+            return todo.t("originalApprovalCopy.kind.\(producerId)")
+        }
         if let entry = todo.manifest.first(where: { $0.id == producerId }) {
             let label = todo.language == .en ? (entry.badgeLabel ?? entry.label) : (entry.label ?? entry.badgeLabel)
             if let label, !label.isEmpty { return label }
@@ -1121,8 +1139,6 @@ struct TodoDecisionCardView: View {
         case "F128": return todo.language == .en ? "Thread" : "线程"
         case "F139": return todo.language == .en ? "Schedule" : "定时"
         case "F221": return todo.language == .en ? "Taste" : "品味"
-        case "F225": return todo.language == .en ? "Handoff" : "会话"
-        case "F231": return todo.language == .en ? "Profile" : "画像"
         case "F260": return todo.language == .en ? "Entity" : "实体"
         case "F266": return todo.language == .en ? "Eval Repair" : "修复"
         case "F276": return todo.language == .en ? "People" : "人物"
@@ -1141,6 +1157,20 @@ struct TodoDecisionCardView: View {
         case .array(let arr): return arr.map { formatCompactJSON($0) }.joined(separator: ", ")
         case .object: return value.canonicalJSONString()
         case .null: return ""
+        }
+    }
+
+    @ViewBuilder private func fallbackField(_ label: String, _ value: JSONValue) -> some View {
+        let text = formatFallbackValue(value)
+        if !text.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                if !label.isEmpty {
+                    Text(verbatim: label)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Palette.faint)
+                }
+                MarkdownView(text: text, fontSize: 13.5, fill: true)
+            }
         }
     }
 

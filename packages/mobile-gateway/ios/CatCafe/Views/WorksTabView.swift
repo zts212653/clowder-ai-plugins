@@ -29,6 +29,7 @@ struct WorksTabView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(app.todo.t("worksPanelCopy.title"))
+                        .accessibilityValue(app.todo.t("worksPanelCopy.global"))
                         .font(.system(size: 28, weight: .semibold))
                         .foregroundStyle(Palette.ink)
                         .padding(.horizontal, 4)
@@ -66,14 +67,14 @@ struct WorksTabView: View {
 
     private var topBar: some View {
         HStack(spacing: 12) {
-            HeaderCircleButton(systemName: "line.3.horizontal", accessibilityLabel: "打开抽屉", identifier: "drawerButton") {
+            HeaderCircleButton(systemName: "line.3.horizontal", accessibilityLabel: app.todo.t("newConversationCopy.expandSidebar"), identifier: "drawerButton") {
                 searchFocused = false
                 withAnimation(.easeOut(duration: 0.22)) { app.drawerOpen = true }
             }
             Spacer()
             HeaderCircleButton(
                 systemName: searchOpen ? "xmark" : "magnifyingglass",
-                accessibilityLabel: searchOpen ? "收起搜索" : "搜索作品",
+                accessibilityLabel: app.todo.t(searchOpen ? "memorySearchWords.close" : "worksPanelCopy.search"),
                 identifier: "worksSearchButton"
             ) {
                 withAnimation(.easeOut(duration: 0.2)) {
@@ -115,7 +116,8 @@ struct WorksTabView: View {
                         .foregroundStyle(Palette.faint)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("清空搜索")
+                .accessibilityLabel(app.todo.t("composerContextCopy.clear"))
+                .accessibilityIdentifier("worksSearchClear")
             }
         }
         .padding(.horizontal, 12)
@@ -152,6 +154,7 @@ struct WorksTabView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(active ? .isSelected : [])
+                    .accessibilityHint(item == .placed ? app.todo.t("worksPanelCopy.onHomeHint") : "")
                     .accessibilityIdentifier("worksFilter-\(item.rawValue)")
                 }
             }
@@ -255,10 +258,12 @@ struct WorksTabView: View {
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Palette.ink)
             }
-            Text(emptySubtitle)
-                .font(.system(size: 14))
-                .foregroundStyle(Palette.muted)
-                .lineSpacing(4)
+            if nextCursor != nil {
+                Text(app.todo.t("worksPanelCopy.incomplete"))
+                    .font(.system(size: 14))
+                    .foregroundStyle(Palette.muted)
+                    .lineSpacing(4)
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -279,10 +284,6 @@ struct WorksTabView: View {
 
     private var emptyTitle: String {
         app.todo.t(nextCursor == nil ? "worksPanelCopy.empty" : "worksPanelCopy.noneLoaded")
-    }
-
-    private var emptySubtitle: String {
-        app.todo.t(nextCursor == nil ? "worksPanelCopy.global" : "worksPanelCopy.incomplete")
     }
 
     private func loadWorks(reset: Bool) async {
@@ -325,9 +326,9 @@ struct WorksTabView: View {
             app.handle(error)
             let msg = AppModel.describe(error)
             if reset && works.isEmpty {
-                errorMessage = "没能读取作品列表：\(msg)"
+                errorMessage = msg
             } else {
-                app.toast = "没能加载更多作品：\(msg)"
+                app.toast = msg
             }
         }
     }
@@ -336,6 +337,7 @@ struct WorksTabView: View {
 // MARK: - Rows & Reusable Work Cards
 
 struct WorkListRow: View {
+    @Environment(AppModel.self) private var app
     let work: WorkSummary
     let nowMs: EpochMs
     let onTap: () -> Void
@@ -367,7 +369,7 @@ struct WorkListRow: View {
 
                 HStack(spacing: 6) {
                     if work.currentOwnerRevision > 1 {
-                        Text("v\(work.ownerRevision)")
+                        Text(app.todo.t("worksPanelCopy.version", args: [.int(work.ownerRevision)]))
                             .font(.system(size: 11, weight: .semibold).monospacedDigit())
                             .foregroundStyle(Palette.muted)
                             .padding(.horizontal, 6)
@@ -388,7 +390,7 @@ struct WorkListRow: View {
     }
 
     private var subtitleText: String {
-        var parts: [String] = [work.kind.label]
+        var parts: [String] = [app.todo.t(work.kind.copyKey)]
         if !work.threadTitle.isEmpty {
             parts.append(work.threadTitle)
         }
@@ -402,6 +404,7 @@ struct WorkListRow: View {
 /// Reusable tappable work card used inside conversation messages (`MessageBlock.work`)
 /// and inside Task Detail's 「做出来的」 section.
 struct WorkCardView: View {
+    @Environment(AppModel.self) private var app
     let title: String
     let kind: WorkMediaKind
     let revision: Int
@@ -446,12 +449,12 @@ struct WorkCardView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(title)，\(metaLine)")
-        .accessibilityHint("点开全屏查看作品")
+        .accessibilityHint(app.todo.t("worksPanelCopy.open"))
         .accessibilityIdentifier(accessibilityId ?? "workCard-\(title)")
     }
 
     private var metaLine: String {
-        var parts = [kind.label, "第 \(revision) 版"]
+        var parts = [app.todo.t(kind.copyKey), app.todo.t("worksPanelCopy.version", args: [.int(revision)])]
         if let subtitleExtra, !subtitleExtra.isEmpty {
             parts.append(subtitleExtra)
         }

@@ -97,6 +97,39 @@ public enum MobileOnlyCopy {
             en: "Pair Apple Watch from iPhone"
         ),
         MobileCopyEntry(
+            key: "mobile.offline.localDraft", platform: .ios,
+            scene: "Offline composer with a draft saved on this phone",
+            reason: "The paired phone can keep a local draft while its connection to the Mac is down.",
+            zh: "草稿已保存在本机，连上即可发送", en: "Draft saved on this phone. Reconnect to send."
+        ),
+        MobileCopyEntry(
+            key: "mobile.offline.connectToSend", platform: .ios,
+            scene: "Offline phone composer without a draft",
+            reason: "The phone must reconnect to the paired gateway before sending.",
+            zh: "连上家里才能发送", en: "Reconnect to your Mac to send."
+        ),
+        MobileCopyEntry(
+            key: "mobile.outbox.recipientsChanged", platform: .ios,
+            scene: "The gateway refused the phone's expected recipients after a routing change",
+            reason: "The gateway checks the preview again before forwarding the phone's outbox entry.",
+            zh: "收件的猫变了。原话放回输入框了，看一眼上面写的发给谁再发",
+            en: "Recipients changed. Your text is back in the composer. Check the recipients before sending again."
+        ),
+        MobileCopyEntry(
+            key: "mobile.outbox.targetUnavailable", platform: .ios,
+            scene: "The paired gateway refused an unavailable recipient and the outbox restored the draft",
+            reason: "The phone restores the outgoing message to its local composer.",
+            zh: "要发给的猫现在叫不到。原话放回输入框了，改一下 @ 再发",
+            en: "A recipient is unavailable. Your text is back in the composer. Edit the @mention and try again."
+        ),
+        MobileCopyEntry(
+            key: "mobile.outbox.canceled", platform: .ios,
+            scene: "Recovery of a queued phone message canceled on another device",
+            reason: "The phone restores a canceled outbox entry to the local composer.",
+            zh: "这条在别处取消了，猫没收到。原话放回输入框了",
+            en: "Canceled on another device before delivery. Your text is back in the composer."
+        ),
+        MobileCopyEntry(
             key: "mobile.offline.unsentCopies",
             platform: .mobile,
             scene: "Local unsent message outbox recovery after background suspension or Mac re-pairing (C04)",

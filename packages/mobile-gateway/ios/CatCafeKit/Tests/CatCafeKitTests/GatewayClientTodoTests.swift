@@ -85,6 +85,37 @@ final class GatewayClientTodoTests: XCTestCase {
         }
     }
 
+    func testOriginalCardReadsAndWritesUseEachProducersOwnEnvelope() async throws {
+        let client = makeClient()
+        for producer in OriginalApprovalProducer.allCases {
+            let base = producer == .handoff ? "/v1/session-handoff/example" : "/v1/profile-updates/example"
+            let record: JSONValue = .object(["proposalId": .string("example"), "status": .string("pending")])
+            let feedback = try XCTUnwrap(HandoffFeedback.make(reason: "other", detail: " Wait. "))
+            for decision in OriginalApprovalDecision.allCases {
+                let body: JSONValue = producer == .handoff && decision == .reject
+                    ? .object(["feedback": feedback]) : .object([:])
+                var posted = false
+                TodoStubProtocol.handler = { request in
+                    if request.httpMethod == "GET" {
+                        XCTAssertEqual(request.url?.path, base)
+                        let response: JSONValue = producer == .handoff ? .object(["proposal": record]) : record
+                        return (200, [:], try JSONEncoder().encode(response))
+                    }
+                    XCTAssertEqual(request.httpMethod, "POST")
+                    XCTAssertEqual(request.url?.path, base + "/" + decision.rawValue)
+                    let data = try Self.requestBody(request)
+                    XCTAssertEqual(try JSONDecoder().decode(JSONValue.self, from: data), body)
+                    posted = true
+                    return (200, [:], Data("{}".utf8))
+                }
+                let result = try await client.fetchOriginalProposal(producer, id: "example")
+                XCTAssertEqual(record, result)
+                try await client.decideOriginalProposal(producer, id: "example", decision: decision, body: body)
+                XCTAssertTrue(posted)
+            }
+        }
+    }
+
     func testApprovalHistoryPagePreserves503Preparing() async throws {
         let client = makeClient()
         TodoStubProtocol.handler = { req in
@@ -133,29 +164,27 @@ final class GatewayClientTodoTests: XCTestCase {
         XCTAssertEqual(restored["status"]?.stringValue, "restored")
     }
 
+    private static func requestBody(_ request: URLRequest) throws -> Data {
+        if let data = request.httpBody { return data }
+        let stream = try XCTUnwrap(request.httpBodyStream)
+        stream.open()
+        defer { stream.close() }
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        var data = Data()
+        while true {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count <= 0 { return data }
+            data.append(contentsOf: buffer.prefix(count))
+        }
+    }
+
     func testSendEncodesReplyToAndMentionsAndOmitsWhenNil() async throws {
         let client = makeClient()
         var capturedBodies: [[String: Any]] = []
         TodoStubProtocol.handler = { req in
             XCTAssertEqual(req.httpMethod, "POST")
             XCTAssertEqual(req.url?.path, "/v1/conversations/thread_demo/messages")
-            let data: Data
-            if let direct = req.httpBody {
-                data = direct
-            } else if let stream = req.httpBodyStream {
-                stream.open()
-                defer { stream.close() }
-                var buf = [UInt8](repeating: 0, count: 4096)
-                var out = Data()
-                while true {
-                    let n = stream.read(&buf, maxLength: buf.count)
-                    if n <= 0 { break }
-                    out.append(contentsOf: buf.prefix(n))
-                }
-                data = out
-            } else {
-                data = Data()
-            }
+            let data = try Self.requestBody(req)
             let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
             capturedBodies.append(obj)
             let cid = (obj["clientId"] as? String) ?? "00000000-0000-4000-8000-000000000001"
