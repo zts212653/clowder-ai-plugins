@@ -1,11 +1,10 @@
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
-import { lstat, open, realpath } from 'node:fs/promises';
-import { isAbsolute, posix, relative, resolve } from 'node:path';
+import { isAbsolute, posix } from 'node:path';
 import type { TasteDimension } from '@clowder-ai/plugin-memory-contract/taste';
 import { parse as parseYaml } from 'yaml';
 import { resolveCanonicalTasteRoot, type TasteRepository } from './TasteRepository.js';
 import type { TasteMemoryLifecycleStore } from './TasteMemoryLifecycleStore.js';
+import { hasLocalTasteTombstone, readSafeTasteFile } from './taste-local-storage.js';
 
 export const MAX_TASTE_DECISION_PAYLOAD_CHARS = 16_384;
 export const TASTE_MEMORY_READER_CONTRACT_REF = 'packages/api/src/domains/memory/taste/TasteMemoryReader.ts';
@@ -122,31 +121,30 @@ export class TasteMemoryReader {
     const visibility = classifyTasteSourcePath(request.sourcePath);
     if (!visibility) return null;
     try {
-      if (visibility === 'public' && this.repository.publishedSnapshot) {
-        const snapshot = await this.repository.publishedSnapshot();
-        const content = await snapshot?.read(request.sourcePath);
-        return content == null ? null : this.project(request, visibility, content);
+      if (visibility === 'public') {
+        const localPublicRoot = this.repository.localPublicRoot?.();
+        if (localPublicRoot) {
+          const localContent = await readSafeTasteFile(localPublicRoot, request.sourcePath);
+          if (localContent !== null) return this.project(request, visibility, localContent);
+          if (await hasLocalTasteTombstone(localPublicRoot, request.sourcePath)) return null;
+          if (this.repository.publishedSnapshot) {
+            const snapshot = await this.repository.publishedSnapshot();
+            const content = await snapshot?.read(request.sourcePath);
+            return content == null ? null : this.project(request, visibility, content);
+          }
+          return null;
+        }
+        if (this.repository.publishedSnapshot) {
+          const snapshot = await this.repository.publishedSnapshot();
+          const content = await snapshot?.read(request.sourcePath);
+          return content == null ? null : this.project(request, visibility, content);
+        }
       }
       const privateRoot = visibility === 'private' ? this.repository.privateRoot?.() : undefined;
       if (visibility === 'private' && this.repository.privateRoot && !privateRoot) return null;
-      const root = await realpath(privateRoot ?? (await resolveCanonicalTasteRoot(this.repository)));
-      const candidate = resolve(root, request.sourcePath);
-      const canonicalFile = await realpath(candidate);
-      if (canonicalFile !== candidate) return null;
-      const rootRelativePath = relative(root, canonicalFile);
-      if (!rootRelativePath || rootRelativePath.startsWith('..') || isAbsolute(rootRelativePath)) return null;
-      const handle = await open(canonicalFile, constants.O_RDONLY | constants.O_NOFOLLOW);
-      let content: string;
-      try {
-        const opened = await handle.stat();
-        const current = await lstat(canonicalFile);
-        if (!opened.isFile() || current.dev !== opened.dev || current.ino !== opened.ino) return null;
-        if ((await realpath(canonicalFile)) !== canonicalFile) return null;
-        content = await handle.readFile('utf8');
-      } finally {
-        await handle.close();
-      }
-      return this.project(request, visibility, content);
+      const root = privateRoot ?? (await resolveCanonicalTasteRoot(this.repository));
+      const content = await readSafeTasteFile(root, request.sourcePath);
+      return content == null ? null : this.project(request, visibility, content);
     } catch {
       return null;
     }

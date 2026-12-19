@@ -182,6 +182,7 @@ export async function installMemorySqlite(
       eventDbPath: events,
       globalDbPath,
       tastePrivateRoot: directory,
+      tasteLocalRoot: directory,
       ...(data.globalKnowledge ? { globalKnowledge: { ...data.globalKnowledge, personalDbPath } } : {}),
     },
   };

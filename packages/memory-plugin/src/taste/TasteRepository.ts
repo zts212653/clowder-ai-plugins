@@ -17,6 +17,7 @@ export interface TasteRepository {
   canonicalRoot(): string;
   canonicalRootAsync?(): Promise<string>;
   privateRoot?(): string | undefined;
+  localPublicRoot?(): string | undefined;
   approvalLockKey(): string;
   publishedSnapshot?(): Promise<PublishedTasteSnapshot | null>;
 }
@@ -64,17 +65,28 @@ function parseWorktrees(raw: string): GitWorktree[] {
  * at runtime/main-sync, and neither variable is a canonical-main locator.
  */
 export class FileTasteRepository implements PublishableTasteRepository {
-  private readonly projectRoot: string;
+  private readonly projectRoot?: string;
 
-  constructor(projectRoot: string, private readonly privateDataRoot?: string) {
-    this.projectRoot = resolve(projectRoot);
+  constructor(
+    projectRoot?: string,
+    private readonly privateDataRoot?: string,
+    private readonly localPublicDataRoot?: string,
+  ) {
+    this.projectRoot = projectRoot ? resolve(projectRoot) : undefined;
   }
 
   privateRoot() {
     return this.privateDataRoot;
   }
 
+  localPublicRoot() {
+    return this.localPublicDataRoot;
+  }
+
   canonicalRoot(): string {
+    if (!this.projectRoot) {
+      throw new Error('Taste repository has no configured Git project root');
+    }
     const repositoryRoot = runGit(this.projectRoot, ['rev-parse', '--show-toplevel']);
     const raw = execFileSync('git', ['worktree', 'list', '--porcelain', '-z'], {
       cwd: repositoryRoot,
@@ -91,6 +103,9 @@ export class FileTasteRepository implements PublishableTasteRepository {
   }
 
   async canonicalRootAsync(): Promise<string> {
+    if (!this.projectRoot) {
+      throw new Error('Taste repository has no configured Git project root');
+    }
     const { stdout: repositoryRoot } = await execFileAsync('git', ['rev-parse', '--show-toplevel'], {
       cwd: this.projectRoot,
       encoding: 'utf8',
@@ -109,10 +124,14 @@ export class FileTasteRepository implements PublishableTasteRepository {
   }
 
   gitCheckoutRoot(): string {
+    if (!this.projectRoot) {
+      throw new Error('Taste repository has no configured Git project root');
+    }
     return resolve(runGit(this.projectRoot, ['rev-parse', '--show-toplevel']));
   }
 
   async publishedSnapshot(): Promise<PublishedTasteSnapshot | null> {
+    if (!this.projectRoot) return null;
     try {
       return await publishedTasteSnapshot(this.projectRoot);
     } catch (error) {
@@ -122,6 +141,8 @@ export class FileTasteRepository implements PublishableTasteRepository {
   }
 
   async publicationSource(): Promise<'no_git' | 'published' | 'not_published'> {
+    if (this.localPublicDataRoot) return 'published';
+    if (!this.projectRoot) return 'no_git';
     let inside: string;
     try {
       const result = await execFileAsync('git', ['rev-parse', '--is-inside-work-tree'], {
@@ -137,6 +158,9 @@ export class FileTasteRepository implements PublishableTasteRepository {
   }
 
   approvalLockKey(): string {
+    if (!this.projectRoot) {
+      return join(resolve(this.localPublicDataRoot ?? this.privateDataRoot ?? '.'), 'cat-cafe-taste-publication');
+    }
     const checkoutRoot = this.gitCheckoutRoot();
     const commonDir = resolve(checkoutRoot, runGit(checkoutRoot, ['rev-parse', '--git-common-dir']));
     return join(commonDir, 'cat-cafe-taste-publication');

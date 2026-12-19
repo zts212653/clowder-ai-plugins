@@ -446,8 +446,10 @@ async function activate(ports: ReturnType<typeof requireMemoryPorts>) {
   const recallMetrics = new RecallMetricsReader(storage.db.name);
   const { admitMessageSearch, projectMessageSearchCandidates, assertCurrent,
     admitRecallLifecycle, admitRecallTrajectory, isOwnedRecallTrajectoryInvocation, readRecallTrajectoryDecisionFacts, admitCueInvocation, caller } = memorySource;
-  const tasteRepository = memoryData.tasteProjectRoot &&
-    new FileTasteRepository(memoryData.tasteProjectRoot, memoryData.tastePrivateRoot);
+  const hasTasteRoot = Boolean(memoryData.tasteProjectRoot || memoryData.tasteLocalRoot || memoryData.tastePrivateRoot);
+  const tasteRepository = hasTasteRoot
+    ? new FileTasteRepository(memoryData.tasteProjectRoot, memoryData.tastePrivateRoot, memoryData.tasteLocalRoot)
+    : undefined;
   const tasteOwner = memoryData.tasteOwnerUserId;
   const bindInvocation = ports.threads?.invocationBinding?.bind(ports.threads);
   const observatory = tasteRepository && tasteOwner && bindInvocation &&
@@ -543,7 +545,9 @@ async function activate(ports: ReturnType<typeof requireMemoryPorts>) {
   const preparePeopleFeedback = peopleProposals && peopleOwnerId &&
     peopleProposals.createFeedbackContext(peopleOwnerId);
   const readEntityProposals = entityProposals && createWorkerEntityProposalRead(storage.db);
-  const taste = memoryData.tasteProjectRoot && createTasteDispatch(storage.db, memoryData.tasteProjectRoot, memorySource, memoryData.tastePrivateRoot);
+  const taste = hasTasteRoot
+    ? createTasteDispatch(storage.db, memoryData.tasteProjectRoot, memorySource, memoryData.tastePrivateRoot, memoryData.tasteLocalRoot)
+    : undefined;
   if (startupOwner) {
     openingProfile.refresh(startupOwner);
     await openingProfile.primeMembers();
@@ -645,6 +649,7 @@ async function activate(ports: ReturnType<typeof requireMemoryPorts>) {
     {
       ...memoryData.projectIndex,
       librarySourceRoots,
+      localTasteRoot: memoryData.tasteLocalRoot,
       listExcludedThreadIds: projectThreadSource?.excludedThreadIds,
     },
     queueProjectVectors,
@@ -698,15 +703,18 @@ async function activate(ports: ReturnType<typeof requireMemoryPorts>) {
     (paths, assertCurrent) => documents.update(paths, assertCurrent),
     storage.runWrite,
   );
-  const tasteWriter = memoryData.tasteProjectRoot && createTasteWriteDispatch(
-    storage, memoryData.tasteProjectRoot, memorySource, {
-      publisherName: memoryData.tastePublisherName,
-      privateRoot: memoryData.tastePrivateRoot,
-      onPublished: documents ? () => {
-        void documents.rebuild().catch((error) => console.warn('[memory] Taste projection refresh failed', error));
-      } : undefined,
-    },
-  );
+  const tasteWriter = hasTasteRoot
+    ? createTasteWriteDispatch(
+        storage, memoryData.tasteProjectRoot, memorySource, {
+          publisherName: memoryData.tastePublisherName,
+          privateRoot: memoryData.tastePrivateRoot,
+          localPublicRoot: memoryData.tasteLocalRoot,
+          onPublished: documents ? () => {
+            void documents.rebuild().catch((error) => console.warn('[memory] Taste projection refresh failed', error));
+          } : undefined,
+        },
+      )
+    : undefined;
   try {
     if (tasteWriter && memoryData.tasteOwnerUserId) await tasteWriter.importCandidates(memoryData.tasteOwnerUserId);
   } catch (error) {
@@ -726,8 +734,8 @@ async function activate(ports: ReturnType<typeof requireMemoryPorts>) {
   const tasteProposals = ports.dataPath && ports.messaging && await openWorkerTasteProposals(ports, {
     write: tasteWriter ? tasteWriter.writeProposal : undefined,
     getIndexProjection: documents ? () => documents.getPublishedStatus() : undefined,
-    reader: memoryData.tasteProjectRoot && memoryData.tasteOwnerUserId
-      ? new TasteMemoryReader(new FileTasteRepository(memoryData.tasteProjectRoot, memoryData.tastePrivateRoot), memoryData.tasteOwnerUserId, {
+    reader: tasteRepository && memoryData.tasteOwnerUserId
+      ? new TasteMemoryReader(tasteRepository, memoryData.tasteOwnerUserId, {
         lifecycle: new TasteMemoryLifecycleStore(storage.db),
       })
       : undefined,
