@@ -65,8 +65,8 @@ final class PhoneHomeParityUITests: XCTestCase {
         homeAction.tap()
         app.buttons["Remove from Home"].tap()
         let undo = app.buttons["homeRemovalUndo"]
-        scroll(app, to: undo)
         XCTAssertTrue(undo.waitForExistence(timeout: 6))
+        XCTAssertTrue(undo.isHittable, "Undo stays visible when the removed row was below the fold")
         XCTAssertTrue(waitForDisappearance(row))
         undo.tap()
         scroll(app, to: homeAction)

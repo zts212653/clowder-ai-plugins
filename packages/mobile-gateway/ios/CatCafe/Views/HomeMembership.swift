@@ -129,7 +129,7 @@ struct HomeRemovalNotice: View {
         .background(Palette.surface2)
         .task(id: removal.token) {
             do {
-                try await Task.sleep(for: .seconds(8))
+                try await Task.sleep(for: .seconds(5))
                 if controls.removal == removal, !controls.editingMembership { controls.removal = nil }
             } catch { return }
         }

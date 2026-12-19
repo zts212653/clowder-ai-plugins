@@ -131,6 +131,11 @@ struct HomeView: View {
         .scrollPosition($scrollPosition)
         .sensoryFeedback(.impact(weight: .light), trigger: pull > Self.pullToSky) { _, past in past }
         .safeAreaInset(edge: .top, spacing: 0) { OfflineBar() }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let removal = lineControls.removal {
+                HomeRemovalNotice(controls: lineControls, removal: removal)
+            }
+        }
         .animation(.easeOut(duration: 0.2), value: app.connection)
         .accessibilityAction(named: "打开星图") { openSky() }
         .navigationTitle("Cat Café")
@@ -167,10 +172,6 @@ struct HomeView: View {
             )
             .padding(.horizontal, 16)
             .padding(.bottom, 4)
-        }
-
-        if let removal = lineControls.removal {
-            HomeRemovalNotice(controls: lineControls, removal: removal)
         }
 
         if home.starsAsOf == nil && home.stars.isEmpty {
