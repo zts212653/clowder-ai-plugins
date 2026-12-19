@@ -15,6 +15,8 @@ export interface WeixinHostInboundMessage {
   readonly externalSenderId: string;
   readonly providerMessageId: string;
   readonly text: string;
+  /** Provider-marked group messages are never eligible as reminder targets. */
+  readonly externalGroupId?: string;
   readonly attachments?: readonly Readonly<{
     type: 'image' | 'file' | 'audio';
     platformKey: string;
@@ -56,6 +58,8 @@ export interface WeixinConnectorRuntimeOptions<Adapter extends WeixinRuntimeAdap
   readonly state: WeixinSessionStateStore;
   readonly host: WeixinRuntimeHost;
   readonly logger: ConnectorLogger;
+  /** A provider rejection means the logged-in chat is no longer reachable. */
+  readonly onSessionExpired?: (token: string) => void;
   readonly createAdapter?: (
     botToken: string,
     logger: ConnectorLogger,
@@ -75,6 +79,7 @@ function hostMessage(message: WeixinInboundMessage): WeixinHostInboundMessage {
     externalSenderId: message.senderId,
     providerMessageId: message.messageId,
     text: message.text,
+    ...(message.groupId === undefined ? {} : { externalGroupId: message.groupId }),
     ...(attachments === undefined ? {} : { attachments }),
   };
 }
@@ -95,6 +100,15 @@ export function createWeixinConnectorRuntime<Adapter extends WeixinRuntimeAdapte
   let outbound: Adapter | undefined = initialToken.length > 0
     ? createAdapter(initialToken, options.logger, options.state, runtimeOptions)
     : undefined;
+  const bindExpiry = (adapter: Adapter, token: string) => {
+    const candidate = adapter as unknown as { setOnSessionExpired?: (callback: () => void) => void };
+    if (typeof candidate.setOnSessionExpired === 'function') {
+      candidate.setOnSessionExpired(() => {
+        if (outbound === adapter) options.onSessionExpired?.(token);
+      });
+    }
+  };
+  if (outbound) bindExpiry(outbound, initialToken);
   let state: 'idle' | 'starting' | 'running' | 'stopped' = 'idle';
   // Armed = start() ran and stop() has not. Unlike startPromise, disconnect()
   // never clears it: a reconnect after an owner disconnect must still begin
@@ -170,6 +184,7 @@ export function createWeixinConnectorRuntime<Adapter extends WeixinRuntimeAdapte
       } else {
         outbound.setBotToken(token);
       }
+      bindExpiry(outbound, token);
       if (!armed || state === 'running') return Promise.resolve();
       generation += 1;
       return beginPolling();

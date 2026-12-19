@@ -89,7 +89,7 @@ function hostShape(values: Record<string, unknown>, secrets: Record<string, stri
     storage: fixtureStorage({
       get: async () => undefined, list: async () => ({}),
       set: async () => ({ revision: 1 }),
-      compareAndSet: async () => ({ applied: false }), delete: async () => ({ deleted: false }),
+      delete: async () => ({ deleted: false }),
     } as never, [{ key: 'chat-1', threadId: 'thread-1', createdAt: 1 }]),
     tasks: {} as never,
     streams:{read:async function*(){}},

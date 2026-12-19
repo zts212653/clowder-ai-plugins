@@ -5,7 +5,7 @@ import { createWeixinSettings, type SettingsEntrypoint } from './settings.js';
 import {createConnectorCommandBridge} from '@clowder-ai/plugin-sdk';
 import {
   definePlugin,
-  defineDeliveryAction,
+  defineDeliveryAction as defineSdkDeliveryAction,
   requireConnectorOutboundDelivery,
   type ConnectorOutboundDelivery,
   type FeatureContext,
@@ -25,6 +25,11 @@ import { createInboundMediaSource, releaseInboundMedia, retainInboundMedia } fro
 import { renderAllRichBlocksPlaintext } from './rich-block-plaintext.js';
 import { createReplySenderMap } from './reply-sender-map.js';
 import { connectorCommandFacts } from './command-ingress.js';
+import {
+  consumeNotificationPairingForHost,
+  markNotificationLoginInvalidForHost,
+  type NotificationActionHost,
+} from './notification-actions.js';
 
 type RuntimeFactory = (
   options: WeixinConnectorRuntimeOptions<WeixinAdapter>,
@@ -32,6 +37,24 @@ type RuntimeFactory = (
 
 const CONNECTOR_ID = 'weixin';
 const IDENTITY_ID = 'weixin-bot';
+
+/**
+ * The installed connector uses plugin-sdk 0.3.0, whose PluginDeliveryInput
+ * predates the Host's `reason` field on message subscriptions. Strip that
+ * Host-side routing field before the SDK validates the delivery. The
+ * connector does not branch on it; remove this bridge when the connector's
+ * SDK/contract dependencies are upgraded to the Host-compatible contract.
+ */
+function defineDeliveryAction(handler: Parameters<typeof defineSdkDeliveryAction>[0]) {
+  const sdkAction = defineSdkDeliveryAction(handler);
+  return async (input: unknown) => {
+    if (object(input) && 'reason' in input) {
+      const { reason: _reason, ...legacy } = input;
+      return sdkAction(legacy);
+    }
+    return sdkAction(input);
+  };
+}
 
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -98,6 +121,13 @@ async function createMessageBridge(context: FeatureContext, reply: Parameters<ty
   });
   return {
     async deliver(message: WeixinHostInboundMessage): Promise<void> {
+      const notificationHost = context as unknown as NotificationActionHost;
+      const pairing = await consumeNotificationPairingForHost(notificationHost, {
+        chatId: message.externalConversationId,
+        text: message.text,
+        ...(message.externalGroupId ? { groupId: message.externalGroupId } : {}),
+      });
+      if (pairing.consumed) return;
       await routeCommand(connectorCommandFacts(message), async () => {
         const thread = await threadMappings(context).ensureByKey(message.externalConversationId, { title: `WeChat ${message.externalConversationId}`.slice(0, 200) });
         await subscribe(thread.id);
@@ -261,6 +291,13 @@ export function createWeixinPluginModule(createRuntime: RuntimeFactory = createW
           },
           state: sessionStatePort(context),
           host: { deliver: bridge.deliver },
+          onSessionExpired: (expiredToken) => {
+            void markNotificationLoginInvalidForHost(context as unknown as NotificationActionHost, expiredToken).catch((error) => {
+              context.log('warn', 'Weixin reminder login-invalid state could not be recorded', {
+                errorName: error instanceof Error ? error.name : 'unknown',
+              });
+            });
+          },
           logger: {debug: (...args: unknown[]) => context.log('debug', String(args[0]), {args}),info: (...args: unknown[]) => context.log('info', String(args[0]), {args}),warn: (...args: unknown[]) => context.log('warn', String(args[0]), {args}),error: (...args: unknown[]) => context.log('error', String(args[0]), {args})},
         });
         await runtime.start();

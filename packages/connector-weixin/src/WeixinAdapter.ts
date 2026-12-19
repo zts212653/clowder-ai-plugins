@@ -41,6 +41,7 @@ const QRCODE_TIMEOUT_MS = 5 * 60 * 1000;
 const ILINK_TRANSIENT_ERRCODE = -2;
 const SENDMESSAGE_MAX_ATTEMPTS = 2;
 const SENDMESSAGE_RETRY_DELAY_MS = 250;
+const TARGETED_SEND_TIMEOUT_MS = 20_000;
 const CONTENT_DEDUP_TTL_MS = 5 * 60 * 1000;
 const CONTENT_DEDUP_MAX_ENTRIES = 10_000;
 
@@ -103,6 +104,8 @@ export interface WeixinInboundMessage {
   contextToken: string;
   createdAtMs?: number;
   attachments?: WeixinAttachment[];
+  /** Present only when the provider marked this message as a group message. */
+  groupId?: string;
 }
 
 export interface WeixinSessionState {
@@ -122,6 +125,11 @@ export interface WeixinAttachment {
   mediaUrl: string;
   fileName?: string;
 }
+
+export type WeixinTargetedSendOutcome =
+  | { outcome: 'accepted' }
+  | { outcome: 'failed'; reason: string; staleSession: boolean }
+  | { outcome: 'unknown'; reason: string };
 
 /**
  * iLink getupdates response — aligned with @tencent-weixin/openclaw-weixin v1.0.2
@@ -435,6 +443,7 @@ export class WeixinAdapter {
         senderId,
         contextToken,
         createdAtMs: msg.create_time_ms,
+        ...(msg.group_id ? { groupId: msg.group_id } : {}),
       };
     }
 
@@ -449,6 +458,7 @@ export class WeixinAdapter {
         contextToken,
         createdAtMs: msg.create_time_ms,
         attachments: mediaKey ? [{ type: 'image' as const, mediaUrl: mediaKey }] : undefined,
+        ...(msg.group_id ? { groupId: msg.group_id } : {}),
       };
     }
 
@@ -464,8 +474,9 @@ export class WeixinAdapter {
         createdAtMs: msg.create_time_ms,
         attachments:
           this.runtimeOptions.captureInboundVoiceMedia && mediaKey
-            ? [{ type: 'file' as const, mediaUrl: mediaKey, fileName: `weixin-voice-${msgId}.silk` }]
-            : undefined,
+          ? [{ type: 'file' as const, mediaUrl: mediaKey, fileName: `weixin-voice-${msgId}.silk` }]
+          : undefined,
+        ...(msg.group_id ? { groupId: msg.group_id } : {}),
       };
     }
 
@@ -482,6 +493,7 @@ export class WeixinAdapter {
         attachments: mediaKey
           ? [{ type: 'file' as const, mediaUrl: mediaKey, fileName: firstItem.file_item?.file_name }]
           : undefined,
+        ...(msg.group_id ? { groupId: msg.group_id } : {}),
       };
     }
 
@@ -546,6 +558,7 @@ export class WeixinAdapter {
     const poll = async (): Promise<void> => {
       while (this.polling) {
         try {
+          const pollingToken = this.botToken;
           this.pollAbortController = new AbortController();
           const body: Record<string, unknown> = {
             get_updates_buf: this.getUpdatesBuf || '',
@@ -567,6 +580,7 @@ export class WeixinAdapter {
           }
 
           const raw = (await res.json()) as ILinkUpdate;
+          if (!this.polling || pollingToken !== this.botToken) continue;
           const { messages, newCursor, sessionExpired } = this.parseUpdates(raw);
 
           if (messages.length > 0) {
@@ -584,10 +598,16 @@ export class WeixinAdapter {
           let hasHandlerError = false;
 
           for (const msg of messages) {
+            if (!this.polling || pollingToken !== this.botToken) break;
             const tokenHash = msg.contextToken.slice(-8);
-            this.contextTokens.set(msg.chatId, msg.contextToken);
-            this.persistSessionState();
-            this.log.info({ chatId: msg.chatId, tokenHash }, '[WeixinAdapter] Inbound token cached');
+            // Provider-marked group messages must never replace a private
+            // chat's context token. Reminder targets are private-only and the
+            // two conversations can share the same sender identifier.
+            if (!msg.groupId) {
+              this.contextTokens.set(msg.chatId, msg.contextToken);
+              this.persistSessionState();
+              this.log.info({ chatId: msg.chatId, tokenHash }, '[WeixinAdapter] Inbound token cached');
+            }
 
             const contentDedupFingerprint = this.buildContentDedupFingerprint(msg);
             if (contentDedupFingerprint && this.hasRecentContentDedupFingerprint(contentDedupFingerprint)) {
@@ -1124,13 +1144,112 @@ export class WeixinAdapter {
     await this.postSendMessageWithRetry('sendmessage', chatId, body);
   }
 
+  /**
+   * Send one reminder to a chat already observed by this adapter. Unlike the
+   * legacy reply path, the result keeps a provider rejection, an accepted
+   * request and an ambiguous transport failure distinct. Callers must have
+   * rechecked their target registry and current authorization generation.
+   */
+  async sendTargetedOnce(
+    chatId: string,
+    text: string,
+    clientId: string,
+    timeoutMs = TARGETED_SEND_TIMEOUT_MS,
+  ): Promise<WeixinTargetedSendOutcome> {
+    if (!this.hasBotToken()) {
+      return { outcome: 'failed', reason: 'not_logged_in', staleSession: false };
+    }
+    const contextToken = this.contextTokens.get(chatId);
+    if (!contextToken) {
+      return { outcome: 'failed', reason: 'no_context_token', staleSession: false };
+    }
+    const body = {
+      msg: {
+        from_user_id: '',
+        to_user_id: chatId,
+        client_id: clientId,
+        message_type: 2,
+        context_token: contextToken,
+        message_state: MessageState.FINISH,
+        item_list: [{ type: MessageItemType.TEXT, text_item: { text } }],
+      },
+      base_info: { channel_version: '1.0.0' },
+    };
+    let response: { data: unknown };
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const timedOut = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new Error('sendmessage timed out'));
+        }, Math.max(1, timeoutMs));
+        timer.unref?.();
+      });
+      response = await Promise.race([
+        this.postSendMessageOnce('sendmessage', chatId, body, controller.signal),
+        timedOut,
+      ]);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      const explicitClientError = /^sendmessage HTTP 4\d\d:/.test(message);
+      if (explicitClientError) {
+        return { outcome: 'failed', reason: 'provider_rejected_request', staleSession: false };
+      }
+      return { outcome: 'unknown', reason: 'transport_or_unreadable_response' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    const data = response?.data;
+    if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+      return { outcome: 'unknown', reason: 'unreadable_response' };
+    }
+    const result = data as ILinkSendResponse;
+    const rawCode = result.errcode !== undefined ? result.errcode : result.ret;
+    if (rawCode === undefined) {
+      const keys = Object.keys(result);
+      // The live iLink gateway returns HTTP 200 `{}` for an accepted send on
+      // some accounts (observed alongside a user-confirmed delivered reminder).
+      // Accept only that exact empty envelope or a response carrying the
+      // protocol's server message id; leave arbitrary shapes as unknown.
+      if (keys.length === 0 || (result as { message_id?: unknown }).message_id != null) {
+        return { outcome: 'accepted' };
+      }
+      return {
+        outcome: 'unknown',
+        reason: `unrecognized_response_keys:${keys.slice(0, 6).join(',') || 'none'}`,
+      };
+    }
+    if (typeof rawCode !== 'number' || !Number.isFinite(rawCode)) {
+      return { outcome: 'unknown', reason: `unreadable_response_code:${typeof rawCode}` };
+    }
+    const code = rawCode;
+    if (code === 0) return { outcome: 'accepted' };
+    const message = typeof result.errmsg === 'string' ? result.errmsg : '';
+    const staleSession =
+      code === ERRCODE_SESSION_EXPIRED ||
+      (code === ILINK_TRANSIENT_ERRCODE && /unknown error/i.test(message));
+    if (staleSession) {
+      this.polling = false;
+      this.sessionExpiredCallback?.();
+    }
+    return {
+      outcome: 'failed',
+      reason: staleSession ? 'session_expired' : `provider_error_${code}`,
+      staleSession,
+    };
+  }
+
   private async postSendMessageWithRetry(
     operation: 'sendmessage' | 'sendMedia',
     chatId: string,
     body: Record<string, unknown>,
   ): Promise<void> {
+    const sendingToken = this.botToken;
     for (let attempt = 1; attempt <= SENDMESSAGE_MAX_ATTEMPTS; attempt++) {
+      if (sendingToken !== this.botToken) throw new Error('Weixin login changed');
       const { data, rawText } = await this.postSendMessageOnce(operation, chatId, body);
+      if (sendingToken !== this.botToken) throw new Error('Weixin login changed');
       const errorCode = data.errcode !== undefined ? data.errcode : data.ret;
 
       this.log.debug({ chatId, rawText }, `[WeixinAdapter] ${operation} raw response`);
@@ -1167,11 +1286,13 @@ export class WeixinAdapter {
     operation: 'sendmessage' | 'sendMedia',
     chatId: string,
     body: Record<string, unknown>,
+    signal?: AbortSignal,
   ): Promise<{ data: ILinkSendResponse; rawText: string }> {
     const res = await this.fetchFn(`${ILINK_BASE_URL}/ilink/bot/sendmessage`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify(body),
+      ...(signal ? { signal } : {}),
     });
 
     if (!res.ok) {

@@ -19,6 +19,18 @@ checkpoint state. Ordinary message text, including `@`, cannot mint a binding or
 
 ## Lifecycle and recovery
 
+### Targeted reminders for UU Remote
+
+Version `0.1.0-alpha.10` exposes a `weixin_reminder` capability through the Host's existing owner-local plugin operation route. It is managed by the UU Remote guide; its actions are declared as `row` and are not standalone settings buttons.
+
+- **Pair, test, then confirm.** A logged-in connector can issue a 6-digit pairing code that expires in 5 minutes and allows at most 5 attempts. Only a direct message containing `绑定 <code>` selects that chat. The connector consumes that short-lived command before the inbound business queue, so it creates no conversation and wakes no cat. Group messages are never eligible.
+- **Opaque references only.** Raw WeChat identifiers, context tokens and the login token stay in the connector. UU receives a random target reference, a masked short ID and the current authorization generation. Every test and send rechecks the exact target. There is no title-based inference, newest-chat fallback or broadcast.
+- **Verification codes and expiring tests.** A new test supersedes older tests; test records live for 10 minutes. Results distinguish accepted, explicitly failed and unknown. Automatic sending is enabled only after the user explicitly confirms receipt. Failed or superseded tests cannot be confirmed; an unknown attempt requires the user to check the actual message before confirming. Confirming a new recipient revokes the old one and advances the authorization generation, so the connector accepts only one current reminder recipient. Automatic sends accept only that current recipient and require a unique request ID; retries of the same ID do not send twice.
+- **Receipt validation.** Only an explicit numeric `ret` / `errcode = 0`, a protocol `message_id` success receipt, or the exact empty object `{}` returned by the live gateway for a delivered reminder is accepted. `null`, arrays, non-empty unrecognized objects, non-numeric status codes and timeouts stay `unknown`. An `unknown` attempt settles terminally and can still be confirmed after the user checks the message; retrying the same request ID never resends.
+- **Fail closed.** A new login token or a new confirmed recipient rotates the authorization generation and revokes old confirmations. Requests from an old generation, old targets, expired targets and a missing login all reject delivery. Pairing and confirmation state remain in this plugin's storage namespace. Disconnecting WeChat clears reminder authorization.
+
+UU calls these owner-local actions through the existing Host route. They add no network listener or external access token. Ordinary users should use the UU Remote guide; writing a target reference directly cannot skip test confirmation.
+
 The iLink polling cursor and context tokens use the existing Host-owned state surface. They must not be stored
 in package-local files or ambient Redis. Rollback drains polling before the preserved Core adapter starts.
 

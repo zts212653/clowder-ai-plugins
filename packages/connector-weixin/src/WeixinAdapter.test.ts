@@ -90,3 +90,133 @@ test('stopping polling rejects queued replies before they can flush after dispos
 
   await assert.rejects(pendingReply, /polling stopped/u);
 });
+
+function jsonResponse(value: unknown): Response {
+  return new Response(JSON.stringify(value), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+function waitForAbort(init?: RequestInit): Promise<Response> {
+  return new Promise<Response>((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+  });
+}
+
+test('a group message from the same sender cannot replace the private reminder context', async () => {
+  const received: Array<{ chatId: string; groupId?: string; contextToken: string }> = [];
+  const sends: Array<Record<string, unknown>> = [];
+  let polls = 0;
+  let bothReceived!: () => void;
+  const ready = new Promise<void>((resolve) => { bothReceived = resolve; });
+  const subject = new WeixinAdapter('test-token', logger);
+  subject._injectFetch(async (input, init) => {
+    const url = String(input);
+    if (url.endsWith('/getupdates')) {
+      polls += 1;
+      if (polls === 1) {
+        return jsonResponse({
+          ret: 0,
+          get_updates_buf: 'c1',
+          msgs: [{
+            message_id: 11,
+            from_user_id: 'chat-a',
+            context_token: 'ctx-private',
+            item_list: [{ type: 1, text_item: { text: 'hello' } }],
+          }],
+        });
+      }
+      if (polls === 2) {
+        return jsonResponse({
+          ret: 0,
+          get_updates_buf: 'c2',
+          msgs: [{
+            message_id: 12,
+            from_user_id: 'chat-a',
+            group_id: 'room-1',
+            context_token: 'ctx-group',
+            item_list: [{ type: 1, text_item: { text: 'group hello' } }],
+          }],
+        });
+      }
+      return waitForAbort(init);
+    }
+    if (url.endsWith('/sendmessage')) {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { msg?: Record<string, unknown> };
+      if (body.msg) sends.push(body.msg);
+      return jsonResponse({ ret: 0, message_id: 13 });
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  });
+  subject.startPolling(async (msg) => {
+    received.push({ chatId: msg.chatId, ...(msg.groupId ? { groupId: msg.groupId } : {}), contextToken: msg.contextToken });
+    if (received.length === 2) bothReceived();
+  });
+  await ready;
+  await subject.stopPolling();
+
+  assert.equal(received.length, 2);
+  const outcome = await subject.sendTargetedOnce('chat-a', 'reminder', 'client-1');
+  assert.equal(outcome.outcome, 'accepted');
+  assert.equal(sends.length, 1);
+  assert.equal(sends[0]?.to_user_id, 'chat-a');
+  assert.equal(sends[0]?.context_token, 'ctx-private');
+});
+
+test('without a private context token, a group conversation cannot authorize a targeted reminder', async () => {
+  let polls = 0;
+  let received!: () => void;
+  const ready = new Promise<void>((resolve) => { received = resolve; });
+  let sendCalls = 0;
+  const subject = new WeixinAdapter('test-token', logger);
+  subject._injectFetch(async (input, init) => {
+    const url = String(input);
+    if (url.endsWith('/getupdates')) {
+      polls += 1;
+      if (polls === 1) {
+        return jsonResponse({
+          ret: 0,
+          get_updates_buf: 'c1',
+          msgs: [{
+            message_id: 21,
+            from_user_id: 'chat-a',
+            group_id: 'room-1',
+            context_token: 'ctx-group',
+            item_list: [{ type: 1, text_item: { text: 'group only' } }],
+          }],
+        });
+      }
+      return waitForAbort(init);
+    }
+    if (url.endsWith('/sendmessage')) {
+      sendCalls += 1;
+      return jsonResponse({ ret: 0 });
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  });
+  subject.startPolling(async () => received());
+  await ready;
+  await subject.stopPolling();
+
+  const outcome = await subject.sendTargetedOnce('chat-a', 'reminder', 'client-2');
+  assert.equal(outcome.outcome, 'failed');
+  assert.equal(outcome.reason, 'no_context_token');
+  assert.equal(sendCalls, 0);
+});
+
+test('a stalled targeted send times out as unknown instead of hanging', async () => {
+  const subject = new WeixinAdapter('test-token', logger);
+  subject._injectContextToken('chat-a', 'ctx-private');
+  let signal: AbortSignal | undefined;
+  subject._injectFetch(async (_input, init) => {
+    signal = init?.signal ?? undefined;
+    return new Promise<Response>(() => {});
+  });
+  const started = Date.now();
+  const outcome = await subject.sendTargetedOnce('chat-a', 'reminder', 'client-3', 20);
+  assert.equal(outcome.outcome, 'unknown');
+  assert.equal(outcome.reason, 'transport_or_unreadable_response');
+  assert.equal(signal?.aborted, true);
+  assert.ok(Date.now() - started < 1000, 'timeout returns promptly');
+});

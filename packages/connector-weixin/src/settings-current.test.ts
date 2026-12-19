@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {createWeixinSettings} from './settings.js';import {WeixinAdapter} from './WeixinAdapter.js';
 test('QR polling resumes from plugin storage after settings reload without Host lastResult',async()=>{
- const values=new Map<string,unknown>();const host={storage:{get:async(key:string)=>values.has(key)?{revision:1,value:values.get(key)}:undefined,set:async(key:string,value:unknown)=>{values.set(key,value);return {revision:1};}},config:{get:async()=>undefined},secrets:{get:async()=>undefined},log(){}} as never;
+ const values=new Map<string,{revision:number;value:unknown}>();let revision=0;const host={storage:{get:async(key:string)=>values.get(key),set:async(key:string,value:unknown)=>{revision+=1;values.set(key,{revision,value});return {revision};},compareAndSet:async(key:string,expected:number|null,value:unknown)=>{const current=values.get(key)?.revision??null;if(current!==expected)return {applied:false,...(current===null?{}:{revision:current})};revision+=1;values.set(key,{revision,value});return {applied:true,revision};}},config:{get:async()=>undefined},secrets:{get:async()=>undefined},log(){}} as never;
  const fetch=WeixinAdapter.fetchQrCode,poll=WeixinAdapter.pollQrCodeStatus;const seen:string[]=[];
  WeixinAdapter.fetchQrCode=async()=>({qrUrl:'https://weixin.example/qr',qrPayload:'private-challenge'}) as never;
  WeixinAdapter.pollQrCodeStatus=async value=>{seen.push(value);return {status:'confirmed',botToken:'credential'} as never;};
