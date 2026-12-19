@@ -11,7 +11,6 @@ struct TodoMentionRowView: View {
     let onOpenThread: (String, String?) -> Void
 
     @FocusState private var replyFocused: Bool
-    @State private var sendingReply = false
 
     private var todo: TodoStore { app.todo }
 
@@ -97,7 +96,10 @@ struct TodoMentionRowView: View {
                 )
 
                 // Quick inline reply directly into the mention's conversation (draft & editing retained in TodoStore).
-                if let threadId = item.threadId, !threadId.isEmpty {
+                if let threadId = item.threadId,
+                   !threadId.isEmpty,
+                   !todo.decidedItemIds.contains(item.id),
+                   receipt?.isUnconfirmed != true {
                     let replyText = todo.mentionDrafts[item.id] ?? ""
                     let replyBinding = Binding<String>(
                         get: { todo.mentionDrafts[item.id] ?? "" },
@@ -129,15 +131,18 @@ struct TodoMentionRowView: View {
                         let trimmed = replyText.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !trimmed.isEmpty {
                             Button {
-                                sendingReply = true
-                                let store = app.store(for: threadId)
-                                if store.send(trimmed) {
-                                    replyFocused = false
-                                    todo.markReplied(item.id)
+                                Task {
+                                    let ok = await todo.sendMentionReply(
+                                        for: item,
+                                        conversationStore: app.store(for: threadId),
+                                        client: app.client
+                                    )
+                                    if ok {
+                                        replyFocused = false
+                                    }
                                 }
-                                sendingReply = false
                             } label: {
-                                Text(sendingReply ? todo.t("mailboxV2Copy.sending") : todo.t("mailboxV2Copy.reply"))
+                                Text(busy ? todo.t("mailboxV2Copy.sending") : todo.t("mailboxV2Copy.reply"))
                                     .font(.system(size: 13, weight: .semibold))
                                     .foregroundStyle(Color.white)
                                     .padding(.horizontal, 12)
@@ -145,7 +150,7 @@ struct TodoMentionRowView: View {
                                     .background(Palette.primary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
                             .buttonStyle(.plain)
-                            .disabled(sendingReply)
+                            .disabled(busy)
                             .accessibilityIdentifier("todoMentionReplySend-\(item.id)")
                         }
                     }
@@ -157,6 +162,7 @@ struct TodoMentionRowView: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Palette.warningText)
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("todoMentionNotice-\(item.id)")
             }
 
             if let receipt {
@@ -164,6 +170,7 @@ struct TodoMentionRowView: View {
                     Text(receipt.text)
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(receipt.isError ? Palette.criticalText : Palette.successText)
+                        .accessibilityIdentifier("todoMentionReceipt-\(item.id)")
                     if receipt.isUnconfirmed {
                         Spacer(minLength: 4)
                         Button {

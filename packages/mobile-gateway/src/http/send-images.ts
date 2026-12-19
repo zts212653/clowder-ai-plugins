@@ -192,6 +192,8 @@ export async function messageForm(
     threadId: string;
     idempotencyKey: string;
     confirmedTargetCats: readonly string[] | null;
+    mentions?: readonly string[] | null;
+    replyTo?: string | null;
     contextAttachments?: readonly Record<string, unknown>[] | null;
   },
   images: readonly SendImage[],
@@ -201,10 +203,14 @@ export async function messageForm(
   form.append('content', fields.content);
   form.append('threadId', fields.threadId);
   form.append('idempotencyKey', fields.idempotencyKey);
+  if (fields.replyTo) {
+    form.append('replyTo', fields.replyTo);
+  }
   if (fields.contextAttachments?.length) {
     form.append('contextAttachments', JSON.stringify(fields.contextAttachments));
   }
   for (const catId of fields.confirmedTargetCats ?? []) form.append('confirmedTargetCats', catId);
+  for (const catId of fields.mentions ?? []) form.append('mentions', catId);
   images.forEach((image, i) => form.append('images', new Blob([image.data], { type: image.type }), `photo-${i + 1}.${KINDS[image.type].ext}`));
   files.forEach((file) => form.append('files', new Blob([file.data], { type: file.type }), file.name));
   const encoded = new Response(form);

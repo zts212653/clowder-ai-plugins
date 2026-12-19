@@ -3038,6 +3038,23 @@ class Handler(BaseHTTPRequestHandler):
         if re.search(r"@[\w-]*-retired\b", text):
             return self.error(409, "target_unavailable", "那只猫现在叫不到")
         expect = body.get("expectTo")
+        mentions = body.get("mentions")
+        reply_to = body.get("replyTo")
+        if expect is not None and mentions is not None:
+            return self.error(400, "bad_request", "expectTo and mentions cannot be used together")
+        if reply_to is not None:
+            if not isinstance(reply_to, str) or not reply_to.strip() or len(reply_to.strip()) > 100:
+                return self.error(400, "bad_request", "replyTo must be a non-empty message id of at most 100 characters")
+        if mentions is not None:
+            if (
+                not isinstance(mentions, list)
+                or not 1 <= len(mentions) <= 50
+                or not all(isinstance(c, str) and c.strip() and len(c) <= 200 for c in mentions)
+                or len(set(mentions)) != len(mentions)
+            ):
+                return self.error(400, "bad_request", "mentions must be 1 to 50 distinct cat ids")
+            if any(c.endswith("-retired") for c in mentions):
+                return self.error(409, "target_unavailable", "那只猫现在叫不到")
         retry = body.get("retry") is True
         if not retry and STATE.cancel_next:
             STATE.cancel_ids[client_id] = STATE.cancel_next

@@ -132,4 +132,59 @@ final class GatewayClientTodoTests: XCTestCase {
         XCTAssertEqual(capturedRestorePath, "/v1/todo/history/mentions/restore")
         XCTAssertEqual(restored["status"]?.stringValue, "restored")
     }
+
+    func testSendEncodesReplyToAndMentionsAndOmitsWhenNil() async throws {
+        let client = makeClient()
+        var capturedBodies: [[String: Any]] = []
+        TodoStubProtocol.handler = { req in
+            XCTAssertEqual(req.httpMethod, "POST")
+            XCTAssertEqual(req.url?.path, "/v1/conversations/thread_demo/messages")
+            let data: Data
+            if let direct = req.httpBody {
+                data = direct
+            } else if let stream = req.httpBodyStream {
+                stream.open()
+                defer { stream.close() }
+                var buf = [UInt8](repeating: 0, count: 4096)
+                var out = Data()
+                while true {
+                    let n = stream.read(&buf, maxLength: buf.count)
+                    if n <= 0 { break }
+                    out.append(contentsOf: buf.prefix(n))
+                }
+                data = out
+            } else {
+                data = Data()
+            }
+            let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            capturedBodies.append(obj)
+            let cid = (obj["clientId"] as? String) ?? "00000000-0000-4000-8000-000000000001"
+            let resp = "{\"clientId\":\"\(cid)\",\"messageId\":\"msg_ack\",\"status\":\"accepted\"}"
+            return (202, ["Content-Type": "application/json"], Data(resp.utf8))
+        }
+
+        let cid1 = "11111111-1111-4111-8111-111111111111"
+        _ = try await client.send(
+            "thread_demo",
+            clientId: cid1,
+            text: "收到，继续",
+            replyTo: "m20",
+            mentions: ["codex61-sol"]
+        )
+        XCTAssertEqual(capturedBodies.count, 1)
+        XCTAssertEqual(capturedBodies[0]["replyTo"] as? String, "m20")
+        XCTAssertEqual(capturedBodies[0]["mentions"] as? [String], ["codex61-sol"])
+        XCTAssertNil(capturedBodies[0]["expectTo"])
+
+        let cid2 = "22222222-2222-4222-8222-222222222222"
+        _ = try await client.send(
+            "thread_demo",
+            clientId: cid2,
+            text: "@opus55 帮我看下",
+            replyTo: "m20"
+        )
+        XCTAssertEqual(capturedBodies.count, 2)
+        XCTAssertEqual(capturedBodies[1]["replyTo"] as? String, "m20")
+        XCTAssertNil(capturedBodies[1]["mentions"])
+    }
 }

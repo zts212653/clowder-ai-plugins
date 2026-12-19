@@ -32,8 +32,12 @@ struct PendingMessage: Codable, Hashable, Identifiable {
     var state: State
     /// The host draft revision the composer showed when this was sent (nil from the home composer).
     var draftRevision: Int?
-    /// The cats the composer said it goes to when sent; the gateway sends to exactly them or refuses.
+    /// The cats the composer showed when sent; the gateway sends to exactly them or refuses.
     var expectTo: [String]? = nil
+    /// Source message id when replying to a specific message (e.g. To-do `@you` inline reply).
+    var replyTo: String? = nil
+    /// Explicit target cats when overriding ordinary thread routing (mutually exclusive with `expectTo`).
+    var mentions: [String]? = nil
     /// Whether it has gone out to the gateway at least once; nil in outboxes from older builds (taken as yes).
     /// After that, every send of it is a retry: the gateway finishes that send and says "not sent" only when certain.
     var transmitted: Bool? = nil
@@ -79,7 +83,23 @@ enum ConversationRow: Identifiable, Hashable {
 
 @MainActor
 @Observable
-final class ConversationStore {
+final class ConversationStore: TodoMentionReplySender {
+    /// Outcome of awaiting a single message send through the outbox and gateway.
+    enum SendDeliveryOutcome: Equatable {
+        /// Gateway returned 202 (`accepted` or `delivered`) or the message is already confirmed in the timeline.
+        case admitted
+        /// Host receipt says the message was withdrawn/deleted elsewhere after admission.
+        case removed
+        /// Host receipt says the queue withdrew the message before any cat received it (not sent).
+        case canceled(String)
+        /// Gateway definitively refused admission before sending (e.g. 409 `target_unavailable` / `recipients_changed`).
+        case refused(String)
+        /// Outcome is unknown (network drop, 5xx, 409 `send_unsettled`); kept in outbox with same `clientId`.
+        case unsettled(String)
+        /// Local outbox persistence failed before touching the wire; nothing was sent.
+        case localSaveFailed(String)
+    }
+
     enum LoadState: Equatable {
         case idle, loading, loaded
         case failed(String)
@@ -122,6 +142,7 @@ final class ConversationStore {
     /// The text `routing` was answered for (`ready` / `unknown`).
     @ObservationIgnored private var routedText: String?
     @ObservationIgnored private var routingTask: Task<Void, Never>?
+    @ObservationIgnored private var inFlightDeliveries: [String: Task<SendDeliveryOutcome, Never>] = [:]
 
     enum RoutingLine: Equatable {
         /// The text changed and the host has not answered for it yet: nothing to show, nothing to send.
@@ -619,7 +640,8 @@ final class ConversationStore {
     /// in the outbox or confirmed timeline, returns true idempotently without sending a second time.
     @discardableResult
     func send(_ raw: String, images: [OutgoingImage] = [], files: [OutgoingFile] = [], quote: OutgoingQuote? = nil,
-              draftRevision: Int? = nil, expectTo: [String]? = nil, clientId explicitClientId: String? = nil) -> Bool {
+              draftRevision: Int? = nil, expectTo: [String]? = nil, replyTo: String? = nil, mentions: [String]? = nil,
+              clientId explicitClientId: String? = nil) -> Bool {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !images.isEmpty || !files.isEmpty || quote != nil else { return false }
         // Lowercase, as the gateway returns client ids.
@@ -629,7 +651,8 @@ final class ConversationStore {
             return true
         }
         let message = PendingMessage(clientId: clientId, text: text, createdAt: Date().epochMs,
-                                     state: .sending, draftRevision: draftRevision, expectTo: expectTo, transmitted: false,
+                                     state: .sending, draftRevision: draftRevision, expectTo: expectTo,
+                                     replyTo: replyTo, mentions: mentions, transmitted: false,
                                      images: images.isEmpty ? nil : images,
                                      files: files.isEmpty ? nil : files,
                                      quote: quote)
@@ -639,33 +662,135 @@ final class ConversationStore {
         }
         pending.append(message)
         version += 1
-        Task { await deliver(message.clientId) }
+        _ = startDelivery(message.clientId, returnToComposerOnRefusal: true)
         return true
+    }
+
+    /// True when `clientId` is already persisted in the outbox and marked transmitted (so retrying it settles
+    /// via host receipt with `retry: true` without re-checking fresh routing).
+    func hasTransmittedPending(clientId rawClientId: String) -> Bool {
+        let clientId = Timeline.normalizedClientId(rawClientId)
+        return pending.contains(where: { $0.clientId == clientId && $0.transmitted != false })
+    }
+
+    func sendTodoMentionReply(
+        _ text: String,
+        replyTo: String?,
+        mentions: [String]?,
+        clientId: String
+    ) async -> TodoMentionDeliveryOutcome {
+        switch await sendAndAwait(
+            text,
+            replyTo: replyTo,
+            mentions: mentions,
+            clientId: clientId,
+            returnToComposerOnRefusal: false
+        ) {
+        case .admitted: return .admitted
+        case .removed: return .removed
+        case .canceled(let reason): return .canceled(reason)
+        case .refused(let reason): return .refused(reason)
+        case .unsettled(let reason): return .unsettled(reason)
+        case .localSaveFailed(let reason): return .localSaveFailed(reason)
+        }
+    }
+
+    /// Sends through the crash-safe outbox and awaits the gateway's truthful admission outcome.
+    /// When `returnToComposerOnRefusal` is false (e.g. To-do inline reply), an explicit refusal drops the outbox
+    /// entry without touching this conversation's composer draft or toast, letting the caller keep its own draft.
+    func sendAndAwait(_ raw: String, images: [OutgoingImage] = [], files: [OutgoingFile] = [], quote: OutgoingQuote? = nil,
+                      draftRevision: Int? = nil, expectTo: [String]? = nil, replyTo: String? = nil, mentions: [String]? = nil,
+                      clientId explicitClientId: String? = nil,
+                      returnToComposerOnRefusal: Bool = false) async -> SendDeliveryOutcome {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty || !images.isEmpty || !files.isEmpty || quote != nil else {
+            return .refused("")
+        }
+        let clientId = Timeline.normalizedClientId(explicitClientId ?? UUID().uuidString.lowercased())
+        if messages.contains(where: { $0.clientId.map(Timeline.normalizedClientId) == clientId }) {
+            return .admitted
+        }
+        if let index = pending.firstIndex(where: { $0.clientId == clientId }) {
+            switch pending[index].state {
+            case .accepted:
+                return .admitted
+            case .sending:
+                if let active = inFlightDeliveries[clientId] {
+                    return await active.value
+                }
+                return .unsettled("")
+            case .failed:
+                pending[index].state = .sending
+                if pending[index].transmitted == false {
+                    pending[index].replyTo = replyTo
+                    pending[index].mentions = mentions
+                } else {
+                    persistOutbox()
+                }
+                version += 1
+                return await startDelivery(clientId, returnToComposerOnRefusal: returnToComposerOnRefusal).value
+            }
+        }
+        let message = PendingMessage(clientId: clientId, text: text, createdAt: Date().epochMs,
+                                     state: .sending, draftRevision: draftRevision, expectTo: expectTo,
+                                     replyTo: replyTo, mentions: mentions, transmitted: false,
+                                     images: images.isEmpty ? nil : images,
+                                     files: files.isEmpty ? nil : files,
+                                     quote: quote)
+        guard app != nil, copies?.add(toOutbox: pending + [message]) == true else {
+            let reason = String(localized: "手机存储写不进去，这条没发：原话还在输入框里。空出一些空间后再发")
+            if returnToComposerOnRefusal {
+                toast = reason
+            }
+            return .localSaveFailed(reason)
+        }
+        pending.append(message)
+        version += 1
+        return await startDelivery(message.clientId, returnToComposerOnRefusal: returnToComposerOnRefusal).value
     }
 
     func retry(_ clientId: String) {
         guard let index = pending.firstIndex(where: { $0.clientId == clientId }) else { return }
         pending[index].state = .sending
-        // Untransmitted messages already live in the outbox file; `deliver` atomically commits `.sending` +
+        // Untransmitted messages already live in the outbox file; `deliverOutcome` atomically commits `.sending` +
         // `transmitted = true` before putting anything on the wire, so skip an extra write that would falsely
         // warn "only on screen" when storage is full.
         if pending[index].transmitted != false {
             persistOutbox()
         }
         version += 1
-        Task { await deliver(clientId) }
+        _ = startDelivery(clientId, returnToComposerOnRefusal: true)
     }
 
-    private func deliver(_ clientId: String) async {
-        guard let message = pending.first(where: { $0.clientId == clientId }) else { return }
+    private func startDelivery(_ clientId: String, returnToComposerOnRefusal: Bool) -> Task<SendDeliveryOutcome, Never> {
+        if let active = inFlightDeliveries[clientId] {
+            return active
+        }
+        let task = Task { [weak self] () -> SendDeliveryOutcome in
+            guard let self else { return .unsettled("") }
+            let outcome = await self.deliverOutcome(clientId, returnToComposerOnRefusal: returnToComposerOnRefusal)
+            self.inFlightDeliveries.removeValue(forKey: clientId)
+            return outcome
+        }
+        inFlightDeliveries[clientId] = task
+        return task
+    }
+
+    private func deliverOutcome(_ clientId: String, returnToComposerOnRefusal: Bool) async -> SendDeliveryOutcome {
+        guard let message = pending.first(where: { $0.clientId == clientId }) else { return .admitted }
+        let retry = message.transmitted ?? true
         guard let client else {
-            setPending(clientId, .failed("没有配对"))
-            return
+            let reason = "没有配对"
+            if !returnToComposerOnRefusal && !retry {
+                dropPending(clientId)
+                return .refused(reason)
+            }
+            setPending(clientId, .failed(reason))
+            return .unsettled(reason)
         }
         // Marked on disk before it goes, so a launch after a crash mid-send retries it as one.
         // If the phone cannot write the outbox, nothing goes to the network and the send stays unsent
         // (its original words are already in the outbox on disk, so do not trigger the screen-only warning).
-        let retry = message.transmitted ?? true
         if !retry, let index = pending.firstIndex(where: { $0.clientId == clientId }) {
             var updated = pending
             updated[index].transmitted = true
@@ -673,15 +798,18 @@ final class ConversationStore {
                 let reason = String(localized: "手机存储写不进去，这条没发出去。空出一些空间后再点重试")
                 pending[index].state = .failed(reason)
                 version += 1
-                toast = reason
-                return
+                if returnToComposerOnRefusal {
+                    toast = reason
+                }
+                return .localSaveFailed(reason)
             }
             pending = updated
         }
         do {
             let response = try await client.send(id, clientId: clientId, text: message.text, images: message.images,
                                                  files: message.files, quote: message.quote,
-                                                 draftRevision: message.draftRevision, expectTo: message.expectTo, retry: retry)
+                                                 draftRevision: message.draftRevision, expectTo: message.expectTo,
+                                                 replyTo: message.replyTo, mentions: message.mentions, retry: retry)
             // Where the host draft is now: the next save starts from it, after reading its text (a draft
             // another device changed since is left alone and reported the same way). Nil: the host
             // draft is unknown here; the next appear's conversation read brings it.
@@ -694,33 +822,68 @@ final class ConversationStore {
                 // The host had it, and it was withdrawn or deleted since (on another device): nothing to show.
                 // Whether a cat got it first the receipt does not say, so neither does the notice.
                 dropPending(clientId)
-                toast = String(localized: "这条在别处撤回或删掉了")
-                return
+                if returnToComposerOnRefusal {
+                    toast = String(localized: "这条在别处撤回或删掉了")
+                }
+                return .removed
             case .canceled:
                 // The host took it in, and its queue withdrew it before any cat got it: not sent, for good. The
                 // words go back to the owner, who may send them again (a new message).
-                giveBack(message)
-                toast = String(localized: "这条在别处取消了，猫没收到。原话放回输入框了")
-                return
+                if returnToComposerOnRefusal {
+                    giveBack(message)
+                    toast = String(localized: "这条在别处取消了，猫没收到。原话放回输入框了")
+                } else {
+                    dropPending(clientId)
+                }
+                return .canceled(String(localized: "这条在别处取消了，猫没收到"))
             case .accepted, .delivered:
                 break
             }
-            // Still waiting for the `message` event; if the stream is down, look it up after a while.
+            // Still waiting for the `message` event; if the stream is down, look it up after a while without
+            // delaying callers awaiting admission.
             if pending.contains(where: { $0.clientId == clientId }) { setPending(clientId, .accepted) }
-            try? await Task.sleep(for: .seconds(12))
-            if pending.contains(where: { $0.clientId == clientId && $0.state == .accepted }) { await refresh() }
-        } catch GatewayError.http(409, let code?, _) where code == "target_unavailable" || code == "recipients_changed" {
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(12))
+                guard let self else { return }
+                if self.pending.contains(where: { $0.clientId == clientId && $0.state == .accepted }) {
+                    await self.refresh()
+                }
+            }
+            return .admitted
+        } catch GatewayError.http(409, let code?, let serverMessage) where code == "target_unavailable" || code == "recipients_changed" {
             // Nothing was sent, for certain (the gateway says so only then): an @-ed cat cannot be reached now,
-            // or the host would now send this to other cats than the line showed. The words go back into the
-            // composer, whose line then says whom they would reach; nothing is rerouted on the owner's behalf.
-            // Sent again, they are a new message with a new clientId.
-            giveBack(message)
-            toast = code == "recipients_changed"
-                ? String(localized: "没发出去：收件的猫变了。原话放回输入框了，看一眼上面写的发给谁再发")
-                : String(localized: "没发出去：要发给的猫现在叫不到。原话放回输入框了，改一下 @ 再发")
+            // or the host would now send this to other cats than the line showed.
+            let notice = serverMessage?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if returnToComposerOnRefusal {
+                giveBack(message)
+                toast = code == "recipients_changed"
+                    ? String(localized: "没发出去：收件的猫变了。原话放回输入框了，看一眼上面写的发给谁再发")
+                    : String(localized: "没发出去：要发给的猫现在叫不到。原话放回输入框了，改一下 @ 再发")
+            } else {
+                dropPending(clientId)
+            }
+            let fallback = code == "recipients_changed"
+                ? String(localized: "收件的猫变了")
+                : String(localized: "要发给的猫现在叫不到")
+            return .refused((notice?.isEmpty == false ? notice : nil) ?? fallback)
+        } catch let error as GatewayError {
+            if !returnToComposerOnRefusal && !retry,
+               case .http(let status, let code, let serverMessage) = error,
+               status == 400 || status == 404 || status == 429
+                || (status == 409 && (code == "conversation_deleting" || code == "client_id_conflict")) {
+                dropPending(clientId)
+                let notice = serverMessage?.trimmingCharacters(in: .whitespacesAndNewlines)
+                return .refused((notice?.isEmpty == false ? notice : nil) ?? AppModel.describe(error))
+            }
+            app?.handle(error)
+            let desc = AppModel.describe(error)
+            setPending(clientId, .failed(desc))
+            return .unsettled(desc)
         } catch {
             app?.handle(error)
-            setPending(clientId, .failed(AppModel.describe(error)))
+            let desc = AppModel.describe(error)
+            setPending(clientId, .failed(desc))
+            return .unsettled(desc)
         }
     }
 

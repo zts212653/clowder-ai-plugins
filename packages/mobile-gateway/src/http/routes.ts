@@ -71,6 +71,10 @@ interface OwnerSend {
   text: string;
   /** The cats the phone's line showed when the owner sent it; null when it showed none. */
   expectTo: string[] | null;
+  /** Explicit target cats when overriding default thread routing (e.g. To-do plain reply to the asking cat); null when none. */
+  mentions: string[] | null;
+  /** Source message id this send replies to (e.g. To-do `@you` inline reply); null when none. */
+  replyTo: string | null;
   draftRevision: number | null;
   /** Pictures sent with the words (a multipart send); null when none. */
   images: SendImage[] | null;
@@ -268,6 +272,17 @@ export function createRoutes(s: RouteServices) {
     if (draftRevision !== null && !isRevision(draftRevision)) throw new HttpError(400, 'bad_request', 'draftRevision must be a non-negative integer');
     const expectTo = body.expectTo === undefined ? null : catIdList(body.expectTo);
     if (expectTo === undefined) throw new HttpError(400, 'bad_request', `expectTo must be 1 to ${MAX_TARGETS} distinct cat ids`);
+    const mentions = body.mentions === undefined || body.mentions === null ? null : catIdList(body.mentions);
+    if (mentions === undefined) throw new HttpError(400, 'bad_request', `mentions must be 1 to ${MAX_TARGETS} distinct cat ids`);
+    if (expectTo && mentions) throw new HttpError(400, 'bad_request', 'expectTo and mentions cannot be used together');
+    let replyTo: string | null = null;
+    if (body.replyTo !== undefined && body.replyTo !== null) {
+      const parsed = str(body.replyTo, 100)?.trim();
+      if (!parsed || /[\r\n\0]/.test(parsed)) {
+        throw new HttpError(400, 'bad_request', 'replyTo must be a non-empty message id of at most 100 characters');
+      }
+      replyTo = parsed;
+    }
     if (body.retry !== undefined && typeof body.retry !== 'boolean') throw new HttpError(400, 'bad_request', 'retry must be true or left out');
     const retry = body.retry === true;
     // A UUID compared case-insensitively: normalized once here, so the upstream idempotency key, the
@@ -281,7 +296,7 @@ export function createRoutes(s: RouteServices) {
     // of an answered one gets that answer again.
     if (!entry || (retry && entry.answered)) {
       await requireConversation(threadId);
-      const send: OwnerSend = { threadId, clientId, text, expectTo, draftRevision, images, files, quote };
+      const send: OwnerSend = { threadId, clientId, text, expectTo, mentions, replyTo, draftRevision, images, files, quote };
       const result = retry ? finishRetry(send) : firstSend(send);
       const fresh: SentEntry = { threadId, result, answered: false };
       entry = fresh;
@@ -341,10 +356,11 @@ export function createRoutes(s: RouteServices) {
   }
 
   /**
-   * Hands the message to the host, with `expectTo` pinned to those cats (without, the host reads the text's @s
-   * or the conversation's rule); returns the id it answered with. What that 202 means is the caller's to say.
+   * Hands the message to the host, with `expectTo` pinned as confirmed targets or `mentions` forwarded
+   * as explicit target cats (without either, the host reads the text's @s or the conversation's rule),
+   * and optional `replyTo` binding to the source message; returns the id it answered with.
    */
-  async function post({ threadId, clientId, text, expectTo, images, files, quote }: OwnerSend): Promise<string> {
+  async function post({ threadId, clientId, text, expectTo, mentions, replyTo, images, files, quote }: OwnerSend): Promise<string> {
     const contextAttachments = quote
       ? [buildQuoteContextAttachment(threadId, quote, s.store.rawMessageContent(threadId, quote.messageId))]
       : null;
@@ -356,7 +372,7 @@ export function createRoutes(s: RouteServices) {
             'POST',
             '/api/messages',
             await messageForm(
-              { content: text, threadId, idempotencyKey: clientId, confirmedTargetCats: expectTo, contextAttachments },
+              { content: text, threadId, idempotencyKey: clientId, confirmedTargetCats: expectTo, mentions, replyTo, contextAttachments },
               images ?? [],
               files ?? [],
             ),
@@ -366,6 +382,8 @@ export function createRoutes(s: RouteServices) {
             threadId,
             idempotencyKey: clientId,
             ...(expectTo ? { confirmedTargetCats: [...expectTo] } : {}),
+            ...(mentions ? { mentions: [...mentions] } : {}),
+            ...(replyTo ? { replyTo } : {}),
             ...(contextAttachments ? { contextAttachments } : {}),
           });
     } catch (error) {

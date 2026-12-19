@@ -10,6 +10,33 @@ enum TodoDraftFullTextState: Equatable {
     case failed
 }
 
+/// Truthful outcome of delivering a To-do `@you` inline reply through the conversation outbox and gateway.
+enum TodoMentionDeliveryOutcome: Equatable {
+    /// Gateway returned 202 (`accepted` or `delivered`) or the message is already confirmed in the timeline.
+    case admitted
+    /// Host receipt says the message was withdrawn/deleted elsewhere after admission.
+    case removed
+    /// Host receipt says the queue withdrew the message before any cat received it (not sent).
+    case canceled(String)
+    /// Gateway definitively refused admission before sending (e.g. 409 `target_unavailable` / `recipients_changed`).
+    case refused(String)
+    /// Outcome is unknown (network drop, 5xx, 409 `send_unsettled`); kept in outbox with same `clientId`.
+    case unsettled(String)
+    /// Local outbox persistence failed before touching the wire; nothing was sent.
+    case localSaveFailed(String)
+}
+
+@MainActor
+protocol TodoMentionReplySender: AnyObject {
+    func hasTransmittedPending(clientId rawClientId: String) -> Bool
+    func sendTodoMentionReply(
+        _ text: String,
+        replyTo: String?,
+        mentions: [String]?,
+        clientId: String
+    ) async -> TodoMentionDeliveryOutcome
+}
+
 struct TodoTransientReceipt: Equatable {
     let text: String
     let isError: Bool
@@ -115,6 +142,8 @@ final class TodoStore {
     /// Pending write attempts & observed HTTP status for read-only re-read (`rereadItem`), never re-written.
     private var pendingAttempts: [String: OwnerAttentionAttemptQuery] = [:]
     private var writeSeenByItemId: [String: DecisionWriteSeen] = [:]
+    /// Stable client idempotency key per `(item.id, trimmedText)` for inline `@you` replies (mirrors `use-mailbox-reply.ts`).
+    private var mentionReplyKeys: [String: (said: String, clientId: String)] = [:]
 
     /// On-demand full draft text reads keyed by `threadId`.
     private(set) var draftFullText: [String: TodoDraftFullTextState] = [:]
@@ -234,6 +263,7 @@ final class TodoStore {
         retainedItemsById = [:]
         pendingAttempts = [:]
         writeSeenByItemId = [:]
+        mentionReplyKeys = [:]
         draftFullText = [:]
         historyPage = nil
         historyItems = []
@@ -353,6 +383,7 @@ final class TodoStore {
     func markReplied(_ itemId: String) {
         let item = snapshot?.items.first(where: { $0.id == itemId }) ?? retainedItemsById[itemId]
         mentionDrafts.removeValue(forKey: itemId)
+        mentionReplyKeys.removeValue(forKey: itemId)
         editingItemIds.remove(itemId)
         guard let item else { return }
         decidedItemIds.insert(itemId)
@@ -363,6 +394,106 @@ final class TodoStore {
             isError: false,
             mailboxAction: "reply"
         )
+    }
+
+    /// Mirrors desktop `use-mailbox-reply.ts` + `MailboxV2MentionsGroup.tsx`:
+    /// 1. Resolves routing via host `routingPreview` when `item.catId` is set: explicit `@` in the reply goes where
+    ///    the router reads it (`mentions: nil`); a plain reply goes to `[item.catId]` instead of the thread's last recipient.
+    ///    A preview failure aborts without sending and keeps the user's draft.
+    /// 2. Sends through `ConversationStore.sendAndAwait` carrying `replyTo = item.mention?.messageId` and `mentions`,
+    ///    using a stable `clientId` per `(item.id, trimmedText)` so retries after unknown outcomes settle as one message.
+    /// 3. Marks `replied` ONLY after truthful host admission (202 `accepted`/`delivered`/`removed`), never on local outbox
+    ///    enqueue; explicit refusals (e.g. 409 `target_unavailable`) keep the mention open and its To-do draft intact.
+    @discardableResult
+    func sendMentionReply(
+        for item: OwnerAttentionItem,
+        conversationStore: any TodoMentionReplySender,
+        client: GatewayClient?
+    ) async -> Bool {
+        guard let client, let threadId = item.threadId, !threadId.isEmpty else { return false }
+        let trimmed = (mentionDrafts[item.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        guard !writingItemIds.contains(item.id),
+              !decidedItemIds.contains(item.id),
+              receiptsByItemId[item.id]?.isUnconfirmed != true
+        else { return false }
+
+        let epoch = ensurePairingScope(for: client)
+        retainedItemsById[item.id] = item
+        noticesByItemId.removeValue(forKey: item.id)
+        writingItemIds.insert(item.id)
+        defer {
+            if epoch == pairingEpoch {
+                writingItemIds.remove(item.id)
+            }
+        }
+
+        let heldKey = mentionReplyKeys[item.id]
+        let reusingTransmittedRetry = heldKey?.said == trimmed
+            && conversationStore.hasTransmittedPending(clientId: heldKey!.clientId)
+
+        let targets: [String]?
+        if reusingTransmittedRetry {
+            // Re-settling an already-transmitted outbox send uses the persisted targets on `PendingMessage`
+            // via host receipt (`retry: true`) without re-running routing preview.
+            targets = nil
+        } else if let askingCatId = item.catId, !askingCatId.isEmpty {
+            do {
+                let preview = try await client.routingPreview(threadId, text: trimmed)
+                guard epoch == pairingEpoch else { return false }
+                targets = preview.byMention ? nil : [askingCatId]
+            } catch {
+                guard epoch == pairingEpoch else { return false }
+                setEditing(item.id, editing: true)
+                let detail = AppModel.describe(error).trimmingCharacters(in: .whitespacesAndNewlines)
+                noticesByItemId[item.id] = detail.isEmpty
+                    ? t("mailboxV2Copy.replyFailed")
+                    : "\(t("mailboxV2Copy.replyFailed")) \(detail)"
+                return false
+            }
+        } else {
+            targets = nil
+        }
+
+        let clientId: String
+        if let heldKey, heldKey.said == trimmed {
+            clientId = heldKey.clientId
+        } else {
+            let fresh = UUID().uuidString.lowercased()
+            mentionReplyKeys[item.id] = (said: trimmed, clientId: fresh)
+            clientId = fresh
+        }
+
+        let replyTo = item.mention?.messageId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let outcome = await conversationStore.sendTodoMentionReply(
+            trimmed,
+            replyTo: replyTo?.isEmpty == false ? replyTo : nil,
+            mentions: targets,
+            clientId: clientId
+        )
+        guard epoch == pairingEpoch else { return false }
+
+        switch outcome {
+        case .admitted, .removed:
+            markReplied(item.id)
+            await refresh(client: client, fresh: false)
+            return true
+        case .refused(let reason), .canceled(let reason):
+            mentionReplyKeys.removeValue(forKey: item.id)
+            setEditing(item.id, editing: true)
+            let detail = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+            noticesByItemId[item.id] = detail.isEmpty
+                ? t("mailboxV2Copy.replyFailed")
+                : "\(t("mailboxV2Copy.replyFailed")) \(detail)"
+            return false
+        case .localSaveFailed(let reason), .unsettled(let reason):
+            setEditing(item.id, editing: true)
+            let detail = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+            noticesByItemId[item.id] = detail.isEmpty
+                ? t("mailboxV2Copy.replyFailed")
+                : "\(t("mailboxV2Copy.replyFailed")) \(detail)"
+            return false
+        }
     }
 
     /// Mirrors `onPanelClose()` in desktop `host-attention-store.ts`:

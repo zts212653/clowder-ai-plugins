@@ -193,7 +193,7 @@ final class PhoneTodoBilingualUITests: XCTestCase {
         let replyField = element("todoMentionReplyInput-mention:msg_demo_mention_1")
         must(replyField, 6, tag: "mention-reply-input")
         replyField.tap()
-        let draftPhrase = "Draft kept during partial refresh"
+        let draftPhrase = "@cat-retired check please"
         replyField.typeText(draftPhrase)
 
         let seqBeforePartial = mock.lastSeq()
@@ -227,7 +227,35 @@ final class PhoneTodoBilingualUITests: XCTestCase {
             draftPhrase,
             "Typed mention reply draft must remain intact after full snapshot recovers"
         )
-        // Collapse mention body so subsequent actions stay cleanly in view.
+
+        // 2a-ii. Send the unavailable `@cat-retired` reply: gateway returns 409 target_unavailable.
+        //        Mention must stay open with its To-do draft intact, warning notice visible, and NO "Replied" receipt.
+        let seqBeforeRefusedReply = mock.lastSeq()
+        let replySendBtn = app.buttons["todoMentionReplySend-mention:msg_demo_mention_1"]
+        must(replySendBtn, 6, tag: "mention-reply-send-refused")
+        replySendBtn.tap()
+        let refusedNotice = element("todoMentionNotice-mention:msg_demo_mention_1")
+        must(refusedNotice, 8, tag: "mention-reply-refused-notice")
+        XCTAssertFalse(
+            element("todoMentionReceipt-mention:msg_demo_mention_1").exists,
+            "Refused 409 reply must NOT mark mention as Replied"
+        )
+        XCTAssertEqual(
+            replyField.value as? String,
+            draftPhrase,
+            "Refused 409 reply must preserve typed text in To-do draft"
+        )
+        XCTAssertTrue(
+            app.buttons["todoMentionDone-mention:msg_demo_mention_1"].exists,
+            "Refused 409 reply must keep mention open and actionable"
+        )
+        let refusedSendReq = mock.requests(since: seqBeforeRefusedReply).first {
+            $0.method == "POST" && $0.path == "/v1/conversations/thread_demo_phone/messages"
+        }
+        XCTAssertEqual(refusedSendReq?.body?["replyTo"] as? String, "msg_demo_mention_1", "Refused explicit-@ reply must still bind replyTo")
+        XCTAssertNil(refusedSendReq?.body?["mentions"], "Explicit-@ reply must not override target with asking cat")
+
+        // Collapse mention body so subsequent Ignore / Done / Restore actions stay cleanly in view.
         mentionToggle.tap()
 
         // 2. Ignore @you mention -> verify Undo bar -> tap Undo -> item returns.
@@ -257,6 +285,41 @@ final class PhoneTodoBilingualUITests: XCTestCase {
         scrollTo(element("todoMention-mention:msg_demo_mention_1"), maxSwipes: 14)
         must(app.buttons["todoMentionDone-mention:msg_demo_mention_1"], 8, tag: "restored-mention-done-live")
         must(app.buttons["todoMentionIgnore-mention:msg_demo_mention_1"], 6, tag: "restored-mention-ignore-live")
+
+        // 2c. Expand restored @you mention, clear refused text, send a plain reply ("Got it, continue"):
+        //     must run routing-preview, send replyTo=msg_demo_mention_1 + mentions=["codex63-astra"],
+        //     and mark Replied only after 202 admission.
+        let restoredToggle = app.buttons["todoMentionToggle-mention:msg_demo_mention_1"]
+        must(restoredToggle, 6, tag: "restored-mention-toggle")
+        restoredToggle.tap()
+        let plainField = element("todoMentionReplyInput-mention:msg_demo_mention_1")
+        must(plainField, 6, tag: "restored-mention-reply-input")
+        for _ in 0..<3 {
+            guard let existing = plainField.value as? String,
+                  !existing.isEmpty,
+                  existing != "Reply…" && existing != "回复…"
+            else { break }
+            plainField.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+            let deletes = String(repeating: XCUIKeyboardKey.delete.rawValue, count: existing.count + 4)
+            plainField.typeText(deletes)
+        }
+        plainField.tap()
+        plainField.typeText("Got it, continue")
+        let seqBeforePlainReply = mock.lastSeq()
+        let plainSendBtn = app.buttons["todoMentionReplySend-mention:msg_demo_mention_1"]
+        must(plainSendBtn, 6, tag: "plain-reply-send-btn")
+        plainSendBtn.tap()
+        let repliedReceipt = element("todoMentionReceipt-mention:msg_demo_mention_1")
+        must(repliedReceipt, 8, tag: "plain-reply-replied-receipt")
+        XCTAssertTrue(repliedReceipt.label.contains("Replied"), "Admitted inline reply must show Replied receipt, saw: \(repliedReceipt.label)")
+        let plainReqs = mock.requests(since: seqBeforePlainReply)
+        XCTAssertTrue(
+            plainReqs.contains { $0.method == "POST" && $0.path == "/v1/conversations/thread_demo_phone/routing-preview" },
+            "Plain To-do reply must call routing-preview before sending"
+        )
+        let plainMsgReq = plainReqs.first { $0.method == "POST" && $0.path == "/v1/conversations/thread_demo_phone/messages" }
+        XCTAssertEqual(plainMsgReq?.body?["replyTo"] as? String, "msg_demo_mention_1", "Plain reply must bind replyTo")
+        XCTAssertEqual(plainMsgReq?.body?["mentions"] as? [String], ["codex63-astra"], "Plain reply must address asking cat codex63-astra")
 
         // 3. Approve F221 Taste card -> verify request carries decisionDigest and retained result row stays visible in place.
         let seqBeforeTaste = mock.lastSeq()

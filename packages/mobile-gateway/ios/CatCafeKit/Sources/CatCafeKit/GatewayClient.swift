@@ -283,17 +283,24 @@ public final class GatewayClient: @unchecked Sendable {
     /// `images`: 1 to 4 pictures sent with the text (the text may then be empty); a retry sends them again.
     /// `files`: generic files sent alongside text/images (combined images + files at most 5).
     /// `quote`: optional quoted message excerpt sent as a host `contextAttachments` quote.
+    /// `replyTo`: optional source message id this send replies to (e.g. To-do `@you` inline reply).
+    /// `mentions`: optional explicit target cats (mutually exclusive with `expectTo`), forwarded to host `mentions`.
     public func send(_ id: String, clientId: String, text: String, images: [OutgoingImage]? = nil,
                      files: [OutgoingFile]? = nil, quote: OutgoingQuote? = nil,
-                     draftRevision: Int? = nil, expectTo: [String]? = nil, retry: Bool = false) async throws -> SendMessageResponse {
+                     draftRevision: Int? = nil, expectTo: [String]? = nil,
+                     replyTo: String? = nil, mentions: [String]? = nil,
+                     retry: Bool = false) async throws -> SendMessageResponse {
         let pictures = images?.isEmpty == false ? images : nil
         let attachments = files?.isEmpty == false ? files : nil
+        let targetMentions = mentions?.isEmpty == false ? mentions : nil
         let body = try encoder.encode(SendMessageRequest(clientId: clientId, text: text, draftRevision: draftRevision, expectTo: expectTo,
+                                                         replyTo: replyTo, mentions: targetMentions,
                                                          retry: retry ? true : nil, images: pictures, files: attachments, quote: quote))
         // If an earlier address timed out or dropped after the request may have reached the gateway,
         // subsequent candidate addresses must treat it as a retry so the host receipt settles it.
         let retryBody: (() throws -> Data)? = retry ? nil : { [encoder] in
             try encoder.encode(SendMessageRequest(clientId: clientId, text: text, draftRevision: draftRevision, expectTo: expectTo,
+                                                  replyTo: replyTo, mentions: targetMentions,
                                                   retry: true, images: pictures, files: attachments, quote: quote))
         }
         // Pictures and files are megabytes over home Wi-Fi; the host also has to store them before it answers. Not 60: that is
