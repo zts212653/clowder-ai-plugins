@@ -85,7 +85,7 @@ titles:
 
 A "看原对话" switch shows the same conversation in the plain presentation: earlier parts then
 the final text, as one block, no process card. Every other conversation opens in the plain
-presentation, reached from links or from "它开出去的". A corner button opens the full list.
+presentation, reached from links or from "子对话". A corner button opens the full list.
 
 ## Transport
 
@@ -200,8 +200,9 @@ takes the key it handed out with it); revoking the watch leaves the phone.
   `handoff` with the cat it is handed to in `status.arg`) and the app shows that phrase in its own
   language; without `key` the line is the cat's own words and is shown as it is. A key the app does
   not know falls back to `text`.
-  When `kind` is `thinking`, `working` or `replying`, `status.executionId` and
-  `status.invocationId` are present so the app can stop exactly that run.
+  When `kind` is `thinking`, `working` or `replying`, `status.executionId`,
+  `status.invocationId`, and `status.cat` (optional `CatRef`) are present so the app can stop
+  exactly that run and display the exact cat actually running rather than a static fallback.
 - `running` counts conversations opened from this one that are running now (threads, not cats).
 
 `ConversationDetail` (`GET /v1/conversations/:id`) also carries:
@@ -216,6 +217,8 @@ takes the key it handed out with it); revoking the watch leaves the phone.
 - `phoneFocused`: boolean, true when a paired iPhone currently has this conversation open in the
   foreground; the watch skips its reply notification tap when true (defaults to `false` when omitted).
 - `inThreadCatIds`: array of cat IDs that have spoken in or participate in this conversation (most recent speaker first), used by the `@` mention picker to put in-thread cats at the top (defaults to `[]` when omitted).
+- `defaultRecipients` (optional array of `CatRef`): whom the host's routing preview (`POST /api/routing/preview` with empty text) would send the next plain message to; omitted when unavailable.
+- Card blocks representing F128 thread proposals carry an optional `resolution` (`{"status": "approved" | "rejected" | "withdrawn" | "expired" | "superseded", "threadId"?, "threadTitle"?, "reason"?, "decidedAt"?}`) hydrated from `GET /api/proposals/:proposalId` and live `proposal_updated` events; once resolved, `actions` is omitted.
 
 `Message`:
 

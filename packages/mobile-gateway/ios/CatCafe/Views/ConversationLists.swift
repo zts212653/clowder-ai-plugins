@@ -29,7 +29,7 @@ struct ConversationRowView: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 11) {
-            CatAvatarOrBlank(cat: conversation.cat, size: 38, spinning: conversation.status.kind.isActive)
+            CatAvatarOrBlank(cat: conversation.displayCat, size: 38, spinning: conversation.status.kind.isActive)
                 .overlay(alignment: .topTrailing) {
                     if conversation.needsYou > 0 {
                         Circle().fill(Palette.warning)
@@ -50,7 +50,7 @@ struct ConversationRowView: View {
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                StatusLine(cat: conversation.cat, status: conversation.status, showModel: showModel)
+                StatusLine(cat: conversation.displayCat, status: conversation.status, showModel: showModel)
             }
             Spacer(minLength: 4)
             Badges(running: conversation.running, needsYou: conversation.needsYou, unread: conversation.unread)
@@ -126,7 +126,7 @@ private enum ListLoad<T> {
 
 // MARK: - Children sheet
 
-/// "它开出去的": everything opened from this conversation, as a sheet from its screen.
+/// "子对话": everything opened from this conversation, as a sheet from its screen.
 struct ChildrenSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -145,7 +145,7 @@ struct ChildrenSheet: View {
                     RetryNote(text: reason) { Task { await fetch() } }
                 case .loaded(let list):
                     if list.conversations.isEmpty {
-                        Text("它还没开出去过对话").font(.system(size: 14)).foregroundStyle(Palette.muted).padding(.top, 40)
+                        Text("还没有子对话").font(.system(size: 14)).foregroundStyle(Palette.muted).padding(.top, 40)
                     } else {
                         ConversationListBody(conversations: list.conversations, onPick: onPick).padding(.top, 4)
                     }
@@ -175,8 +175,10 @@ struct ChildrenSheet: View {
             total = list.total ?? total
             running = list.running ?? running
         }
-        guard let total else { return "它开出去的" }
-        return (running ?? 0) > 0 ? "它开出去的 · \(total) · \(running ?? 0) 条在跑" : "它开出去的 · \(total)"
+        guard let total else { return String(localized: "子对话") }
+        return (running ?? 0) > 0
+            ? String(localized: "子对话 \(total) · \(running ?? 0) 条在跑")
+            : String(localized: "子对话 \(total)")
     }
 
     private func fetch() async {

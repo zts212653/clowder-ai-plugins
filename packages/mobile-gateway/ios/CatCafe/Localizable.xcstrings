@@ -177,6 +177,16 @@
         }
       }
     },
+    "· %lld 条在跑": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "· %lld running"
+          }
+        }
+      }
+    },
     "← 全部": {
       "localizations": {
         "en": {
@@ -193,6 +203,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "↑ Push up to go back"
+          }
+        }
+      }
+    },
+    "、": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": ", "
           }
         }
       }
@@ -479,6 +499,16 @@
         }
       }
     },
+    "发给 %@…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send to %@…"
+          }
+        }
+      }
+    },
     "取消": {
       "localizations": {
         "en": {
@@ -669,6 +699,46 @@
         }
       }
     },
+    "子对话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sub-threads"
+          }
+        }
+      }
+    },
+    "子对话 %lld": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sub-threads %lld"
+          }
+        }
+      }
+    },
+    "子对话 %lld · %lld 条在跑": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sub-threads %lld · %lld running"
+          }
+        }
+      }
+    },
+    "子对话（%lld）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sub-threads (%lld)"
+          }
+        }
+      }
+    },
     "安静": {
       "localizations": {
         "en": {
@@ -769,6 +839,26 @@
         }
       }
     },
+    "已同意": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approved"
+          }
+        }
+      }
+    },
+    "已同意 · 对话已开": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approved · conversation opened"
+          }
+        }
+      }
+    },
     "已固定": {
       "localizations": {
         "en": {
@@ -799,6 +889,26 @@
         }
       }
     },
+    "已拒绝": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Declined"
+          }
+        }
+      }
+    },
+    "已撤回": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Withdrawn"
+          }
+        }
+      }
+    },
     "已移到「猫说不用你做的」": {
       "localizations": {
         "en": {
@@ -825,6 +935,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Moved back to waiting"
+          }
+        }
+      }
+    },
+    "已被新提议替代": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replaced by a new proposal"
+          }
+        }
+      }
+    },
+    "已过期": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expired"
           }
         }
       }
@@ -1245,6 +1375,16 @@
         }
       }
     },
+    "理由：%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reason: %@"
+          }
+        }
+      }
+    },
     "确认忽略": {
       "localizations": {
         "en": {
@@ -1277,6 +1417,16 @@
         }
       }
     },
+    "结果待确认": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Result not yet confirmed"
+          }
+        }
+      }
+    },
     "继续下拉，打开星图": {
       "localizations": {
         "en": {
@@ -1303,6 +1453,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Message %@"
+          }
+        }
+      }
+    },
+    "输入消息…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Message…"
           }
         }
       }
@@ -1357,6 +1517,16 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "还没有子对话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No sub-threads yet"
           }
         }
       }

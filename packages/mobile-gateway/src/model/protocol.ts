@@ -42,6 +42,8 @@ export interface ConversationStatus {
   readonly at: number;
   readonly executionId?: string;
   readonly invocationId?: string;
+  /** The cat whose activity/run this status describes (follows the actually running cat, not a static fallback). */
+  readonly cat?: CatRef | null;
 }
 
 export type Presentation = 'lead' | 'plain';
@@ -208,6 +210,17 @@ export interface WorkBlock {
   readonly coverSrc?: string;
 }
 
+export type CardResolutionStatus = 'approved' | 'rejected' | 'withdrawn' | 'expired' | 'superseded';
+
+/** Final decision state of a proposal card, hydrated from the host's live proposal record. */
+export interface CardResolution {
+  readonly status: CardResolutionStatus;
+  readonly threadId?: string;
+  readonly threadTitle?: string;
+  readonly reason?: string;
+  readonly decidedAt?: number;
+}
+
 export type MessageBlock =
   | {
       readonly kind: 'card';
@@ -217,6 +230,7 @@ export type MessageBlock =
       readonly fields?: ReadonlyArray<{ readonly label: string; readonly value: string }>;
       readonly links?: readonly CardLink[];
       readonly actions?: ReadonlyArray<{ readonly label: string }>;
+      readonly resolution?: CardResolution;
     }
   | WorkBlock
   | { readonly kind: 'images'; readonly title?: string; readonly items: readonly ImageItem[] }

@@ -651,25 +651,41 @@ struct CardView: View {
                 MarkdownView(text: body, fontSize: 15)
             }
             if let fields = card.fields, !fields.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     ForEach(Array(fields.enumerated()), id: \.offset) { _, field in
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Text(field.label)
-                                .font(.system(size: 13))
-                                .foregroundStyle(Palette.muted)
-                                .frame(minWidth: 44, alignment: .leading)
-                            Text(field.value)
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(Palette.ink)
-                                .monospacedDigit()
-                            Spacer(minLength: 0)
+                        if CardFieldPresentation.isBlock(field.value) {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(field.label)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(Palette.muted)
+                                MarkdownView(text: field.value, fontSize: 14.5)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityIdentifier("cardFieldBlock")
+                        } else {
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                Text(field.label)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(Palette.muted)
+                                    .frame(minWidth: 44, alignment: .leading)
+                                Text(MessageText.inline(field.value))
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(Palette.ink)
+                                    .monospacedDigit()
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 0)
+                            }
+                            .accessibilityIdentifier("cardFieldInline")
                         }
                     }
                 }
                 .padding(.top, 9)
                 .overlay(alignment: .top) { Rectangle().fill(Palette.hairline).frame(height: 1) }
             }
-            if let choices, let actions = card.actions, !actions.isEmpty {
+            if let resolution = card.resolution {
+                cardResolutionView(resolution)
+            }
+            if card.resolution == nil, let choices, let actions = card.actions, !actions.isEmpty {
                 VStack(spacing: 6) {
                     ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
                         ChoiceButton(label: action.label, chosen: choices.chosen(card, action)) {
@@ -689,7 +705,7 @@ struct CardView: View {
                     }
                 }
             }
-            if choices == nil, let actions = card.actions, !actions.isEmpty {
+            if card.resolution == nil, choices == nil, let actions = card.actions, !actions.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     FlowLayout(spacing: 8) {
                         ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
@@ -719,6 +735,77 @@ struct CardView: View {
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.hairline))
         .shadow(color: Palette.ink.opacity(0.04), radius: 4, y: 1)
+    }
+
+    /// Decided proposal receipt aligned with desktop `ThreadProposalResult` / `ApprovalResultRow`
+    /// (`proposal-result.shell-copy.ts` and `decision-result.shell-copy.ts`).
+    @ViewBuilder
+    private func cardResolutionView(_ resolution: MessageBlock.Card.Resolution) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Circle()
+                    .fill(resolutionDotColor(resolution.status))
+                    .frame(width: 7, height: 7)
+                    .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + 3 }
+                Text(resolutionLabel(resolution))
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(Palette.body)
+                    .fixedSize(horizontal: false, vertical: true)
+                if resolution.status == .approved, let threadId = resolution.threadId, !threadId.isEmpty {
+                    Text("·")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(Palette.muted)
+                    Button {
+                        onLink(.conversation(id: threadId, messageId: nil))
+                    } label: {
+                        Text("打开 ›")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(Palette.primaryActive)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("cardResolutionOpen")
+                }
+                Spacer(minLength: 0)
+            }
+            if resolution.status == .rejected, let reason = resolution.reason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
+                Text("理由：\(reason)")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.top, 9)
+        .overlay(alignment: .top) { Rectangle().fill(Palette.hairline).frame(height: 1) }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("cardResolution")
+    }
+
+    private func resolutionDotColor(_ status: MessageBlock.Card.Resolution.Status) -> Color {
+        switch status {
+        case .approved: Palette.success
+        case .rejected: Palette.critical
+        case .withdrawn, .expired, .superseded, .unknown: Palette.muted
+        }
+    }
+
+    private func resolutionLabel(_ resolution: MessageBlock.Card.Resolution) -> String {
+        switch resolution.status {
+        case .approved:
+            if let threadId = resolution.threadId, !threadId.isEmpty {
+                return String(localized: "已同意 · 对话已开")
+            }
+            return String(localized: "已同意")
+        case .rejected:
+            return String(localized: "已拒绝")
+        case .withdrawn:
+            return String(localized: "已撤回")
+        case .expired:
+            return String(localized: "已过期")
+        case .superseded:
+            return String(localized: "已被新提议替代")
+        case .unknown:
+            return String(localized: "结果待确认")
+        }
     }
 
     private var tone: Color {

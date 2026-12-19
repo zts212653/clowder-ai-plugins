@@ -92,6 +92,32 @@ public enum MentionPicker {
         return (next, safeStart + inserted.utf16.count)
     }
 
+    /// Returns the cat explicitly `@`-mentioned by the first token of `text`, if any.
+    /// Matches case-insensitively against each cat's `handle`, `handles`, or `@<id>`.
+    public static func leadingMentionedCat(in text: String, cats: [MentionCat]) -> MentionCat? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("@") else { return nil }
+        let delimiters = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ":,，：.。;；!?！？()（）[]【】"))
+        let rawToken = String(trimmed.prefix { ch in
+            !ch.unicodeScalars.allSatisfy { delimiters.contains($0) }
+        })
+        let token = rawToken.lowercased()
+        guard token.count > 1 else { return nil }
+        let bare = String(token.dropFirst())
+        for cat in cats {
+            var candidates: [String] = [cat.handle, "@\(cat.id)"]
+            candidates.append(contentsOf: cat.handles)
+            for candidate in candidates {
+                let norm = candidate.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let normWithAt = norm.hasPrefix("@") ? norm : "@\(norm)"
+                if normWithAt == token || norm == bare {
+                    return cat
+                }
+            }
+        }
+        return nil
+    }
+
     /// Builds ordered, filtered mention candidates matching the desktop's ordering:
     /// 1. Cats that have spoken in this thread (`inThreadCatIds`, most recent speaker first)
     /// 2. Remaining available cats in the desktop's catalog order (`cats` from `GET /v1/cats`)

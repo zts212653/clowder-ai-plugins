@@ -141,6 +141,8 @@ export interface FakeState {
   humanTerminal?: (taskId: string, body: any) => { status: number; body: unknown };
   /** PR2: Optional `execution.stop` override returned by `human-terminal` on `cancelled`. */
   humanTerminalStop?: (taskId: string) => { state: string; reasonCode: string; executionRefs?: string[] };
+  /** F128 thread proposals served by `GET /api/proposals/:proposalId`. */
+  proposals?: Map<string, any>;
 }
 
 export interface FakeUpstream {
@@ -187,6 +189,8 @@ export interface FakeUpstream {
   readonly previews: any[];
   /** `GET /api/threads/:id/message-attempts/:key` lookups. */
   readonly receipts: any[];
+  /** `GET /api/proposals/:proposalId` reads. */
+  readonly proposalReads: string[];
   /** Reads of served files (`media`), by request path and query. */
   readonly mediaReads: string[];
   /** PR2: `POST /api/works/command` calls (`read` / `read-body`). */
@@ -332,6 +336,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const dismissals: any[] = [];
   const previews: any[] = [];
   const receipts: any[] = [];
+  const proposalReads: string[] = [];
   const mediaReads: string[] = [];
   const workCommands: any[] = [];
   const reviewPrepares: any[] = [];
@@ -1000,6 +1005,14 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       const r = state.cancel(decodeURIComponent(cancel[1]!), decodeURIComponent(cancel[2]!), body);
       return json(res, r.status, r.body);
     }
+    const proposalMatch = path.match(/^\/api\/proposals\/([^/]+)$/);
+    if (req.method === 'GET' && proposalMatch) {
+      const proposalId = decodeURIComponent(proposalMatch[1]!);
+      proposalReads.push(proposalId);
+      const proposal = state.proposals?.get(proposalId);
+      if (!proposal) return json(res, 404, { error: 'Proposal not found' });
+      return json(res, 200, { proposal });
+    }
     json(res, 404, { error: 'not found' });
   });
 
@@ -1045,6 +1058,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     verdicts,
     previews,
     receipts,
+    proposalReads,
     mediaReads,
     workCommands,
     reviewPrepares,

@@ -4,6 +4,7 @@ import { HOME_DATA_LIMIT } from '../constants.js';
 import { parseHomeData, type HomeData } from '../model/home-data.js';
 import type { OwnerLabel } from '../model/labels.js';
 import type { UpstreamMessage } from '../model/messages.js';
+import { parseUpstreamProposal, type UpstreamProposal } from '../model/proposals.js';
 import type { UpstreamCat, UpstreamExecution, UpstreamGroup, UpstreamThread } from '../state/store.js';
 import { query, UpstreamError, type UpstreamClient } from './http.js';
 
@@ -50,6 +51,21 @@ export async function readThread(upstream: UpstreamClient, threadId: string): Pr
     return await upstream.json<UpstreamThread>('GET', `/api/threads/${encodeURIComponent(threadId)}`);
   } catch (error) {
     if (error instanceof UpstreamError && error.status === 404) return null;
+    throw error;
+  }
+}
+
+/** Live status of one F128 thread proposal (`GET /api/proposals/:proposalId`); null when not found. */
+export async function readProposal(upstream: UpstreamClient, proposalId: string): Promise<UpstreamProposal | null> {
+  try {
+    const res = await upstream.json<{ proposal?: unknown } | Record<string, unknown> | null>(
+      'GET',
+      `/api/proposals/${encodeURIComponent(proposalId)}`,
+    );
+    const raw = res && typeof res === 'object' && 'proposal' in res ? (res as { proposal?: unknown }).proposal : res;
+    return parseUpstreamProposal(raw);
+  } catch (error) {
+    if (error instanceof UpstreamError && (error.status === 404 || error.status === 403)) return null;
     throw error;
   }
 }

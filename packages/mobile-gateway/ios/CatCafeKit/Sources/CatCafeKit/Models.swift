@@ -100,9 +100,11 @@ public struct ConversationStatus: Codable, Hashable, Sendable {
     public var key: String?
     /// The one value a keyed phrase takes: the cat a run is handed to, for `handoff`.
     public var arg: String?
+    /// The cat whose activity or active run this status belongs to.
+    public var cat: CatRef?
 
     public init(kind: StatusKind, text: String, at: EpochMs? = nil, executionId: String? = nil, invocationId: String? = nil,
-                key: String? = nil, arg: String? = nil) {
+                key: String? = nil, arg: String? = nil, cat: CatRef? = nil) {
         self.kind = kind
         self.text = text
         self.at = at
@@ -110,6 +112,7 @@ public struct ConversationStatus: Codable, Hashable, Sendable {
         self.invocationId = invocationId
         self.key = key
         self.arg = arg
+        self.cat = cat
     }
 
     /// Both ids the stop call needs, present only while a run is active.
@@ -189,6 +192,12 @@ public struct Conversation: Codable, Hashable, Sendable, Identifiable {
         presentation = try c.decodeIfPresent(Presentation.self, forKey: .presentation) ?? .plain
         homePinned = try c.decodeIfPresent(Bool.self, forKey: .homePinned) ?? false
         isGeneral = try c.decodeIfPresent(Bool.self, forKey: .isGeneral) ?? false
+    }
+
+    /// The cat shown for this conversation: the actively running cat when a run is in flight, else the lead cat.
+    public var displayCat: CatRef? {
+        if status.kind.isActive, let activeCat = status.cat { return activeCat }
+        return cat
     }
 }
 
@@ -888,6 +897,58 @@ public enum MessageBlock: Codable, Hashable, Sendable {
     }
 
     public struct Card: Codable, Hashable, Sendable {
+        public struct Resolution: Codable, Hashable, Sendable {
+            public enum Status: Hashable, Sendable, Codable {
+                case approved, rejected, withdrawn, expired, superseded
+                case unknown(String)
+
+                public init(rawValue: String) {
+                    switch rawValue {
+                    case "approved": self = .approved
+                    case "rejected": self = .rejected
+                    case "withdrawn": self = .withdrawn
+                    case "expired": self = .expired
+                    case "superseded": self = .superseded
+                    default: self = .unknown(rawValue)
+                    }
+                }
+
+                public var rawValue: String {
+                    switch self {
+                    case .approved: "approved"
+                    case .rejected: "rejected"
+                    case .withdrawn: "withdrawn"
+                    case .expired: "expired"
+                    case .superseded: "superseded"
+                    case .unknown(let raw): raw
+                    }
+                }
+
+                public init(from decoder: Decoder) throws {
+                    self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+                }
+
+                public func encode(to encoder: Encoder) throws {
+                    var container = encoder.singleValueContainer()
+                    try container.encode(rawValue)
+                }
+            }
+
+            public var status: Status
+            public var threadId: String?
+            public var threadTitle: String?
+            public var reason: String?
+            public var decidedAt: EpochMs?
+
+            public init(status: Status, threadId: String? = nil, threadTitle: String? = nil, reason: String? = nil, decidedAt: EpochMs? = nil) {
+                self.status = status
+                self.threadId = threadId
+                self.threadTitle = threadTitle
+                self.reason = reason
+                self.decidedAt = decidedAt
+            }
+        }
+
         public var title: String
         /// Markdown.
         public var body: String?
@@ -895,11 +956,28 @@ public enum MessageBlock: Codable, Hashable, Sendable {
         public var fields: [Field]?
         public var links: [Link]?
         public var actions: [Action]?
+        public var resolution: Resolution?
+
+        public init(title: String, body: String? = nil, tone: String? = nil, fields: [Field]? = nil,
+                    links: [Link]? = nil, actions: [Action]? = nil, resolution: Resolution? = nil) {
+            self.title = title
+            self.body = body
+            self.tone = tone
+            self.fields = fields
+            self.links = links
+            self.actions = actions
+            self.resolution = resolution
+        }
     }
 
     public struct Field: Codable, Hashable, Sendable {
         public var label: String
         public var value: String
+
+        public init(label: String, value: String) {
+            self.label = label
+            self.value = value
+        }
     }
 
     /// Points at a conversation (optionally a message in it) or a group.
@@ -1040,10 +1118,12 @@ public struct ConversationDetail: Codable, Hashable, Sendable {
     public var phoneFocused: Bool
     /// Cats that have spoken in or participate in this conversation (most recent speaker first).
     public var inThreadCatIds: [String]
+    /// Whom the host's routing preview (`content: ""`) would send the next plain message to; `nil` when omitted.
+    public var defaultRecipients: [CatRef]?
 
     public init(conversation: Conversation, children: ChildrenSummary, hasMore: Bool, messages: [Message],
                 processView: ProcessView = .brief, draft: Draft = .empty, phoneFocused: Bool = false,
-                inThreadCatIds: [String] = []) {
+                inThreadCatIds: [String] = [], defaultRecipients: [CatRef]? = nil) {
         self.conversation = conversation
         self.children = children
         self.hasMore = hasMore
@@ -1052,9 +1132,12 @@ public struct ConversationDetail: Codable, Hashable, Sendable {
         self.draft = draft
         self.phoneFocused = phoneFocused
         self.inThreadCatIds = inThreadCatIds
+        self.defaultRecipients = defaultRecipients
     }
 
-    enum CodingKeys: String, CodingKey { case conversation, children, hasMore, messages, processView, draft, phoneFocused, inThreadCatIds }
+    enum CodingKeys: String, CodingKey {
+        case conversation, children, hasMore, messages, processView, draft, phoneFocused, inThreadCatIds, defaultRecipients
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -1066,6 +1149,7 @@ public struct ConversationDetail: Codable, Hashable, Sendable {
         draft = try c.decodeIfPresent(Draft.self, forKey: .draft) ?? .empty
         phoneFocused = try c.decodeIfPresent(Bool.self, forKey: .phoneFocused) ?? false
         inThreadCatIds = try c.decodeIfPresent([String].self, forKey: .inThreadCatIds) ?? []
+        defaultRecipients = try c.decodeIfPresent([CatRef].self, forKey: .defaultRecipients)
     }
 }
 

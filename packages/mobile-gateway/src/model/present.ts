@@ -4,7 +4,7 @@ import { catHandle } from './cat-handle.js';
 import { foldedOf, listedStars, type HomeStar, type HomeWaitingItem } from './home-data.js';
 import type { CatRef, Conversation, ConversationStatus, GroupSlot, Home, MentionCat, StaleItem, Star, TalkingSlot, WaitingItem, WorkingItem } from './protocol.js';
 import { buildQuietView, descendantsOf, indexThreads, leadingCat, type QuietView, type QuietViewInput, type ThreadIndex } from './quiet-view.js';
-import { composeStatus, conversationStatus } from './status.js';
+import { composeStatus, conversationStatusWithCat } from './status.js';
 
 const UNTITLED = '未命名对话';
 
@@ -45,31 +45,54 @@ export function avatarUrl(catId: string): string {
   return `/v1/avatars/${encodeURIComponent(catId)}`;
 }
 
+function catRefOf(store: GatewayStore, catId: string | null): CatRef | null {
+  if (!catId) return null;
+  const info = store.cats.get(catId);
+  return { id: catId, name: info?.name ?? catId, model: info?.model ?? null, avatarUrl: avatarUrl(catId) };
+}
+
 /**
  * What a conversation is doing: a live cat first; else a run the executions list knows about (a run
  * that started before the gateway was watching shows as "在想…" with its ids); else the last
  * finished state; else the last message (a cat spoke last → "刚回", otherwise "安静").
+ *
+ * Also carries `cat` for the exact cat whose run/activity produced this status, so the phone header
+ * follows the cat actually running (matching desktop's ExecutionRow / HomeStatusSummary).
  */
 export function statusFor(store: GatewayStore, threadId: string, leadCatId: string | null): ConversationStatus {
   const activities = store.activity.get(threadId);
   const runs = [...store.executions.values()].filter((r) => r.threadId === threadId);
-  const pick = () => runs.find((r) => r.catId === leadCatId) ?? [...runs].sort((a, b) => b.startedAt - a.startedAt)[0];
+  const pickRun = (preferredCatId: string | null) =>
+    (preferredCatId ? runs.find((r) => r.catId === preferredCatId) : undefined) ??
+    [...runs].sort((a, b) => a.startedAt - b.startedAt || a.executionId.localeCompare(b.executionId))[0];
+  const withCat = (status: ConversationStatus, catId: string | null): ConversationStatus => {
+    const cat = catRefOf(store, catId);
+    return cat ? { ...status, cat } : status;
+  };
   if (activities && [...activities.values()].some((a) => a.phase === 'active')) {
-    const status = conversationStatus(activities, leadCatId, 0);
-    if (status.executionId) return status;
-    const run = pick();
-    return run ? { ...status, executionId: run.executionId, ...(run.invocationId ? { invocationId: run.invocationId } : {}) } : status;
+    const { status, catId } = conversationStatusWithCat(activities, leadCatId, 0);
+    if (status.executionId) return withCat(status, catId);
+    const run = pickRun(catId ?? leadCatId);
+    const merged = run
+      ? { ...status, executionId: run.executionId, ...(run.invocationId ? { invocationId: run.invocationId } : {}) }
+      : status;
+    return withCat(merged, catId ?? run?.catId ?? null);
   }
-  const run = pick();
+  const run = pickRun(leadCatId);
   if (run) {
-    return composeStatus(
-      { phase: 'active', step: null, streaming: false, executionId: run.executionId, invocationId: run.invocationId, at: run.startedAt },
-      run.startedAt,
+    return withCat(
+      composeStatus(
+        { phase: 'active', step: null, streaming: false, executionId: run.executionId, invocationId: run.invocationId, at: run.startedAt },
+        run.startedAt,
+      ),
+      run.catId,
     );
   }
-  if (activities?.size) return conversationStatus(activities, leadCatId, 0);
+  if (activities?.size) return conversationStatusWithCat(activities, leadCatId, 0).status;
   const last = store.lastOf(threadId);
-  if (last?.kind === 'cat') return composeStatus({ phase: 'replied', step: null, streaming: false, executionId: null, invocationId: null, at: last.at }, last.at);
+  if (last?.kind === 'cat') {
+    return composeStatus({ phase: 'replied', step: null, streaming: false, executionId: null, invocationId: null, at: last.at }, last.at);
+  }
   return composeStatus(undefined, last?.at ?? store.threads.get(threadId)?.lastActiveAt ?? 0);
 }
 

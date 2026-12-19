@@ -165,5 +165,13 @@
     "revision": 0
   },
   "phoneFocused": false,
-  "inThreadCatIds": ["opus55"]
+  "inThreadCatIds": ["opus55"],
+  "defaultRecipients": [
+    {
+      "id": "opus55",
+      "name": "宪宪",
+      "model": "Opus 5.5",
+      "avatarUrl": "/v1/avatars/opus55"
+    }
+  ]
 }

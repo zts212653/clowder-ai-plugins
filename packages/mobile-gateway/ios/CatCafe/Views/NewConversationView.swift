@@ -341,13 +341,22 @@ struct NewConversationView: View {
         else { return }
 
         let currentPref = preferredCats
+        let routingMatches = routedText == text && routedPreferredCats == currentPref
+        var readyPreview: RoutingPreview?
         var expectTo: [String]?
-        if case .ready(let preview)? = routing,
-           routedText == text,
-           routedPreferredCats == currentPref,
-           !preview.targets.isEmpty {
-            expectTo = preview.targets.map(\.catId)
+        if case .ready(let preview)? = routing, routingMatches {
+            readyPreview = preview
+            if !preview.targets.isEmpty {
+                expectTo = preview.targets.map(\.catId)
+            }
         }
+        let submission = NewConversationSubmission.resolve(
+            text: trimmed,
+            routing: readyPreview,
+            routingMatchesInput: routingMatches,
+            defaultPreferredCats: currentPref,
+            mentionCats: app.mentionCats
+        )
 
         // Exact wire-encoder pre-enqueue check covering both initial and retry payloads;
         // keeps everything editable if oversized.
@@ -367,7 +376,7 @@ struct NewConversationView: View {
         guard let pending = app.beginNewConversationCreation(
             editorSessionId: submitSessionId,
             originFolder: folder,
-            preferredCats: currentPref,
+            preferredCats: submission.preferredCats,
             expectTo: expectTo
         ) else {
             errorToast = "手机存储写不进去，这条没发出去。空出一些空间后再发"
@@ -383,7 +392,7 @@ struct NewConversationView: View {
         do {
             let created = try await startedClient.createConversation(
                 clientId: pending.createClientId,
-                preferredCats: pending.preferredCats.isEmpty ? nil : pending.preferredCats
+                preferredCats: pending.preferredCats
             )
             // Guard against pairing switch while POST /v1/conversations was on the wire.
             guard app.isCurrent(startedClient) else { return }
@@ -393,6 +402,7 @@ struct NewConversationView: View {
 
             app.seed(created)
             let store = app.store(for: created.id)
+            store.seedNewConversation(cat: submission.optimisticCat, defaultRecipients: submission.defaultRecipients)
             let sent = store.send(
                 pending.text,
                 images: pending.pictures,

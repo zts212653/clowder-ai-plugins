@@ -160,7 +160,14 @@ test('gateway end to end against a fake Cat Café', async (t) => {
     const room = upstream.io.to(`thread:${PLAIN}`);
     room.emit('agent_message', { type: 'status', catId: 'opus55', threadId: PLAIN, content: '在读示例稿', invocationId: 'exec_demo_plain', turnInvocationId: 'inv_demo_plain' });
     const status = await sse.waitFor((e) => e.event === 'status' && e.data.conversationId === PLAIN && e.data.status.kind === 'working');
-    assert.deepEqual(status.data.status, { kind: 'working', text: '在读示例稿', at: status.data.status.at, executionId: 'exec_demo_plain', invocationId: 'inv_demo_plain' });
+    assert.deepEqual(status.data.status, {
+      kind: 'working',
+      text: '在读示例稿',
+      at: status.data.status.at,
+      executionId: 'exec_demo_plain',
+      invocationId: 'inv_demo_plain',
+      cat: { id: 'opus55', name: '宪宪', model: 'Opus 5.5', avatarUrl: '/v1/avatars/opus55' },
+    });
     assertSameShape(status.data, sample('status'));
     room.emit('agent_message', { type: 'text', catId: 'opus55', threadId: PLAIN, content: '好，', invocationId: 'exec_demo_plain', turnInvocationId: 'inv_demo_plain' });
     room.emit('agent_message', { type: 'text', catId: 'opus55', threadId: PLAIN, content: '马上。', invocationId: 'exec_demo_plain', turnInvocationId: 'inv_demo_plain' });

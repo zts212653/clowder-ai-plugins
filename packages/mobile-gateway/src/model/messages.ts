@@ -10,6 +10,7 @@ import { blocksOf } from './blocks.js';
 import { FILES_ONLY_TEXT, filesOf, PICTURES_ONLY_TEXT, picturesOf } from './images.js';
 import { splitBubbles } from './bubbles.js';
 import { processOf, type UpstreamToolEvent } from './process.js';
+import type { ProposalResolutionLookup } from './proposals.js';
 import { splitReply } from './reply-split.js';
 import type { Message, MessageAuthor } from './protocol.js';
 
@@ -133,14 +134,19 @@ export function catIdOf(m: UpstreamMessage): string | null {
   return m.from?.catId ?? m.catId ?? null;
 }
 
-export function mapMessage(m: UpstreamMessage, conversationId: string, cats: CatNames): Message | null {
+export function mapMessage(
+  m: UpstreamMessage,
+  conversationId: string,
+  cats: CatNames,
+  resolutions?: ProposalResolutionLookup,
+): Message | null {
   const cls = classifyMessage(m);
   if (cls === 'drop') return null;
   const quote = quoteOf(m);
   // Pictures and files attached to the message itself come first, before rich blocks.
   const pictures = picturesOf(m.contentBlocks);
   const files = filesOf(m.contentBlocks);
-  const blocks = [...(pictures ? [pictures] : []), ...(files ? [files] : []), ...blocksOf(m.extra)];
+  const blocks = [...(pictures ? [pictures] : []), ...(files ? [files] : []), ...blocksOf(m.extra, resolutions)];
   // Markdown stays as written: the app resolves /thread/… and /group/… links itself.
   const split = cls === 'cat' ? splitReply(m, conversationId) : null;
   const written = split ? split.text : (m.content ?? '').trim() ? (m.content ?? '') : (quoteAttachment(m)?.comment ?? '');
