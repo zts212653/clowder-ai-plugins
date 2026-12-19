@@ -406,18 +406,60 @@ test('v6 polish P1-2: terminal proposal beats delayed pending GET; failed lookup
     const sse = events(g.port, key);
     await new Promise((r) => setTimeout(r, 50));
 
-    // 1. Lookup failure (404): MUST strip pending buttons and emit resolution.status='unknown' (not confirmed pending).
-    const failedRead = await call(g.port, 'GET', `/v1/conversations/${MAIN}`, { key });
-    const unknownCard = failedRead.body.messages.find((m: any) => m.id === mCard.id).blocks[0];
+    const readCard = async () => {
+      const r = await call(g.port, 'GET', `/v1/conversations/${MAIN}`, { key });
+      return r.body.messages.find((m: any) => m.id === mCard.id).blocks[0];
+    };
+
+    // 1. Cold lookup failure (404): MUST strip pending buttons and emit resolution.status='unknown' (not confirmed pending).
+    const unknownCard = await readCard();
     assert.equal(unknownCard.actions, undefined, 'failed proposal lookup must not expose stale pending buttons');
     assert.deepEqual(unknownCard.resolution, { status: 'unknown' });
 
     // 2. Host recovers with confirmed pending -> buttons appear cleanly.
     s.proposals.set(proposalId, pending);
-    const pendingRead = await call(g.port, 'GET', `/v1/conversations/${MAIN}`, { key });
-    const pendingCard = pendingRead.body.messages.find((m: any) => m.id === mCard.id).blocks[0];
+    const pendingCard = await readCard();
     assert.equal(pendingCard.resolution, undefined);
     assert.equal(pendingCard.actions.length, 2);
+
+    // 2a. Warm cache (previously pending) followed by 404 MUST invalidate stale pending buttons.
+    s.proposals.delete(proposalId);
+    const after404 = await readCard();
+    assert.equal(after404.actions, undefined, 'a warm pending entry must not survive a 404 verification failure');
+    assert.deepEqual(after404.resolution, { status: 'unknown' });
+    s.proposals.set(proposalId, pending);
+    assert.equal((await readCard()).actions.length, 2);
+
+    // 2b. Warm cache followed by 503 MUST also invalidate stale pending buttons, then recover on next 200 pending.
+    s.proposalReadStatus = () => 503;
+    const after503 = await readCard();
+    assert.equal(after503.actions, undefined, 'a warm pending entry must not survive a 503 verification failure');
+    assert.deepEqual(after503.resolution, { status: 'unknown' });
+    s.proposalReadStatus = undefined;
+    assert.equal((await readCard()).actions.length, 2);
+
+    // 2c. In-flight `approving` strips buttons (desktop ProposalCardV2 only shows buttons on `pending`) and stays non-terminal.
+    s.proposals.set(proposalId, { ...pending, status: 'approving' });
+    const deciding = await readCard();
+    assert.equal(deciding.actions, undefined, 'approving proposal must not expose pending buttons');
+    assert.deepEqual(deciding.resolution, { status: 'unknown' });
+    s.proposals.set(proposalId, pending);
+    assert.equal((await readCard()).actions.length, 2, 'approving must not be cached as terminal');
+
+    // 2d. Delayed failed refresh started on warm pending MUST NOT wipe a newer proposal state arrived in flight.
+    holdNextRead = true;
+    s.proposalReadStatus = () => 503;
+    const delayed503Promise = call(g.port, 'GET', `/v1/conversations/${MAIN}`, { key });
+    await until(() => heldReadStarted, 2000);
+    heldReadStarted = false;
+    s.proposalReadStatus = undefined;
+    const freshPending = await readCard();
+    assert.equal(freshPending.actions.length, 2);
+    held.release?.();
+    const delayed503Response = await delayed503Promise;
+    const delayed503Card = delayed503Response.body.messages.find((m: any) => m.id === mCard.id).blocks[0];
+    assert.equal(delayed503Card.resolution, undefined, 'delayed failed refresh must not erase a fresher cached pending state');
+    assert.equal(delayed503Card.actions.length, 2, 'delayed failed refresh must preserve buttons from fresher pending read');
 
     // 3. Out-of-order race: hold an earlier pending GET while live proposal_updated approves it.
     holdNextRead = true;

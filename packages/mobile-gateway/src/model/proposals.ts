@@ -105,7 +105,8 @@ export function parseUpstreamProposal(raw: unknown): UpstreamProposal | null {
 
 /**
  * Translates a host proposal record into a protocol `CardResolution`.
- * Returns `null` while the proposal is still pending/approving so its action buttons stay active.
+ * Only a confirmed `pending` proposal returns `null` (retaining original action labels);
+ * in-flight (`approving`) or unrecognized states map to `{ status: 'unknown' }` without actions.
  */
 export function toCardResolution(
   proposal: UpstreamProposal,
@@ -144,7 +145,9 @@ export function toCardResolution(
         status: 'expired',
         ...(proposal.expiredAt ? { decidedAt: proposal.expiredAt } : {}),
       };
-    default:
+    case 'pending':
       return null;
+    default:
+      return { status: 'unknown' };
   }
 }

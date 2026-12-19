@@ -218,7 +218,7 @@ takes the key it handed out with it); revoking the watch leaves the phone.
   foreground; the watch skips its reply notification tap when true (defaults to `false` when omitted).
 - `inThreadCatIds`: array of cat IDs that have spoken in or participate in this conversation (most recent speaker first), used by the `@` mention picker to put in-thread cats at the top (defaults to `[]` when omitted).
 - `defaultRecipients` (optional array of `CatRef`): whom the host's routing preview (`POST /api/routing/preview` with empty text) would send the next plain message to; omitted when unavailable.
-- Card blocks representing F128 thread proposals carry an optional `resolution` (`{"status": "approved" | "rejected" | "withdrawn" | "expired" | "superseded", "threadId"?, "threadTitle"?, "reason"?, "decidedAt"?}`) hydrated from `GET /api/proposals/:proposalId` and live `proposal_updated` events; once resolved, `actions` is omitted.
+- Card blocks representing F128 thread proposals carry an optional `resolution` (`{"status": "approved" | "rejected" | "withdrawn" | "expired" | "superseded" | "unknown", "threadId"?, "threadTitle"?, "reason"?, "decidedAt"?}`) hydrated from `GET /api/proposals/:proposalId` and live `proposal_updated` events; only a confirmed `pending` proposal retains `actions`. Unverifiable or in-flight (`approving`) states emit `unknown` without actions until the next successful read.
 
 `Message`:
 

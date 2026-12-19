@@ -108,6 +108,13 @@ export class GatewayStore {
     return this.#proposals.get(proposalId);
   }
 
+  /** Invalidates only the exact non-terminal snapshot a failed re-read started from, preserving any newer update. */
+  forgetUnverifiedProposal(previous: UpstreamProposal): void {
+    if (!isTerminalProposal(previous) && this.#proposals.get(previous.proposalId) === previous) {
+      this.#proposals.delete(previous.proposalId);
+    }
+  }
+
   setProposal(proposal: UpstreamProposal): void {
     const existing = this.#proposals.get(proposal.proposalId);
     if (existing && isTerminalProposal(existing) && !isTerminalProposal(proposal)) {

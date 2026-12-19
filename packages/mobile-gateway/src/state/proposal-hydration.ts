@@ -10,8 +10,8 @@ const PROPOSAL_FETCH_CONCURRENCY = 4;
 
 /**
  * Hydrates live host status for every F128 thread-proposal card in `messages` whose cached state is
- * missing or still non-terminal. Failures are logged and ignored so one unreachable proposal never
- * blocks loading a conversation.
+ * missing or still non-terminal. A failed lookup invalidates only the transient snapshot it started
+ * from so stale pending buttons never survive a lost decision, while never blocking conversation load.
  */
 export async function hydrateProposals(
   upstream: UpstreamClient,
@@ -36,12 +36,18 @@ export async function hydrateProposals(
     const batch = needed.slice(i, i + PROPOSAL_FETCH_CONCURRENCY);
     await Promise.all(
       batch.map(async (proposalId) => {
+        const previous = store.getProposal(proposalId);
+        if (previous && isTerminalProposal(previous)) return;
         try {
           const proposal = await readProposal(upstream, proposalId);
-          if (proposal) store.setProposal(proposal);
+          if (proposal?.proposalId === proposalId) {
+            store.setProposal(proposal);
+            return;
+          }
         } catch (error) {
           log('warn', 'mobile gateway: proposal read failed', { proposalId, error: String(error) });
         }
+        if (previous) store.forgetUnverifiedProposal(previous);
       }),
     );
   }
