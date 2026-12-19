@@ -88,6 +88,8 @@ final class AppModel {
     var showSettings = false { didSet { updateSheetFlag() } }
     var showStale = false { didSet { updateSheetFlag() } }
     var showQuiet = false { didSet { updateSheetFlag() } }
+    var showTodo = false { didSet { updateSheetFlag() } }
+    let todo = TodoStore()
     /// Screen 8 full-screen work viewer; closing returns to the exact screen that opened it.
     var presentedWork: PresentedWork? {
         didSet {
@@ -304,6 +306,8 @@ final class AppModel {
         showSettings = false
         showStale = false
         showQuiet = false
+        showTodo = false
+        todo.reset()
         presentedWork = nil
         workChatConversationId = nil
         mentionCats = []
@@ -570,6 +574,7 @@ final class AppModel {
         updateFocus()
         Task { await refreshHome() }
         Task { await refreshCats() }
+        Task { await todo.refresh(client: client, fresh: false) }
         if eventTask == nil { startEvents() }
     }
 
@@ -1049,7 +1054,7 @@ final class AppModel {
     }
 
     private func updateSheetFlag() {
-        let next = showMore || showSettings || showStale || showQuiet || presentedWork != nil
+        let next = showMore || showSettings || showStale || showQuiet || showTodo || presentedWork != nil
         guard next != sheetShown else { return }
         sheetShown = next
         if next {
@@ -1208,6 +1213,7 @@ final class AppModel {
     private func refreshAfterReconnect() async {
         await refreshHome()
         await refreshCats()
+        await todo.refresh(client: client, fresh: false)
         if let id = focusedConversationId { await stores[id]?.refresh() }
     }
 
@@ -1224,8 +1230,8 @@ final class AppModel {
             stores[d.conversationId]?.apply(delta: d)
         case .message(let m):
             stores[m.conversationId]?.apply(message: m)
-        case .attention:
-            break
+        case .attention(let ev):
+            todo.handleAttentionEvent(ev, client: client)
         case .reset:
             // The gateway lost track (or started again): read everything again. Homes carry the
             // gateway's run, so the ledger needs no telling which ones came later.

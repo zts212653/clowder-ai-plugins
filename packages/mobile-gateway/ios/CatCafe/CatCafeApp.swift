@@ -117,6 +117,9 @@ struct RootView: View {
                 .sheet(isPresented: $app.showQuiet) {
                     QuietSheet()
                 }
+                .sheet(isPresented: $app.showTodo) {
+                    TodoPanelSheet()
+                }
 
                 if app.drawerOpen {
                     DrawerOverlay()

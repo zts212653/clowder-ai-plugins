@@ -7,8 +7,8 @@ import Foundation
 /// to read-only full text + `mobile.todo.unsupportedCardNotice`.
 public enum ApprovalCardVersionGate {
     public static let supportedVersions: [String: Int] = [
-        "F128": 1,
-        "F139": 1,
+        "F128": 2,
+        "F139": 2,
         "F221": 1,
     ]
 
@@ -107,6 +107,32 @@ public struct ApprovalCardContractInput: Codable, Sendable {
     }
 }
 
+public struct ApprovalRoundLocalAskSent: Codable, Sendable, Hashable {
+    public let text: String
+    public let at: Int64
+
+    public init(text: String, at: Int64) {
+        self.text = text
+        self.at = at
+    }
+}
+
+public struct ApprovalRoundLocalAsk: Codable, Sendable, Hashable {
+    public var sending: Bool?
+    public var sent: ApprovalRoundLocalAskSent?
+    public var approving: Bool?
+
+    public init(
+        sending: Bool? = nil,
+        sent: ApprovalRoundLocalAskSent? = nil,
+        approving: Bool? = nil
+    ) {
+        self.sending = sending
+        self.sent = sent
+        self.approving = approving
+    }
+}
+
 public struct ApprovalRoundContractInput: Codable, Sendable {
     public let name: String
     public let items: [OwnerAttentionItem]
@@ -115,6 +141,7 @@ public struct ApprovalRoundContractInput: Codable, Sendable {
     public let writingIds: [String]
     public let ownerUserId: String
     public let drafts: [String: ThreadApproveDraft]?
+    public let localAsk: ApprovalRoundLocalAsk?
 
     public init(
         name: String = "",
@@ -123,7 +150,8 @@ public struct ApprovalRoundContractInput: Codable, Sendable {
         decidedIds: [String] = [],
         writingIds: [String] = [],
         ownerUserId: String,
-        drafts: [String: ThreadApproveDraft]? = nil
+        drafts: [String: ThreadApproveDraft]? = nil,
+        localAsk: ApprovalRoundLocalAsk? = nil
     ) {
         self.name = name
         self.items = items
@@ -132,6 +160,7 @@ public struct ApprovalRoundContractInput: Codable, Sendable {
         self.writingIds = writingIds
         self.ownerUserId = ownerUserId
         self.drafts = drafts
+        self.localAsk = localAsk
     }
 }
 
@@ -201,6 +230,7 @@ public struct ApprovalCardDerivation: Sendable {
     public let fields: [ApprovalContractField]
     public let context: JSONValue?
     public let changes: [JSONValue]?
+    public let noticeKeys: [String]?
     public let content: JSONValue?
     public let originalText: [String: JSONValue]?
     public let actions: [ApprovalContractAction]
@@ -223,6 +253,7 @@ public struct ApprovalCardDerivation: Sendable {
         }
         if let context { obj["context"] = context }
         if let changes { obj["changes"] = .array(changes) }
+        if let noticeKeys { obj["noticeKeys"] = .array(noticeKeys.map { .string($0) }) }
         if let content { obj["content"] = content }
         if let originalText { obj["originalText"] = .object(originalText) }
         return .object(obj)
@@ -234,9 +265,22 @@ public enum DecisionRoundEntry: Sendable, Hashable {
     case round(key: String, items: [OwnerAttentionItem])
 }
 
+public struct ApprovalRoundButton: Sendable, Hashable {
+    public let copyKey: String
+    public let enabled: Bool
+
+    public func toJSON() -> JSONValue {
+        .object([
+            "copyKey": .string(copyKey),
+            "enabled": .bool(enabled),
+        ])
+    }
+}
+
 public struct ApprovalRoundApprovePlan: Sendable {
     public let copyKey: String
     public let parameters: [Int]
+    public let enabled: Bool
     public let ids: [String]
     public let requests: [ApprovalContractRequest]
 
@@ -244,6 +288,7 @@ public struct ApprovalRoundApprovePlan: Sendable {
         .object([
             "copyKey": .string(copyKey),
             "parameters": .array(parameters.map { .int($0) }),
+            "enabled": .bool(enabled),
             "ids": .array(ids.map { .string($0) }),
             "requests": .array(requests.map { $0.toJSON() }),
         ])
@@ -253,13 +298,19 @@ public struct ApprovalRoundApprovePlan: Sendable {
 public struct ApprovalRoundRevisionPlan: Sendable {
     public let copyKey: String
     public let count: Int
-    public let request: ApprovalContractRequest
+    public let inputDisabled: Bool
+    public let clear: ApprovalRoundButton?
+    public let send: ApprovalRoundButton?
+    public let request: ApprovalContractRequest?
 
     public func toJSON() -> JSONValue {
         .object([
             "copyKey": .string(copyKey),
             "count": .int(count),
-            "request": request.toJSON(),
+            "inputDisabled": .bool(inputDisabled),
+            "clear": clear?.toJSON() ?? .null,
+            "send": send?.toJSON() ?? .null,
+            "request": request?.toJSON() ?? .null,
         ])
     }
 }
@@ -268,6 +319,7 @@ public struct ApprovalRoundDerivation: Sendable {
     public let producerId: String
     public let cardContractVersion: Int
     public let entries: [DecisionRoundEntry]
+    public let askPhase: String
     public let waitingIds: [String]
     public let changesByItemId: [(id: String, changes: [JSONValue])]
     public let approve: ApprovalRoundApprovePlan?
@@ -289,6 +341,7 @@ public struct ApprovalRoundDerivation: Sendable {
                     ])
                 }
             }),
+            "askPhase": .string(askPhase),
             "waitingIds": .array(waitingIds.map { .string($0) }),
             "changes": .array(changesByItemId.map { pair in
                 .object(["id": .string(pair.id), "changes": .array(pair.changes)])
@@ -356,6 +409,7 @@ public enum ApprovalCardContract {
                 fields: [],
                 context: nil,
                 changes: nil,
+                noticeKeys: nil,
                 content: nil,
                 originalText: input.item.detail,
                 actions: [],
@@ -395,6 +449,7 @@ public enum ApprovalCardContract {
             fields: [],
             context: nil,
             changes: nil,
+            noticeKeys: nil,
             content: nil,
             originalText: item.detail,
             actions: [],
@@ -564,6 +619,7 @@ public enum ApprovalCardContract {
             fields: fields,
             context: context,
             changes: nil,
+            noticeKeys: nil,
             content: nil,
             originalText: nil,
             actions: actions,
@@ -887,6 +943,14 @@ public enum ApprovalCardContract {
         ))
 
         let changes = scheduleChanges(mutation: mutation, task: task)
+        var noticeKeys: [String] = []
+        if status == "applying" {
+            noticeKeys.append("scheduleApprovalCopy.applying")
+        }
+        if drifted && status == "pending" {
+            let driftLeaf = kind == "update" ? "scheduleUpdateDrift" : "scheduleDeleteDrift"
+            noticeKeys.append("approvalResultLineCopy.\(driftLeaf)")
+        }
         let effect = scheduleEffect(p: p, task: task)
         let receiptKeys: [String] = terminal
             ? approvalResultWordKeys(
@@ -908,6 +972,7 @@ public enum ApprovalCardContract {
             fields: fields,
             context: nil,
             changes: changes,
+            noticeKeys: noticeKeys,
             content: nil,
             originalText: nil,
             actions: actions,
@@ -1199,6 +1264,7 @@ public enum ApprovalCardContract {
             fields: fields,
             context: nil,
             changes: nil,
+            noticeKeys: nil,
             content: content,
             originalText: nil,
             actions: actions,
@@ -1289,6 +1355,7 @@ public enum ApprovalCardContract {
         let decidedSet = Set(input.decidedIds)
         let writingSet = Set(input.writingIds)
         let free = input.items.filter { !decidedSet.contains($0.id) && !writingSet.contains($0.id) }
+        let local = input.localAsk ?? ApprovalRoundLocalAsk()
 
         // roundAskState
         var latestAsk: ApprovalRoundAsk?
@@ -1302,21 +1369,39 @@ public enum ApprovalCardContract {
                 }
             }
         }
-        let waitingIds: [String]
+        let askedAnswer: ApprovalRoundAnswer?
+        let askedWaitingIds: [String]
         if let latest = latestAsk {
             let after = input.items
                 .map { $0.decision?.approval?.createdAt ?? 0 }
                 .filter { $0 > latest.requestedAt }
-            let answer: ApprovalRoundAnswer? = latest.answer ?? (after.isEmpty ? nil : ApprovalRoundAnswer(count: after.count, at: after.max()!))
-            if answer != nil {
-                waitingIds = []
+            askedAnswer = latest.answer ?? (after.isEmpty ? nil : ApprovalRoundAnswer(count: after.count, at: after.max()!))
+            if askedAnswer != nil {
+                askedWaitingIds = []
             } else {
-                waitingIds = input.items
+                askedWaitingIds = input.items
                     .filter { !decidedSet.contains($0.id) && $0.decision?.approval?.round?.ask?.messageId == latest.messageId }
                     .map(\.id)
             }
         } else {
-            waitingIds = []
+            askedAnswer = nil
+            askedWaitingIds = []
+        }
+
+        // roundLocalAskState
+        let sentUnlisted = local.sent != nil && latestAsk?.instruction != local.sent?.text
+        let waitingIds: [String] = sentUnlisted ? free.map(\.id) : askedWaitingIds
+        let askPhase: String
+        if local.sending == true {
+            askPhase = "sending"
+        } else if sentUnlisted {
+            askPhase = "sent-unlisted"
+        } else if askedAnswer != nil {
+            askPhase = "answered"
+        } else if !waitingIds.isEmpty {
+            askPhase = "waiting"
+        } else {
+            askPhase = "idle"
         }
 
         let waitingSet = Set(waitingIds)
@@ -1325,14 +1410,28 @@ public enum ApprovalCardContract {
 
         // roundFooterPolicy
         let actionable = free.filter { !waitingSet.contains($0.id) }
-        let typing = !input.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let trimmedInstruction = input.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        let typing = !trimmedInstruction.isEmpty
+        let sending = local.sending == true
+        let approving = local.approving == true
         let schedules = producer == "F139"
-        let showApprove = !typing && !actionable.isEmpty
+        let showApprove = !typing && !sending && !actionable.isEmpty
+        let approveEnabled = !approving
+        let inputDisabled = sending
+        let canSend = typing && !sending
+        let showAskActions = typing
+        let sendKey = sending ? "askSending" : "askSend"
+        let clearKey = "askClear"
         let canAsk = producer == "F128" && free.count >= 2 && waitingSet.isEmpty
         let allActionable = actionable.count == input.items.count
-        let approveKey = allActionable
-            ? (schedules ? "approveAllSchedules" : "approveAll")
-            : (schedules ? "approveRestSchedules" : "approveRest")
+        let approveKey: String
+        if approving {
+            approveKey = "approving"
+        } else if allActionable {
+            approveKey = schedules ? "approveAllSchedules" : "approveAll"
+        } else {
+            approveKey = schedules ? "approveRestSchedules" : "approveRest"
+        }
         let approveArgs = allActionable ? [] : [actionable.count]
 
         // roundApproveTargets
@@ -1345,10 +1444,11 @@ public enum ApprovalCardContract {
             ? ApprovalRoundApprovePlan(
                 copyKey: "mailboxV2RoundCopy.\(approveKey)",
                 parameters: approveArgs,
+                enabled: approveEnabled,
                 ids: actionable.compactMap { $0.decision?.approval?.proposalId },
                 requests: writeItems.compactMap { item -> ApprovalContractRequest? in
                     guard let approval = item.decision?.approval else { return nil }
-                    if producer == "F128" {
+                    if approval.sourceFeatureId == "F128" {
                         let body = threadApproveBody(detail: approval.detail, draft: input.drafts?[approval.proposalId])
                         return ApprovalContractRequest(
                             method: "POST",
@@ -1367,8 +1467,8 @@ public enum ApprovalCardContract {
             : nil
 
         let freeProposalIds = free.compactMap { $0.decision?.approval?.proposalId }
-        let revisionPlan: ApprovalRoundRevisionPlan?
-        if canAsk {
+        let revisionRequest: ApprovalContractRequest?
+        if canSend && !freeProposalIds.isEmpty {
             var effortEdits: [String: JSONValue] = [:]
             for id in freeProposalIds {
                 if let efforts = input.drafts?[id]?.memberEfforts {
@@ -1377,28 +1477,36 @@ public enum ApprovalCardContract {
             }
             var body: [String: JSONValue] = [
                 "proposalIds": .array(freeProposalIds.map { .string($0) }),
-                "instruction": .string(input.instruction.trimmingCharacters(in: .whitespacesAndNewlines)),
+                "instruction": .string(trimmedInstruction),
             ]
             if !effortEdits.isEmpty {
                 body["memberEffortsByProposal"] = .object(effortEdits)
             }
-            revisionPlan = ApprovalRoundRevisionPlan(
-                copyKey: "mailboxV2RoundCopy.askPlaceholder",
-                count: free.count,
-                request: ApprovalContractRequest(
-                    method: "POST",
-                    path: "/api/proposals/request-revision",
-                    body: .object(body)
-                )
+            revisionRequest = ApprovalContractRequest(
+                method: "POST",
+                path: "/api/proposals/request-revision",
+                body: .object(body)
             )
         } else {
-            revisionPlan = nil
+            revisionRequest = nil
         }
+
+        let revisionPlan: ApprovalRoundRevisionPlan? = canAsk
+            ? ApprovalRoundRevisionPlan(
+                copyKey: "mailboxV2RoundCopy.askPlaceholder",
+                count: free.count,
+                inputDisabled: inputDisabled,
+                clear: showAskActions ? ApprovalRoundButton(copyKey: "mailboxV2RoundCopy.\(clearKey)", enabled: !inputDisabled) : nil,
+                send: showAskActions ? ApprovalRoundButton(copyKey: "mailboxV2RoundCopy.\(sendKey)", enabled: canSend) : nil,
+                request: revisionRequest
+            )
+            : nil
 
         return ApprovalRoundDerivation(
             producerId: producer,
             cardContractVersion: version,
             entries: decisionEntries(input.items),
+            askPhase: askPhase,
             waitingIds: waitingIds,
             changesByItemId: input.items.map { ($0.id, roundChanges(for: $0)) },
             approve: approvePlan,

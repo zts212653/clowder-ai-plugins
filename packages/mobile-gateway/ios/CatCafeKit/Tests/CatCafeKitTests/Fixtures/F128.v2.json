@@ -1,7 +1,7 @@
 {
   "v": 1,
   "producerId": "F128",
-  "cardContractVersion": 1,
+  "cardContractVersion": 2,
   "cases": [
     {
       "input": {
@@ -94,7 +94,7 @@
       },
       "expected": {
         "producerId": "F128",
-        "cardContractVersion": 1,
+        "cardContractVersion": 2,
         "proposalId": "example-thread-proposal",
         "title": "Example investigation",
         "mode": "native",
@@ -259,7 +259,7 @@
       },
       "expected": {
         "producerId": "F128",
-        "cardContractVersion": 1,
+        "cardContractVersion": 2,
         "proposalId": "example-thread-proposal",
         "title": "Example investigation",
         "mode": "native",
@@ -424,7 +424,7 @@
       },
       "expected": {
         "producerId": "F128",
-        "cardContractVersion": 1,
+        "cardContractVersion": 2,
         "proposalId": "example-thread-proposal",
         "title": "Example investigation",
         "mode": "native",
@@ -580,7 +580,7 @@
       },
       "expected": {
         "producerId": "F128",
-        "cardContractVersion": 1,
+        "cardContractVersion": 2,
         "proposalId": "example-thread-proposal",
         "title": "Example investigation",
         "mode": "native",
@@ -748,7 +748,7 @@
       },
       "expected": {
         "producerId": "F128",
-        "cardContractVersion": 1,
+        "cardContractVersion": 2,
         "proposalId": "example-thread-proposal",
         "title": "Example investigation",
         "mode": "native",
@@ -915,7 +915,7 @@
       },
       "expected": {
         "producerId": "F128",
-        "cardContractVersion": 1,
+        "cardContractVersion": 2,
         "proposalId": "example-thread-proposal",
         "title": "Example investigation",
         "mode": "native",
@@ -1076,7 +1076,7 @@
       },
       "expected": {
         "producerId": "F128",
-        "cardContractVersion": 1,
+        "cardContractVersion": 2,
         "proposalId": "example-thread-proposal",
         "title": "Example investigation",
         "mode": "native",
@@ -1234,7 +1234,7 @@
       },
       "expected": {
         "producerId": "F128",
-        "cardContractVersion": 1,
+        "cardContractVersion": 2,
         "proposalId": "example-thread-proposal",
         "title": "Example investigation",
         "mode": "read-only",
@@ -1400,7 +1400,7 @@
       },
       "expected": {
         "producerId": "F128",
-        "cardContractVersion": 1,
+        "cardContractVersion": 2,
         "proposalId": "example-thread-proposal",
         "title": "Example investigation",
         "mode": "native",
@@ -1539,7 +1539,7 @@
       },
       "expected": {
         "producerId": "F128",
-        "cardContractVersion": 1,
+        "cardContractVersion": 2,
         "proposalId": "example-thread-proposal",
         "title": "Example investigation",
         "mode": "native",
@@ -1680,7 +1680,7 @@
       },
       "expected": {
         "producerId": "F128",
-        "cardContractVersion": 1,
+        "cardContractVersion": 2,
         "proposalId": "example-thread-proposal",
         "title": "Example investigation",
         "mode": "native",
@@ -1862,7 +1862,7 @@
       },
       "expected": {
         "producerId": "F128",
-        "cardContractVersion": 1,
+        "cardContractVersion": 2,
         "entries": [
           {
             "kind": "round",
@@ -1870,6 +1870,7 @@
             "ids": ["approval:F128:example-a", "approval:F128:example-b"]
           }
         ],
+        "askPhase": "idle",
         "waitingIds": [],
         "changes": [
           {
@@ -1884,6 +1885,7 @@
         "approve": {
           "copyKey": "mailboxV2RoundCopy.approveAll",
           "parameters": [],
+          "enabled": true,
           "ids": ["example-a", "example-b"],
           "requests": [
             {
@@ -1909,14 +1911,10 @@
         "revision": {
           "copyKey": "mailboxV2RoundCopy.askPlaceholder",
           "count": 2,
-          "request": {
-            "method": "POST",
-            "path": "/api/proposals/request-revision",
-            "body": {
-              "proposalIds": ["example-a", "example-b"],
-              "instruction": ""
-            }
-          }
+          "inputDisabled": false,
+          "clear": null,
+          "send": null,
+          "request": null
         }
       }
     },
@@ -2052,7 +2050,7 @@
       },
       "expected": {
         "producerId": "F128",
-        "cardContractVersion": 1,
+        "cardContractVersion": 2,
         "entries": [
           {
             "kind": "round",
@@ -2060,6 +2058,7 @@
             "ids": ["approval:F128:example-a", "approval:F128:example-b"]
           }
         ],
+        "askPhase": "idle",
         "waitingIds": [],
         "changes": [
           {
@@ -2075,6 +2074,15 @@
         "revision": {
           "copyKey": "mailboxV2RoundCopy.askPlaceholder",
           "count": 2,
+          "inputDisabled": false,
+          "clear": {
+            "copyKey": "mailboxV2RoundCopy.askClear",
+            "enabled": true
+          },
+          "send": {
+            "copyKey": "mailboxV2RoundCopy.askSend",
+            "enabled": true
+          },
           "request": {
             "method": "POST",
             "path": "/api/proposals/request-revision",
@@ -2083,6 +2091,933 @@
               "instruction": "Use the same example, change the plan"
             }
           }
+        }
+      }
+    },
+    {
+      "input": {
+        "name": "sending-revision",
+        "ownerUserId": "example-owner",
+        "items": [
+          {
+            "kind": "decision",
+            "id": "approval:F128:example-a",
+            "version": "example:example-a",
+            "group": "decisions",
+            "threadId": "example-origin",
+            "threadTitle": "Example origin",
+            "catId": "example-cat",
+            "ask": null,
+            "at": 1700000000000,
+            "home": null,
+            "decision": {
+              "decisionRef": "approval:F128:example-a",
+              "kind": "approval",
+              "summary": "Example investigation",
+              "linkedNeedsMe": [],
+              "approval": {
+                "proposalId": "example-a",
+                "sourceFeatureId": "F128",
+                "requesterCatId": "example-cat",
+                "createdAt": 1700000000000,
+                "inlineApprovable": true,
+                "summary": "Example investigation",
+                "detail": {
+                  "title": "Example investigation",
+                  "reason": "Check the proposed result",
+                  "parentThreadId": "example-parent",
+                  "preferredCats": ["example-cat"],
+                  "projectPath": "/example/project",
+                  "initialMessage": "Read the **complete** example.\nKeep the second paragraph.",
+                  "reportingMode": "final-only",
+                  "declaredWorkMode": "investigation",
+                  "memberEfforts": {
+                    "example-cat": "medium"
+                  },
+                  "suggestedGroupId": "example-group",
+                  "suggestedPinned": true
+                },
+                "navigation": {
+                  "state": "anchored",
+                  "originRef": {
+                    "kind": "message",
+                    "threadId": "example-origin",
+                    "messageId": "origin-example-a"
+                  },
+                  "approvalCardRef": {
+                    "threadId": "example-origin",
+                    "messageId": "card-example-a"
+                  }
+                },
+                "resolution": "open",
+                "materialization": {
+                  "state": "not_started"
+                },
+                "round": {
+                  "key": "example-round"
+                }
+              }
+            }
+          },
+          {
+            "kind": "decision",
+            "id": "approval:F128:example-b",
+            "version": "example:example-b",
+            "group": "decisions",
+            "threadId": "example-origin",
+            "threadTitle": "Example origin",
+            "catId": "example-cat",
+            "ask": null,
+            "at": 1700000000000,
+            "home": null,
+            "decision": {
+              "decisionRef": "approval:F128:example-b",
+              "kind": "approval",
+              "summary": "Example investigation",
+              "linkedNeedsMe": [],
+              "approval": {
+                "proposalId": "example-b",
+                "sourceFeatureId": "F128",
+                "requesterCatId": "example-cat",
+                "createdAt": 1700000000000,
+                "inlineApprovable": true,
+                "summary": "Example investigation",
+                "detail": {
+                  "title": "Example investigation",
+                  "reason": "Check the proposed result",
+                  "parentThreadId": "example-parent",
+                  "preferredCats": ["example-cat"],
+                  "projectPath": "/example/project",
+                  "initialMessage": "Read the **complete** example.\nKeep the second paragraph.",
+                  "reportingMode": "final-only",
+                  "declaredWorkMode": "investigation",
+                  "memberEfforts": {
+                    "example-cat": "medium"
+                  },
+                  "suggestedGroupId": "example-group",
+                  "suggestedPinned": true
+                },
+                "navigation": {
+                  "state": "anchored",
+                  "originRef": {
+                    "kind": "message",
+                    "threadId": "example-origin",
+                    "messageId": "origin-example-b"
+                  },
+                  "approvalCardRef": {
+                    "threadId": "example-origin",
+                    "messageId": "card-example-b"
+                  }
+                },
+                "resolution": "open",
+                "materialization": {
+                  "state": "not_started"
+                },
+                "round": {
+                  "key": "example-round"
+                }
+              }
+            }
+          }
+        ],
+        "instruction": "Change the example scope",
+        "decidedIds": [],
+        "writingIds": [],
+        "localAsk": {
+          "sending": true
+        }
+      },
+      "expected": {
+        "producerId": "F128",
+        "cardContractVersion": 2,
+        "entries": [
+          {
+            "kind": "round",
+            "key": "example-round",
+            "ids": ["approval:F128:example-a", "approval:F128:example-b"]
+          }
+        ],
+        "askPhase": "sending",
+        "waitingIds": [],
+        "changes": [
+          {
+            "id": "approval:F128:example-a",
+            "changes": []
+          },
+          {
+            "id": "approval:F128:example-b",
+            "changes": []
+          }
+        ],
+        "approve": null,
+        "revision": {
+          "copyKey": "mailboxV2RoundCopy.askPlaceholder",
+          "count": 2,
+          "inputDisabled": true,
+          "clear": {
+            "copyKey": "mailboxV2RoundCopy.askClear",
+            "enabled": false
+          },
+          "send": {
+            "copyKey": "mailboxV2RoundCopy.askSending",
+            "enabled": false
+          },
+          "request": null
+        }
+      }
+    },
+    {
+      "input": {
+        "name": "sent-before-listed",
+        "ownerUserId": "example-owner",
+        "items": [
+          {
+            "kind": "decision",
+            "id": "approval:F128:example-a",
+            "version": "example:example-a",
+            "group": "decisions",
+            "threadId": "example-origin",
+            "threadTitle": "Example origin",
+            "catId": "example-cat",
+            "ask": null,
+            "at": 1700000000000,
+            "home": null,
+            "decision": {
+              "decisionRef": "approval:F128:example-a",
+              "kind": "approval",
+              "summary": "Example investigation",
+              "linkedNeedsMe": [],
+              "approval": {
+                "proposalId": "example-a",
+                "sourceFeatureId": "F128",
+                "requesterCatId": "example-cat",
+                "createdAt": 1700000000000,
+                "inlineApprovable": true,
+                "summary": "Example investigation",
+                "detail": {
+                  "title": "Example investigation",
+                  "reason": "Check the proposed result",
+                  "parentThreadId": "example-parent",
+                  "preferredCats": ["example-cat"],
+                  "projectPath": "/example/project",
+                  "initialMessage": "Read the **complete** example.\nKeep the second paragraph.",
+                  "reportingMode": "final-only",
+                  "declaredWorkMode": "investigation",
+                  "memberEfforts": {
+                    "example-cat": "medium"
+                  },
+                  "suggestedGroupId": "example-group",
+                  "suggestedPinned": true
+                },
+                "navigation": {
+                  "state": "anchored",
+                  "originRef": {
+                    "kind": "message",
+                    "threadId": "example-origin",
+                    "messageId": "origin-example-a"
+                  },
+                  "approvalCardRef": {
+                    "threadId": "example-origin",
+                    "messageId": "card-example-a"
+                  }
+                },
+                "resolution": "open",
+                "materialization": {
+                  "state": "not_started"
+                },
+                "round": {
+                  "key": "example-round"
+                }
+              }
+            }
+          },
+          {
+            "kind": "decision",
+            "id": "approval:F128:example-b",
+            "version": "example:example-b",
+            "group": "decisions",
+            "threadId": "example-origin",
+            "threadTitle": "Example origin",
+            "catId": "example-cat",
+            "ask": null,
+            "at": 1700000000000,
+            "home": null,
+            "decision": {
+              "decisionRef": "approval:F128:example-b",
+              "kind": "approval",
+              "summary": "Example investigation",
+              "linkedNeedsMe": [],
+              "approval": {
+                "proposalId": "example-b",
+                "sourceFeatureId": "F128",
+                "requesterCatId": "example-cat",
+                "createdAt": 1700000000000,
+                "inlineApprovable": true,
+                "summary": "Example investigation",
+                "detail": {
+                  "title": "Example investigation",
+                  "reason": "Check the proposed result",
+                  "parentThreadId": "example-parent",
+                  "preferredCats": ["example-cat"],
+                  "projectPath": "/example/project",
+                  "initialMessage": "Read the **complete** example.\nKeep the second paragraph.",
+                  "reportingMode": "final-only",
+                  "declaredWorkMode": "investigation",
+                  "memberEfforts": {
+                    "example-cat": "medium"
+                  },
+                  "suggestedGroupId": "example-group",
+                  "suggestedPinned": true
+                },
+                "navigation": {
+                  "state": "anchored",
+                  "originRef": {
+                    "kind": "message",
+                    "threadId": "example-origin",
+                    "messageId": "origin-example-b"
+                  },
+                  "approvalCardRef": {
+                    "threadId": "example-origin",
+                    "messageId": "card-example-b"
+                  }
+                },
+                "resolution": "open",
+                "materialization": {
+                  "state": "not_started"
+                },
+                "round": {
+                  "key": "example-round"
+                }
+              }
+            }
+          }
+        ],
+        "instruction": "",
+        "decidedIds": [],
+        "writingIds": [],
+        "localAsk": {
+          "sent": {
+            "text": "Change the example scope",
+            "at": 1700000000100
+          }
+        }
+      },
+      "expected": {
+        "producerId": "F128",
+        "cardContractVersion": 2,
+        "entries": [
+          {
+            "kind": "round",
+            "key": "example-round",
+            "ids": ["approval:F128:example-a", "approval:F128:example-b"]
+          }
+        ],
+        "askPhase": "sent-unlisted",
+        "waitingIds": ["approval:F128:example-a", "approval:F128:example-b"],
+        "changes": [
+          {
+            "id": "approval:F128:example-a",
+            "changes": []
+          },
+          {
+            "id": "approval:F128:example-b",
+            "changes": []
+          }
+        ],
+        "approve": null,
+        "revision": null
+      }
+    },
+    {
+      "input": {
+        "name": "listed-after-send",
+        "ownerUserId": "example-owner",
+        "items": [
+          {
+            "kind": "decision",
+            "id": "approval:F128:example-a",
+            "version": "example:example-a",
+            "group": "decisions",
+            "threadId": "example-origin",
+            "threadTitle": "Example origin",
+            "catId": "example-cat",
+            "ask": null,
+            "at": 1700000000000,
+            "home": null,
+            "decision": {
+              "decisionRef": "approval:F128:example-a",
+              "kind": "approval",
+              "summary": "Example investigation",
+              "linkedNeedsMe": [],
+              "approval": {
+                "proposalId": "example-a",
+                "sourceFeatureId": "F128",
+                "requesterCatId": "example-cat",
+                "createdAt": 1700000000000,
+                "inlineApprovable": true,
+                "summary": "Example investigation",
+                "detail": {
+                  "title": "Example investigation",
+                  "reason": "Check the proposed result",
+                  "parentThreadId": "example-parent",
+                  "preferredCats": ["example-cat"],
+                  "projectPath": "/example/project",
+                  "initialMessage": "Read the **complete** example.\nKeep the second paragraph.",
+                  "reportingMode": "final-only",
+                  "declaredWorkMode": "investigation",
+                  "memberEfforts": {
+                    "example-cat": "medium"
+                  },
+                  "suggestedGroupId": "example-group",
+                  "suggestedPinned": true
+                },
+                "navigation": {
+                  "state": "anchored",
+                  "originRef": {
+                    "kind": "message",
+                    "threadId": "example-origin",
+                    "messageId": "origin-example-a"
+                  },
+                  "approvalCardRef": {
+                    "threadId": "example-origin",
+                    "messageId": "card-example-a"
+                  }
+                },
+                "resolution": "open",
+                "materialization": {
+                  "state": "not_started"
+                },
+                "round": {
+                  "key": "example-round",
+                  "ask": {
+                    "messageId": "example-revision-request",
+                    "instruction": "Change the example scope",
+                    "requestedAt": 1700000000100,
+                    "count": 2
+                  }
+                }
+              }
+            }
+          },
+          {
+            "kind": "decision",
+            "id": "approval:F128:example-b",
+            "version": "example:example-b",
+            "group": "decisions",
+            "threadId": "example-origin",
+            "threadTitle": "Example origin",
+            "catId": "example-cat",
+            "ask": null,
+            "at": 1700000000000,
+            "home": null,
+            "decision": {
+              "decisionRef": "approval:F128:example-b",
+              "kind": "approval",
+              "summary": "Example investigation",
+              "linkedNeedsMe": [],
+              "approval": {
+                "proposalId": "example-b",
+                "sourceFeatureId": "F128",
+                "requesterCatId": "example-cat",
+                "createdAt": 1700000000000,
+                "inlineApprovable": true,
+                "summary": "Example investigation",
+                "detail": {
+                  "title": "Example investigation",
+                  "reason": "Check the proposed result",
+                  "parentThreadId": "example-parent",
+                  "preferredCats": ["example-cat"],
+                  "projectPath": "/example/project",
+                  "initialMessage": "Read the **complete** example.\nKeep the second paragraph.",
+                  "reportingMode": "final-only",
+                  "declaredWorkMode": "investigation",
+                  "memberEfforts": {
+                    "example-cat": "medium"
+                  },
+                  "suggestedGroupId": "example-group",
+                  "suggestedPinned": true
+                },
+                "navigation": {
+                  "state": "anchored",
+                  "originRef": {
+                    "kind": "message",
+                    "threadId": "example-origin",
+                    "messageId": "origin-example-b"
+                  },
+                  "approvalCardRef": {
+                    "threadId": "example-origin",
+                    "messageId": "card-example-b"
+                  }
+                },
+                "resolution": "open",
+                "materialization": {
+                  "state": "not_started"
+                },
+                "round": {
+                  "key": "example-round",
+                  "ask": {
+                    "messageId": "example-revision-request",
+                    "instruction": "Change the example scope",
+                    "requestedAt": 1700000000100,
+                    "count": 2
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "instruction": "",
+        "decidedIds": [],
+        "writingIds": [],
+        "localAsk": {
+          "sent": {
+            "text": "Change the example scope",
+            "at": 1700000000100
+          }
+        }
+      },
+      "expected": {
+        "producerId": "F128",
+        "cardContractVersion": 2,
+        "entries": [
+          {
+            "kind": "round",
+            "key": "example-round",
+            "ids": ["approval:F128:example-a", "approval:F128:example-b"]
+          }
+        ],
+        "askPhase": "waiting",
+        "waitingIds": ["approval:F128:example-a", "approval:F128:example-b"],
+        "changes": [
+          {
+            "id": "approval:F128:example-a",
+            "changes": []
+          },
+          {
+            "id": "approval:F128:example-b",
+            "changes": []
+          }
+        ],
+        "approve": null,
+        "revision": null
+      }
+    },
+    {
+      "input": {
+        "name": "new-version-after-send",
+        "ownerUserId": "example-owner",
+        "items": [
+          {
+            "kind": "decision",
+            "id": "approval:F128:example-a",
+            "version": "example:example-a",
+            "group": "decisions",
+            "threadId": "example-origin",
+            "threadTitle": "Example origin",
+            "catId": "example-cat",
+            "ask": null,
+            "at": 1700000000000,
+            "home": null,
+            "decision": {
+              "decisionRef": "approval:F128:example-a",
+              "kind": "approval",
+              "summary": "Example investigation",
+              "linkedNeedsMe": [],
+              "approval": {
+                "proposalId": "example-a",
+                "sourceFeatureId": "F128",
+                "requesterCatId": "example-cat",
+                "createdAt": 1700000000000,
+                "inlineApprovable": true,
+                "summary": "Example investigation",
+                "detail": {
+                  "title": "Example investigation",
+                  "reason": "Check the proposed result",
+                  "parentThreadId": "example-parent",
+                  "preferredCats": ["example-cat"],
+                  "projectPath": "/example/project",
+                  "initialMessage": "Read the **complete** example.\nKeep the second paragraph.",
+                  "reportingMode": "final-only",
+                  "declaredWorkMode": "investigation",
+                  "memberEfforts": {
+                    "example-cat": "medium"
+                  },
+                  "suggestedGroupId": "example-group",
+                  "suggestedPinned": true
+                },
+                "navigation": {
+                  "state": "anchored",
+                  "originRef": {
+                    "kind": "message",
+                    "threadId": "example-origin",
+                    "messageId": "origin-example-a"
+                  },
+                  "approvalCardRef": {
+                    "threadId": "example-origin",
+                    "messageId": "card-example-a"
+                  }
+                },
+                "resolution": "open",
+                "materialization": {
+                  "state": "not_started"
+                },
+                "round": {
+                  "key": "example-round",
+                  "ask": {
+                    "messageId": "example-revision-request",
+                    "instruction": "Change the example scope",
+                    "requestedAt": 1700000000100,
+                    "count": 2
+                  }
+                }
+              }
+            }
+          },
+          {
+            "kind": "decision",
+            "id": "approval:F128:example-b",
+            "version": "example:example-b",
+            "group": "decisions",
+            "threadId": "example-origin",
+            "threadTitle": "Example origin",
+            "catId": "example-cat",
+            "ask": null,
+            "at": 1700000000000,
+            "home": null,
+            "decision": {
+              "decisionRef": "approval:F128:example-b",
+              "kind": "approval",
+              "summary": "Example investigation",
+              "linkedNeedsMe": [],
+              "approval": {
+                "proposalId": "example-b",
+                "sourceFeatureId": "F128",
+                "requesterCatId": "example-cat",
+                "createdAt": 1700000000200,
+                "inlineApprovable": true,
+                "summary": "Example investigation",
+                "detail": {
+                  "title": "Revised example",
+                  "reason": "Check the proposed result",
+                  "parentThreadId": "example-parent",
+                  "preferredCats": ["example-cat"],
+                  "projectPath": "/example/project",
+                  "initialMessage": "Read the **complete** example.\nKeep the second paragraph.",
+                  "reportingMode": "final-only",
+                  "declaredWorkMode": "investigation",
+                  "memberEfforts": {
+                    "example-cat": "medium"
+                  },
+                  "suggestedGroupId": "example-group",
+                  "suggestedPinned": true
+                },
+                "navigation": {
+                  "state": "anchored",
+                  "originRef": {
+                    "kind": "message",
+                    "threadId": "example-origin",
+                    "messageId": "origin-example-b"
+                  },
+                  "approvalCardRef": {
+                    "threadId": "example-origin",
+                    "messageId": "card-example-b"
+                  }
+                },
+                "resolution": "open",
+                "materialization": {
+                  "state": "not_started"
+                },
+                "round": {
+                  "key": "example-round",
+                  "replaced": {
+                    "proposalId": "example-old-b",
+                    "before": {
+                      "title": "Example investigation",
+                      "reason": "Check the proposed result",
+                      "parentThreadId": "example-parent",
+                      "preferredCats": ["example-cat"],
+                      "projectPath": "/example/project",
+                      "initialMessage": "Read the **complete** example.\nKeep the second paragraph.",
+                      "reportingMode": "final-only",
+                      "declaredWorkMode": "investigation",
+                      "memberEfforts": {
+                        "example-cat": "medium"
+                      },
+                      "suggestedGroupId": "example-group",
+                      "suggestedPinned": true
+                    },
+                    "ask": {
+                      "messageId": "example-revision-request",
+                      "instruction": "Change the example scope",
+                      "requestedAt": 1700000000100,
+                      "count": 2
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "instruction": "",
+        "decidedIds": [],
+        "writingIds": [],
+        "localAsk": {
+          "sent": {
+            "text": "Change the example scope",
+            "at": 1700000000100
+          }
+        }
+      },
+      "expected": {
+        "producerId": "F128",
+        "cardContractVersion": 2,
+        "entries": [
+          {
+            "kind": "round",
+            "key": "example-round",
+            "ids": ["approval:F128:example-a", "approval:F128:example-b"]
+          }
+        ],
+        "askPhase": "answered",
+        "waitingIds": [],
+        "changes": [
+          {
+            "id": "approval:F128:example-a",
+            "changes": []
+          },
+          {
+            "id": "approval:F128:example-b",
+            "changes": [
+              {
+                "field": "title"
+              }
+            ]
+          }
+        ],
+        "approve": {
+          "copyKey": "mailboxV2RoundCopy.approveAll",
+          "parameters": [],
+          "enabled": true,
+          "ids": ["example-a", "example-b"],
+          "requests": [
+            {
+              "method": "POST",
+              "path": "/api/proposals/example-a/approve",
+              "body": {
+                "projectPath": "/example/project",
+                "attentionGroupId": "example-group",
+                "pinned": true
+              }
+            },
+            {
+              "method": "POST",
+              "path": "/api/proposals/example-b/approve",
+              "body": {
+                "projectPath": "/example/project",
+                "attentionGroupId": "example-group",
+                "pinned": true
+              }
+            }
+          ]
+        },
+        "revision": {
+          "copyKey": "mailboxV2RoundCopy.askPlaceholder",
+          "count": 2,
+          "inputDisabled": false,
+          "clear": null,
+          "send": null,
+          "request": null
+        }
+      }
+    },
+    {
+      "input": {
+        "name": "approve-in-flight",
+        "ownerUserId": "example-owner",
+        "items": [
+          {
+            "kind": "decision",
+            "id": "approval:F128:example-a",
+            "version": "example:example-a",
+            "group": "decisions",
+            "threadId": "example-origin",
+            "threadTitle": "Example origin",
+            "catId": "example-cat",
+            "ask": null,
+            "at": 1700000000000,
+            "home": null,
+            "decision": {
+              "decisionRef": "approval:F128:example-a",
+              "kind": "approval",
+              "summary": "Example investigation",
+              "linkedNeedsMe": [],
+              "approval": {
+                "proposalId": "example-a",
+                "sourceFeatureId": "F128",
+                "requesterCatId": "example-cat",
+                "createdAt": 1700000000000,
+                "inlineApprovable": true,
+                "summary": "Example investigation",
+                "detail": {
+                  "title": "Example investigation",
+                  "reason": "Check the proposed result",
+                  "parentThreadId": "example-parent",
+                  "preferredCats": ["example-cat"],
+                  "projectPath": "/example/project",
+                  "initialMessage": "Read the **complete** example.\nKeep the second paragraph.",
+                  "reportingMode": "final-only",
+                  "declaredWorkMode": "investigation",
+                  "memberEfforts": {
+                    "example-cat": "medium"
+                  },
+                  "suggestedGroupId": "example-group",
+                  "suggestedPinned": true
+                },
+                "navigation": {
+                  "state": "anchored",
+                  "originRef": {
+                    "kind": "message",
+                    "threadId": "example-origin",
+                    "messageId": "origin-example-a"
+                  },
+                  "approvalCardRef": {
+                    "threadId": "example-origin",
+                    "messageId": "card-example-a"
+                  }
+                },
+                "resolution": "open",
+                "materialization": {
+                  "state": "not_started"
+                },
+                "round": {
+                  "key": "example-round"
+                }
+              }
+            }
+          },
+          {
+            "kind": "decision",
+            "id": "approval:F128:example-b",
+            "version": "example:example-b",
+            "group": "decisions",
+            "threadId": "example-origin",
+            "threadTitle": "Example origin",
+            "catId": "example-cat",
+            "ask": null,
+            "at": 1700000000000,
+            "home": null,
+            "decision": {
+              "decisionRef": "approval:F128:example-b",
+              "kind": "approval",
+              "summary": "Example investigation",
+              "linkedNeedsMe": [],
+              "approval": {
+                "proposalId": "example-b",
+                "sourceFeatureId": "F128",
+                "requesterCatId": "example-cat",
+                "createdAt": 1700000000000,
+                "inlineApprovable": true,
+                "summary": "Example investigation",
+                "detail": {
+                  "title": "Example investigation",
+                  "reason": "Check the proposed result",
+                  "parentThreadId": "example-parent",
+                  "preferredCats": ["example-cat"],
+                  "projectPath": "/example/project",
+                  "initialMessage": "Read the **complete** example.\nKeep the second paragraph.",
+                  "reportingMode": "final-only",
+                  "declaredWorkMode": "investigation",
+                  "memberEfforts": {
+                    "example-cat": "medium"
+                  },
+                  "suggestedGroupId": "example-group",
+                  "suggestedPinned": true
+                },
+                "navigation": {
+                  "state": "anchored",
+                  "originRef": {
+                    "kind": "message",
+                    "threadId": "example-origin",
+                    "messageId": "origin-example-b"
+                  },
+                  "approvalCardRef": {
+                    "threadId": "example-origin",
+                    "messageId": "card-example-b"
+                  }
+                },
+                "resolution": "open",
+                "materialization": {
+                  "state": "not_started"
+                },
+                "round": {
+                  "key": "example-round"
+                }
+              }
+            }
+          }
+        ],
+        "instruction": "",
+        "decidedIds": [],
+        "writingIds": [],
+        "localAsk": {
+          "approving": true
+        }
+      },
+      "expected": {
+        "producerId": "F128",
+        "cardContractVersion": 2,
+        "entries": [
+          {
+            "kind": "round",
+            "key": "example-round",
+            "ids": ["approval:F128:example-a", "approval:F128:example-b"]
+          }
+        ],
+        "askPhase": "idle",
+        "waitingIds": [],
+        "changes": [
+          {
+            "id": "approval:F128:example-a",
+            "changes": []
+          },
+          {
+            "id": "approval:F128:example-b",
+            "changes": []
+          }
+        ],
+        "approve": {
+          "copyKey": "mailboxV2RoundCopy.approving",
+          "parameters": [],
+          "enabled": false,
+          "ids": ["example-a", "example-b"],
+          "requests": [
+            {
+              "method": "POST",
+              "path": "/api/proposals/example-a/approve",
+              "body": {
+                "projectPath": "/example/project",
+                "attentionGroupId": "example-group",
+                "pinned": true
+              }
+            },
+            {
+              "method": "POST",
+              "path": "/api/proposals/example-b/approve",
+              "body": {
+                "projectPath": "/example/project",
+                "attentionGroupId": "example-group",
+                "pinned": true
+              }
+            }
+          ]
+        },
+        "revision": {
+          "copyKey": "mailboxV2RoundCopy.askPlaceholder",
+          "count": 2,
+          "inputDisabled": false,
+          "clear": null,
+          "send": null,
+          "request": null
         }
       }
     },
@@ -2218,7 +3153,7 @@
       },
       "expected": {
         "producerId": "F128",
-        "cardContractVersion": 1,
+        "cardContractVersion": 2,
         "entries": [
           {
             "kind": "round",
@@ -2226,6 +3161,7 @@
             "ids": ["approval:F128:example-a", "approval:F128:example-b"]
           }
         ],
+        "askPhase": "idle",
         "waitingIds": [],
         "changes": [
           {
@@ -2240,6 +3176,7 @@
         "approve": {
           "copyKey": "mailboxV2RoundCopy.approveRest",
           "parameters": [1],
+          "enabled": true,
           "ids": ["example-b"],
           "requests": [
             {
@@ -2400,7 +3337,7 @@
       },
       "expected": {
         "producerId": "F128",
-        "cardContractVersion": 1,
+        "cardContractVersion": 2,
         "entries": [
           {
             "kind": "round",
@@ -2408,6 +3345,7 @@
             "ids": ["approval:F128:example-a", "approval:F128:example-b"]
           }
         ],
+        "askPhase": "waiting",
         "waitingIds": ["approval:F128:example-a", "approval:F128:example-b"],
         "changes": [
           {
@@ -2565,7 +3503,7 @@
       },
       "expected": {
         "producerId": "F128",
-        "cardContractVersion": 1,
+        "cardContractVersion": 2,
         "entries": [
           {
             "kind": "round",
@@ -2573,6 +3511,7 @@
             "ids": ["approval:F128:example-a", "approval:F128:example-b"]
           }
         ],
+        "askPhase": "idle",
         "waitingIds": [],
         "changes": [
           {
@@ -2587,6 +3526,7 @@
         "approve": {
           "copyKey": "mailboxV2RoundCopy.approveAll",
           "parameters": [],
+          "enabled": true,
           "ids": ["example-a", "example-b"],
           "requests": [
             {
@@ -2614,19 +3554,10 @@
         "revision": {
           "copyKey": "mailboxV2RoundCopy.askPlaceholder",
           "count": 2,
-          "request": {
-            "method": "POST",
-            "path": "/api/proposals/request-revision",
-            "body": {
-              "proposalIds": ["example-a", "example-b"],
-              "instruction": "",
-              "memberEffortsByProposal": {
-                "example-b": {
-                  "example-cat": "high"
-                }
-              }
-            }
-          }
+          "inputDisabled": false,
+          "clear": null,
+          "send": null,
+          "request": null
         }
       }
     },
@@ -2792,7 +3723,7 @@
       },
       "expected": {
         "producerId": "F128",
-        "cardContractVersion": 1,
+        "cardContractVersion": 2,
         "entries": [
           {
             "kind": "round",
@@ -2800,6 +3731,7 @@
             "ids": ["approval:F128:example-a", "approval:F128:example-b"]
           }
         ],
+        "askPhase": "answered",
         "waitingIds": [],
         "changes": [
           {
@@ -2818,6 +3750,7 @@
         "approve": {
           "copyKey": "mailboxV2RoundCopy.approveAll",
           "parameters": [],
+          "enabled": true,
           "ids": ["example-a", "example-b"],
           "requests": [
             {
@@ -2843,14 +3776,10 @@
         "revision": {
           "copyKey": "mailboxV2RoundCopy.askPlaceholder",
           "count": 2,
-          "request": {
-            "method": "POST",
-            "path": "/api/proposals/request-revision",
-            "body": {
-              "proposalIds": ["example-a", "example-b"],
-              "instruction": ""
-            }
-          }
+          "inputDisabled": false,
+          "clear": null,
+          "send": null,
+          "request": null
         }
       }
     }

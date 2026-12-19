@@ -105,6 +105,9 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURES = os.path.normpath(os.path.join(HERE, "..", "..", "protocol", "fixtures"))
+SHELL_COPY_FALLBACK = os.path.normpath(
+    os.path.join(HERE, "..", "CatCafeKit", "Sources", "CatCafeKit", "Resources", "todo-shell-copy-fallback.json")
+)
 ACTIVE = ("thinking", "working", "replying")
 CONV_KEYS = ("id", "title", "pinned", "cat", "status", "running", "needsYou", "unread", "lastHumanAt", "presentation", "homePinned", "isGeneral")
 HOME_ROWS = 12
@@ -379,6 +382,36 @@ class State:
         self.works = {}               # contentRef -> dict with summary/revisions/contents
         self.work_annotations = {}    # (contentRef, revision) -> [WorkAnnotation]
         self.tasks = {}               # taskId -> TaskDetail dict
+        self.todo_snapshot_version = 1
+        self.todo_items = []
+        self.todo_originals = {}
+        self.todo_manifest = [
+            {"id": "F128", "label": "线程", "badgeLabel": "Thread", "cardContractVersion": 2, "lifecycleVersion": 1, "decisionSurface": "inline_card"},
+            {"id": "F139", "label": "定时", "badgeLabel": "Schedule", "cardContractVersion": 2, "lifecycleVersion": 1, "decisionSurface": "inline_card"},
+            {"id": "F221", "label": "品味", "badgeLabel": "Taste", "cardContractVersion": 1, "lifecycleVersion": 1, "decisionSurface": "inline_card"},
+            {"id": "F225", "label": "会话交接", "badgeLabel": "Handoff", "cardContractVersion": 1, "lifecycleVersion": 1, "decisionSurface": "inline_card"},
+        ]
+        self.todo_settled = []
+        self.todo_handled_mentions = []
+        self.todo_ignored = []
+        self.todo_undo_store = {}
+        self.todo_attention_groups = [
+            {"id": "grp_demo_mobile", "name": "Mobile Parity"},
+            {"id": "grp_demo_infra", "name": "Core Infra"},
+        ]
+        self.todo_cats_meta = [
+            {"id": "opus55", "name": "宪宪", "nickname": "宪宪", "displayName": "布偶猫 Opus 5.5", "provider": "anthropic", "model": "Opus 5.5", "supportsEffort": True, "supportedEfforts": ["low", "medium", "high", "max"]},
+            {"id": "codex63-astra", "name": "小星星", "nickname": "小星星", "displayName": "缅因猫 Astra", "provider": "openai", "model": "GPT-6.3 Astra", "supportsEffort": True, "supportedEfforts": ["low", "medium", "high", "xhigh"]},
+            {"id": "gemini-neon", "name": "奶盖", "nickname": "奶盖", "displayName": "暹罗猫 Neon", "provider": "google", "model": "Gemini 4 Neon", "supportsEffort": True, "supportedEfforts": ["low", "medium", "high", "xhigh"]},
+            {"id": "codex61-sol", "name": "小太阳", "nickname": "小太阳", "displayName": "缅因猫 Sol", "provider": "openai", "model": "GPT-6.1 Sol", "supportsEffort": True, "supportedEfforts": ["low", "medium", "high"]},
+        ]
+        self.shell_copy_bytes = b'{"v":1,"version":"empty","entries":{}}'
+        self.shell_copy_etag = '"mock-empty"'
+        if os.path.exists(SHELL_COPY_FALLBACK):
+            with open(SHELL_COPY_FALLBACK, "rb") as f:
+                self.shell_copy_bytes = f.read()
+            digest = hashlib.sha256(self.shell_copy_bytes).hexdigest()[:16]
+            self.shell_copy_etag = f'"mock-{digest}"'
         self._seed()
 
     # -- seed -------------------------------------------------------------
@@ -1060,6 +1093,506 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
                 "running": running["id"],
             }
 
+    def seed_todo_fixtures(self):
+        """Seed rich synthetic To-do Batch 1 fixtures for bilingual zh/en verification (all 7 desktop groups + F128 round + F139 + F221 + F225 fallback + settled history)."""
+        now = now_ms()
+        with self.lock:
+            self.todo_snapshot_version += 1
+            round_key = "round_demo_todo_1"
+            p1_id = "prop_demo_round_1"
+            p2_id = "prop_demo_round_2"
+            s1_id = "sched_demo_1"
+            t1_id = "taste_demo_1"
+            h1_id = "handoff_demo_1"
+
+            def nav(tid, mid):
+                return {
+                    "state": "anchored",
+                    "originRef": {"kind": "message", "threadId": tid, "messageId": mid},
+                    "approvalCardRef": {"threadId": tid, "messageId": mid},
+                }
+
+            p1_detail = {
+                "title": "Mobile To-do Contract Parity",
+                "reason": "Wire lossless passthrough and Swift contract tests for Batch 1 producers.",
+                "parentThreadId": "thread_demo_main",
+                "preferredCats": ["gemini-neon"],
+                "projectPath": "/workspace/demo-plugins",
+                "initialMessage": "@gemini-neon Wire the Batch 1 **To-do** parity pass and verify both languages.",
+                "reportingMode": "final-only",
+                "declaredWorkMode": "implementation",
+                "memberEfforts": {"gemini-neon": "high"},
+                "suggestedGroupId": "grp_demo_mobile",
+                "suggestedPinned": True,
+            }
+            p2_detail = {
+                "title": "Approval Card Bilingual Suite",
+                "reason": "Run paired Chinese and English simulator verification on identical fixtures.",
+                "parentThreadId": "thread_demo_main",
+                "preferredCats": ["codex63-astra"],
+                "projectPath": "/workspace/demo-plugins",
+                "initialMessage": "@codex63-astra Review Batch 1 native cards and fallback safety.",
+                "reportingMode": "final-only",
+                "declaredWorkMode": "review",
+                "memberEfforts": {"codex63-astra": "medium"},
+                "suggestedGroupId": "grp_demo_mobile",
+                "suggestedPinned": False,
+            }
+            s1_detail = {
+                "mutationKind": "update",
+                "taskId": "sched_demo_daily",
+                "trigger": {"type": "cron", "expression": "0 9 * * 1-5", "timezone": "America/Los_Angeles"},
+                "deliveryThreadId": "thread_demo_main",
+                "expectedFingerprint": "fp_demo_before",
+                "previousParams": {"prompt": "Check nightly status", "limit": 5},
+                "params": {"prompt": "Check nightly status and send bilingual digest", "limit": 10},
+            }
+            t1_detail = {
+                "takeaway": "Keep desktop wording verbatim on shared mobile surfaces; never invent parallel copy.",
+                "scene": "Mobile To-do and Approval Cards",
+                "dimension": "visual-quality",
+                "privacy": "public",
+                "tags": ["parity", "mobile"],
+                "quotes": ["Phone and desktop are one product — only the layout adapts."],
+                "decisionDigest": "sha256:demo_taste_digest_1",
+            }
+            h1_detail = {
+                "summary": "Carry ongoing thread context to a fresh session with verified handoff notes.",
+                "targetThread": "thread_demo_main",
+                "handoffPacket": "Checklist: 3 open steps, 0 destructive operations.",
+            }
+
+            self.todo_originals = {
+                p1_id: {
+                    "proposalId": p1_id,
+                    "status": "pending",
+                    "sourceThreadId": "thread_demo_main",
+                    "sourceCatId": "opus55",
+                    "createdAt": now - 180_000,
+                    "createdBy": "owner_demo",
+                    **p1_detail,
+                },
+                p2_id: {
+                    "proposalId": p2_id,
+                    "status": "pending",
+                    "sourceThreadId": "thread_demo_main",
+                    "sourceCatId": "opus55",
+                    "createdAt": now - 175_000,
+                    "createdBy": "owner_demo",
+                    **p2_detail,
+                },
+                s1_id: {
+                    "proposalId": s1_id,
+                    "ownerUserId": "owner_demo",
+                    "requesterCatId": "codex61-sol",
+                    "createdAt": now - 240_000,
+                    "status": "pending",
+                    "publication": {
+                        "state": "anchored",
+                        "envelope": {
+                            "canonicalProposalId": s1_id,
+                            "sourceFeatureId": "F139",
+                            "ownerUserId": "owner_demo",
+                            "requesterCatId": "codex61-sol",
+                            "createdAt": now - 240_000,
+                            "originRef": {"kind": "message", "threadId": "thread_demo_main", "messageId": "msg_demo_sched_1"},
+                            "approvalCardRef": {"threadId": "thread_demo_main", "messageId": "msg_demo_sched_1"},
+                        },
+                    },
+                    "mutation": {
+                        "kind": "update",
+                        "taskId": "sched_demo_daily",
+                        "expectedFingerprint": "fp_demo_before",
+                        "params": {"prompt": "Check nightly status and send bilingual digest", "limit": 10},
+                        "taskSnapshot": {
+                            "id": "sched_demo_daily",
+                            "templateId": "tpl_digest",
+                            "enabled": True,
+                            "deliveryThreadId": "thread_demo_main",
+                            "trigger": {"type": "cron", "expression": "0 9 * * 1-5", "timezone": "America/Los_Angeles"},
+                            "params": {"prompt": "Check nightly status", "limit": 5},
+                            "display": {
+                                "label": "Weekday morning digest",
+                                "description": "Summarizes open overnight runs and posts into the main thread.",
+                            },
+                        },
+                    },
+                },
+                t1_id: {
+                    "proposalId": t1_id,
+                    "status": "pending",
+                    "decisionDigest": "sha256:demo_taste_digest_1",
+                },
+            }
+
+            self.todo_items = [
+                {
+                    "id": f"decision:approval:F128:{p1_id}",
+                    "version": "v1",
+                    "group": "decisions",
+                    "threadId": "thread_demo_main",
+                    "threadTitle": "家里的大事",
+                    "catId": "opus55",
+                    "ask": p1_detail["title"],
+                    "at": now - 180_000,
+                    "kind": "decision",
+                    "decision": {
+                        "approval": {
+                            "proposalId": p1_id,
+                            "sourceFeatureId": "F128",
+                            "ownerUserId": "owner_demo",
+                            "requesterCatId": "opus55",
+                            "createdAt": now - 180_000,
+                            "inlineApprovable": True,
+                            "decisionMode": "inline",
+                            "summary": p1_detail["title"],
+                            "detail": p1_detail,
+                            "navigation": nav("thread_demo_main", "msg_demo_round_1"),
+                            "resolution": "open",
+                            "materialization": {"state": "not_started"},
+                            "round": {
+                                "key": round_key,
+                                "replaced": {
+                                    "proposalId": "prop_demo_round_1_prev",
+                                    "before": {
+                                        "preferredCats": ["codex61-sol"],
+                                        "memberEfforts": {"gemini-neon": "medium"},
+                                    },
+                                },
+                            },
+                        }
+                    },
+                },
+                {
+                    "id": f"decision:approval:F128:{p2_id}",
+                    "version": "v1",
+                    "group": "decisions",
+                    "threadId": "thread_demo_main",
+                    "threadTitle": "家里的大事",
+                    "catId": "opus55",
+                    "ask": p2_detail["title"],
+                    "at": now - 175_000,
+                    "kind": "decision",
+                    "decision": {
+                        "approval": {
+                            "proposalId": p2_id,
+                            "sourceFeatureId": "F128",
+                            "ownerUserId": "owner_demo",
+                            "requesterCatId": "opus55",
+                            "createdAt": now - 175_000,
+                            "inlineApprovable": True,
+                            "decisionMode": "inline",
+                            "summary": p2_detail["title"],
+                            "detail": p2_detail,
+                            "navigation": nav("thread_demo_main", "msg_demo_round_2"),
+                            "resolution": "open",
+                            "materialization": {"state": "not_started"},
+                            "round": {"key": round_key},
+                        }
+                    },
+                },
+                {
+                    "id": f"decision:approval:F139:{s1_id}",
+                    "version": "v1",
+                    "group": "decisions",
+                    "threadId": "thread_demo_main",
+                    "threadTitle": "家里的大事",
+                    "catId": "codex61-sol",
+                    "ask": "Update weekday digest schedule",
+                    "at": now - 240_000,
+                    "kind": "decision",
+                    "decision": {
+                        "approval": {
+                            "proposalId": s1_id,
+                            "sourceFeatureId": "F139",
+                            "ownerUserId": "owner_demo",
+                            "requesterCatId": "codex61-sol",
+                            "createdAt": now - 240_000,
+                            "inlineApprovable": True,
+                            "decisionMode": "inline",
+                            "summary": "Update weekday digest schedule",
+                            "detail": s1_detail,
+                            "navigation": nav("thread_demo_main", "msg_demo_sched_1"),
+                            "resolution": "open",
+                            "materialization": {"state": "not_started"},
+                        }
+                    },
+                },
+                {
+                    "id": f"decision:approval:F221:{t1_id}",
+                    "version": "v1",
+                    "group": "decisions",
+                    "threadId": "thread_demo_phone",
+                    "threadTitle": "手机 App 第一版",
+                    "catId": "gemini-neon",
+                    "ask": "Keep desktop wording verbatim on shared mobile surfaces",
+                    "at": now - 300_000,
+                    "kind": "decision",
+                    "decision": {
+                        "approval": {
+                            "proposalId": t1_id,
+                            "sourceFeatureId": "F221",
+                            "ownerUserId": "owner_demo",
+                            "requesterCatId": "gemini-neon",
+                            "createdAt": now - 300_000,
+                            "inlineApprovable": True,
+                            "decisionMode": "inline",
+                            "summary": "Keep desktop wording verbatim on shared mobile surfaces",
+                            "detail": t1_detail,
+                            "navigation": nav("thread_demo_phone", "msg_demo_taste_1"),
+                            "resolution": "open",
+                            "materialization": {"state": "not_started"},
+                        }
+                    },
+                },
+                {
+                    "id": f"decision:approval:F225:{h1_id}",
+                    "version": "v1",
+                    "group": "decisions",
+                    "threadId": "thread_demo_main",
+                    "threadTitle": "家里的大事",
+                    "catId": "opus55",
+                    "ask": "Session handoff proposal (F225)",
+                    "at": now - 360_000,
+                    "kind": "decision",
+                    "decision": {
+                        "approval": {
+                            "proposalId": h1_id,
+                            "sourceFeatureId": "F225",
+                            "ownerUserId": "owner_demo",
+                            "requesterCatId": "opus55",
+                            "createdAt": now - 360_000,
+                            "inlineApprovable": True,
+                            "decisionMode": "inline",
+                            "summary": "Session handoff proposal (F225)",
+                            "detail": h1_detail,
+                            "navigation": nav("thread_demo_main", "msg_demo_handoff_1"),
+                            "resolution": "open",
+                            "materialization": {"state": "not_started"},
+                        }
+                    },
+                },
+                {
+                    "id": "mention:msg_demo_mention_1",
+                    "version": "v1",
+                    "group": "mentions",
+                    "threadId": "thread_demo_phone",
+                    "threadTitle": "手机 App 第一版",
+                    "catId": "codex63-astra",
+                    "ask": "Should we bundle the fallback copy snapshot for offline launch?",
+                    "at": now - 420_000,
+                    "kind": "mention",
+                    "mention": {
+                        "messageId": "msg_demo_mention_1",
+                        "content": "@you Should we bundle the fallback copy snapshot for offline launch? Runtime fetch updates it over ETag/304 whenever the host is reachable.",
+                        "context": "Discussing Batch 1 runtime shell-copy loading and offline degradation.",
+                        "thread": {"leadId": "mention:msg_demo_mention_1", "open": 1},
+                    },
+                },
+                {
+                    "id": "mention:msg_demo_stale_1",
+                    "version": "v1",
+                    "group": "stale_mentions",
+                    "threadId": "thread_demo_learning",
+                    "threadTitle": "示例模型优化",
+                    "catId": "codex61-sol",
+                    "ask": "Archive last week's latency table?",
+                    "at": now - 9 * 24 * 3600 * 1000,
+                    "kind": "mention",
+                    "mention": {
+                        "messageId": "msg_demo_stale_1",
+                        "content": "@you Archive last week's latency table once the new benchmark settles?",
+                        "thread": {"leadId": "mention:msg_demo_stale_1", "open": 1},
+                    },
+                },
+                {
+                    "id": "draft:thread_demo_phone",
+                    "version": "v1",
+                    "group": "drafts",
+                    "threadId": "thread_demo_phone",
+                    "threadTitle": "手机 App 第一版",
+                    "at": now - 600_000,
+                    "kind": "draft",
+                    "draft": {
+                        "revision": 3,
+                        "updatedAt": now - 600_000,
+                        "preview": "Notes for Batch 2: add F225 and F231 native cards after Batch 1 lands...",
+                        "length": 146,
+                        "hasAttachments": True,
+                        "private": False,
+                    },
+                },
+                {
+                    "id": "reminder:rem_demo_1",
+                    "version": "v1",
+                    "group": "reminders",
+                    "threadId": "thread_demo_main",
+                    "threadTitle": "家里的大事",
+                    "at": now - 900_000,
+                    "kind": "reminder",
+                    "reminder": {
+                        "key": "rem_demo_1",
+                        "category": "maintenance",
+                        "title": "Host restart pending after contract PR merges",
+                        "detail": "Install mobile build once host runtime serves the new shell-copy endpoint.",
+                    },
+                },
+                {
+                    "id": "mention:msg_demo_quiet_1",
+                    "version": "v1",
+                    "group": "quiet",
+                    "threadId": "thread_demo_main",
+                    "threadTitle": "家里的大事",
+                    "catId": "gemini-neon",
+                    "ask": "FYI: Swift contract tests passed 43/43.",
+                    "at": now - 1_200_000,
+                    "kind": "mention",
+                    "mention": {
+                        "messageId": "msg_demo_quiet_1",
+                        "content": "FYI: Swift contract tests passed 43/43 — no action needed.",
+                    },
+                },
+            ]
+
+            self.drafts["thread_demo_phone"] = {
+                "text": "Notes for Batch 2: add F225 and F231 native cards after Batch 1 lands, then align Watch notifications with the authoritative host To-do badge.",
+                "revision": 3,
+            }
+
+            self.todo_settled = [
+                {
+                    "proposalId": "prop_demo_settled_1",
+                    "sourceFeatureId": "F128",
+                    "ownerUserId": "owner_demo",
+                    "requesterCatId": "opus55",
+                    "summary": "Polish v6 conversation header & receipts",
+                    "resolution": "accepted",
+                    "decidedAt": now - 3_600_000,
+                    "decidedBy": "owner_demo",
+                    "navigation": nav("thread_demo_main", "msg_demo_settled_1"),
+                },
+                {
+                    "proposalId": "sched_demo_settled_2",
+                    "sourceFeatureId": "F139",
+                    "ownerUserId": "owner_demo",
+                    "requesterCatId": "codex61-sol",
+                    "summary": "Remove temporary weekend reminder",
+                    "resolution": "rejected",
+                    "decidedAt": now - 7_200_000,
+                    "decidedBy": "owner_demo",
+                    "navigation": nav("thread_demo_main", "msg_demo_settled_2"),
+                },
+            ]
+            self.todo_handled_mentions = []
+            self.todo_ignored = []
+            self.todo_undo_store = {}
+            ver = self.todo_snapshot_version
+        self.emit("attention", {"snapshotVersion": ver, "generatedAt": now})
+        return {"snapshotVersion": ver, "count": len(self.todo_items)}
+
+    def todo_snapshot(self):
+        with self.lock:
+            counts = {"decisions": 0, "other": 0, "mentions": 0, "stale_mentions": 0, "drafts": 0, "reminders": 0, "quiet": 0}
+            for item in self.todo_items:
+                g = item.get("group")
+                if g in counts:
+                    counts[g] += 1
+            badge_n = counts["decisions"] + counts["other"] + counts["mentions"]
+            ok = {"status": "ok", "exhaustiveness": "exhaustive"}
+            return {
+                "v": 1,
+                "ownerUserId": "owner_demo",
+                "snapshotVersion": self.todo_snapshot_version,
+                "generatedAt": now_ms(),
+                "status": "ok",
+                "sources": {"decisions": ok, "mentions": ok, "asks": ok, "drafts": ok, "reminders": ok},
+                "consistency": {"state": "consistent", "reasons": []},
+                "counts": {"badge": {"count": badge_n, "known": badge_n}, "groups": counts},
+                "items": copy.deepcopy(self.todo_items),
+            }
+
+    def todo_action(self, body):
+        action = body.get("action") or ""
+        targets = body.get("items") or []
+        ids = {t.get("id") for t in targets if isinstance(t, dict) and t.get("id")}
+        now = now_ms()
+        undo_id = None
+        with self.lock:
+            if action == "undo_ignore":
+                uid = body.get("undoId")
+                saved = self.todo_undo_store.pop(uid, []) if uid else []
+                for it in saved:
+                    if not any(x["id"] == it["id"] for x in self.todo_items):
+                        self.todo_items.append(it)
+                self.todo_ignored = [x for x in self.todo_ignored if x.get("id") not in {i["id"] for i in saved}]
+                self.todo_snapshot_version += 1
+                ver = self.todo_snapshot_version
+                out = {"v": 1, "action": action, "succeeded": [i["id"] for i in saved], "failed": [], "snapshotVersion": ver}
+            else:
+                matched = [it for it in self.todo_items if it["id"] in ids]
+                if action == "set_verdict":
+                    needs_owner = bool(body.get("needsOwner"))
+                    for it in matched:
+                        it["group"] = "mentions" if needs_owner else "quiet"
+                elif action in ("ignore", "mark_done", "not_now", "discard_draft"):
+                    self.todo_items = [it for it in self.todo_items if it["id"] not in ids]
+                    if action == "ignore":
+                        undo_id = f"undo_demo_{now}"
+                        self.todo_undo_store[undo_id] = copy.deepcopy(matched)
+                        for it in matched:
+                            self.todo_ignored.insert(0, {"id": it["id"], "summary": it.get("ask") or it["id"]})
+                    elif action == "mark_done":
+                        for it in matched:
+                            self.todo_handled_mentions.insert(0, {"id": it["id"], "summary": it.get("ask") or it["id"]})
+                self.todo_snapshot_version += 1
+                ver = self.todo_snapshot_version
+                out = {"v": 1, "action": action, "succeeded": [i["id"] for i in matched], "failed": [], "snapshotVersion": ver}
+                if undo_id:
+                    out["undoId"] = undo_id
+        self.emit("attention", {"snapshotVersion": ver, "generatedAt": now})
+        return out
+
+    def todo_settle_proposal(self, feature_id, proposal_id, resolution):
+        now = now_ms()
+        with self.lock:
+            orig = self.todo_originals.get(proposal_id)
+            if orig is not None:
+                orig["status"] = "approved" if resolution == "accepted" else "rejected"
+            item_id = f"decision:approval:{feature_id}:{proposal_id}"
+            removed = next((it for it in self.todo_items if it["id"] == item_id), None)
+            self.todo_items = [it for it in self.todo_items if it["id"] != item_id]
+            if removed is not None:
+                app_obj = (removed.get("decision") or {}).get("approval") or {}
+                self.todo_settled.insert(0, {
+                    "proposalId": proposal_id,
+                    "sourceFeatureId": feature_id,
+                    "ownerUserId": "owner_demo",
+                    "requesterCatId": app_obj.get("requesterCatId"),
+                    "summary": app_obj.get("summary") or removed.get("ask") or proposal_id,
+                    "resolution": resolution,
+                    "decidedAt": now,
+                    "decidedBy": "owner_demo",
+                    "navigation": app_obj.get("navigation"),
+                })
+            self.todo_snapshot_version += 1
+            ver = self.todo_snapshot_version
+        self.emit("attention", {"snapshotVersion": ver, "generatedAt": now})
+        return {"ok": True, "proposalId": proposal_id, "resolution": resolution}
+
+    def todo_request_revision(self, proposal_ids, instruction):
+        now = now_ms()
+        ask_obj = {"messageId": f"msg_demo_rev_{now}", "instruction": instruction, "requestedAt": now}
+        with self.lock:
+            for it in self.todo_items:
+                app_obj = (it.get("decision") or {}).get("approval")
+                if app_obj and app_obj.get("proposalId") in proposal_ids:
+                    if app_obj.get("round") is not None:
+                        app_obj["round"]["ask"] = ask_obj
+            self.todo_snapshot_version += 1
+            ver = self.todo_snapshot_version
+        self.emit("attention", {"snapshotVersion": ver, "generatedAt": now})
+        return {"ok": True, "proposalIds": list(proposal_ids), "messageId": ask_obj["messageId"]}
+
     def add_waiting(self, count, cid):
         """Dev: many made-up waiting items in one conversation, for putting off a long list."""
         with self.lock:
@@ -1366,6 +1899,72 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, body)
         if parts == ["v1", "cats"]:
             return self.send_json(200, {"cats": MENTION_CATS})
+        if parts == ["v1", "ui", "shell-copy"]:
+            if self.headers.get("If-None-Match") == STATE.shell_copy_etag:
+                self.send_response(304)
+                self.send_header("ETag", STATE.shell_copy_etag)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("ETag", STATE.shell_copy_etag)
+            self.send_header("Content-Length", str(len(STATE.shell_copy_bytes)))
+            self.end_headers()
+            self.wfile.write(STATE.shell_copy_bytes)
+            return
+        if parts == ["v1", "todo"]:
+            return self.send_json(200, STATE.todo_snapshot())
+        if len(parts) == 4 and parts[:3] == ["v1", "todo", "items"]:
+            item_id = parts[3]
+            with STATE.lock:
+                found = next((it for it in STATE.todo_items if it["id"] == item_id), None)
+                ver = STATE.todo_snapshot_version
+            if found:
+                return self.send_json(200, {"v": 1, "id": item_id, "state": "open", "snapshotVersion": ver, "item": copy.deepcopy(found)})
+            return self.send_json(200, {"v": 1, "id": item_id, "state": "settled", "snapshotVersion": ver, "attempt": {"outcome": "done"}})
+        if parts == ["v1", "todo", "history", "mentions"]:
+            personal_view = query.get("personalView", "visible")
+            with STATE.lock:
+                items = copy.deepcopy(STATE.todo_ignored if personal_view == "ignored" else STATE.todo_handled_mentions)
+            return self.send_json(200, {"items": items, "total": len(items)})
+        if parts == ["v1", "approval-hub", "pending"]:
+            with STATE.lock:
+                approvals = [copy.deepcopy(it["decision"]["approval"]) for it in STATE.todo_items if (it.get("decision") or {}).get("approval")]
+                manifest = copy.deepcopy(STATE.todo_manifest)
+            return self.send_json(200, {"items": approvals, "count": len(approvals), "manifest": manifest})
+        if parts == ["v1", "approval-hub", "settled", "page"]:
+            limit = int(query.get("limit") or 30)
+            with STATE.lock:
+                settled = copy.deepcopy(STATE.todo_settled[:limit])
+                manifest = copy.deepcopy(STATE.todo_manifest)
+                has_more = len(STATE.todo_settled) > limit
+                total = len(STATE.todo_settled)
+            return self.send_json(200, {"items": settled, "count": total, "manifest": manifest, "page": {"limit": limit, "nextCursor": "c1" if has_more else None, "hasMore": has_more}})
+        if parts == ["v1", "config", "thread-attention"]:
+            return self.send_json(200, {"groups": copy.deepcopy(STATE.todo_attention_groups)})
+        if parts == ["v1", "cats", "metadata"]:
+            return self.send_json(200, {"cats": copy.deepcopy(STATE.todo_cats_meta)})
+        if len(parts) == 3 and parts[:2] == ["v1", "proposals"]:
+            orig = STATE.todo_originals.get(parts[2])
+            if not orig:
+                return self.error(404, "proposal_not_found", "Proposal not found")
+            return self.send_json(200, {"proposal": copy.deepcopy(orig)})
+        if len(parts) == 3 and parts[:2] == ["v1", "schedule-proposals"]:
+            orig = STATE.todo_originals.get(parts[2])
+            if not orig:
+                return self.error(404, "proposal_not_found", "Proposal not found")
+            return self.send_json(200, {"proposal": copy.deepcopy(orig)})
+        if len(parts) == 3 and parts[:2] == ["v1", "taste-proposals"]:
+            orig = STATE.todo_originals.get(parts[2])
+            if not orig:
+                return self.error(404, "proposal_not_found", "Proposal not found")
+            return self.send_json(200, {"proposal": copy.deepcopy(orig)})
+        if len(parts) == 4 and parts[:2] == ["v1", "taste-proposals"] and parts[3] == "decision-preview":
+            orig = STATE.todo_originals.get(parts[2])
+            if not orig:
+                return self.error(404, "proposal_not_found", "Proposal not found")
+            return self.send_json(200, {"proposalId": parts[2], "decisionDigest": orig.get("decisionDigest", "")})
         if parts == ["v1", "works"]:
             return self.list_works(query)
         if len(parts) >= 3 and parts[:2] == ["v1", "works"]:
@@ -1390,6 +1989,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.detail(cid)
             if parts[3:] == ["tasks"]:
                 return self.list_conversation_tasks(cid)
+            if parts[3:] == ["draft"]:
+                with STATE.lock:
+                    d = dict(STATE.draft(cid))
+                return self.send_json(200, {"draft": d})
             if parts[3:] == ["messages"]:
                 return self.older(cid, query)
             if len(parts) == 6 and parts[3] == "messages" and parts[5] == "process":
@@ -1506,6 +2109,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {"count": len(STATE.conversations)})
         if parts == ["dev", "polish-fixtures"]:
             return self.send_json(200, STATE.seed_polish_fixtures())
+        if parts == ["dev", "todo-fixtures"]:
+            return self.send_json(200, STATE.seed_todo_fixtures())
         STATE.log_request("POST", path, body)
         if parts == ["v1", "pair"]:
             if not body.get("code"):
@@ -1521,6 +2126,27 @@ class Handler(BaseHTTPRequestHandler):
                 return self.error(503, "upstream_unavailable", "Cat Café is not reachable on this Mac right now")
             STATE.focus = body.get("conversationId")
             return self.send_json(200, {})
+        if parts == ["v1", "todo", "actions"]:
+            return self.send_json(200, STATE.todo_action(body))
+        if parts == ["v1", "proposals", "request-revision"]:
+            return self.send_json(200, STATE.todo_request_revision(body.get("proposalIds") or [], body.get("instruction") or ""))
+        if len(parts) == 4 and parts[:2] == ["v1", "proposals"]:
+            if parts[3] == "approve":
+                return self.send_json(200, STATE.todo_settle_proposal("F128", parts[2], "accepted"))
+            if parts[3] == "reject":
+                return self.send_json(200, STATE.todo_settle_proposal("F128", parts[2], "rejected"))
+            if parts[3] == "request-revision":
+                return self.send_json(200, STATE.todo_request_revision([parts[2]], body.get("instruction") or ""))
+        if len(parts) == 4 and parts[:2] == ["v1", "schedule-proposals"]:
+            if parts[3] == "approve":
+                return self.send_json(200, STATE.todo_settle_proposal("F139", parts[2], "accepted"))
+            if parts[3] == "reject":
+                return self.send_json(200, STATE.todo_settle_proposal("F139", parts[2], "rejected"))
+        if len(parts) == 4 and parts[:2] == ["v1", "taste-proposals"]:
+            if parts[3] == "approve":
+                return self.send_json(200, STATE.todo_settle_proposal("F221", parts[2], "accepted"))
+            if parts[3] == "reject":
+                return self.send_json(200, STATE.todo_settle_proposal("F221", parts[2], "rejected"))
         if parts == ["v1", "stale", "dismiss"]:
             ids = body.get("ids")
             reason = body.get("reason")

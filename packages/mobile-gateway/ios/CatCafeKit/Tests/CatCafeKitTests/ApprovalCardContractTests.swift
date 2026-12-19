@@ -58,11 +58,11 @@ final class ApprovalCardContractTests: XCTestCase {
     }
 
     func testF128ContractFixturesMatchHostExactly() throws {
-        try verifyFixture("F128.v1", expectedCases: 11, expectedRounds: 6)
+        try verifyFixture("F128.v2", expectedCases: 11, expectedRounds: 11)
     }
 
     func testF139ContractFixturesMatchHostExactly() throws {
-        try verifyFixture("F139.v1", expectedCases: 15, expectedRounds: 2)
+        try verifyFixture("F139.v2", expectedCases: 16, expectedRounds: 2)
     }
 
     func testF221ContractFixturesMatchHostExactly() throws {
@@ -70,11 +70,11 @@ final class ApprovalCardContractTests: XCTestCase {
     }
 
     func testVersionGateDegradesUnknownMismatchedAndOlderHostsToReadOnlyFallback() throws {
-        let f128 = try loadFixture("F128.v1")
+        let f128 = try loadFixture("F128.v2")
         let pendingCase = try XCTUnwrap(f128.cases.first(where: { $0.input.name == "pending" }))
 
-        // Matching version -> native mode with active actions.
-        let matchingManifest = [ApprovalProducerManifestEntry(id: "F128", cardContractVersion: 1)]
+        // Matching version (v2) -> native mode with active actions.
+        let matchingManifest = [ApprovalProducerManifestEntry(id: "F128", cardContractVersion: 2)]
         let native = ApprovalCardContract.deriveForApp(input: pendingCase.input, manifest: matchingManifest)
         XCTAssertFalse(native.isVersionFallback)
         XCTAssertEqual(native.mode, "native")
@@ -88,12 +88,25 @@ final class ApprovalCardContractTests: XCTestCase {
         XCTAssertTrue(older.actions.isEmpty)
         XCTAssertNotNil(older.originalText)
 
-        // Newer host version (cardContractVersion: 2 != supported 1) -> read-only fallback with zero actions.
-        let newerManifest = [ApprovalProducerManifestEntry(id: "F128", cardContractVersion: 2)]
+        // Prior v1 host version (cardContractVersion: 1 != supported 2) -> read-only fallback with zero actions.
+        let v1Manifest = [ApprovalProducerManifestEntry(id: "F128", cardContractVersion: 1)]
+        let fromV1 = ApprovalCardContract.deriveForApp(input: pendingCase.input, manifest: v1Manifest)
+        XCTAssertTrue(fromV1.isVersionFallback)
+        XCTAssertEqual(fromV1.mode, "read-only")
+        XCTAssertTrue(fromV1.actions.isEmpty)
+
+        // Newer host version (cardContractVersion: 3 != supported 2) -> read-only fallback with zero actions.
+        let newerManifest = [ApprovalProducerManifestEntry(id: "F128", cardContractVersion: 3)]
         let newer = ApprovalCardContract.deriveForApp(input: pendingCase.input, manifest: newerManifest)
         XCTAssertTrue(newer.isVersionFallback)
         XCTAssertEqual(newer.mode, "read-only")
         XCTAssertTrue(newer.actions.isEmpty)
+
+        // F139 also requires exact v2; F221 requires exact v1.
+        XCTAssertFalse(ApprovalCardVersionGate.canRenderNatively(producerId: "F139", manifest: [ApprovalProducerManifestEntry(id: "F139", cardContractVersion: 1)]))
+        XCTAssertTrue(ApprovalCardVersionGate.canRenderNatively(producerId: "F139", manifest: [ApprovalProducerManifestEntry(id: "F139", cardContractVersion: 2)]))
+        XCTAssertTrue(ApprovalCardVersionGate.canRenderNatively(producerId: "F221", manifest: [ApprovalProducerManifestEntry(id: "F221", cardContractVersion: 1)]))
+        XCTAssertFalse(ApprovalCardVersionGate.canRenderNatively(producerId: "F221", manifest: [ApprovalProducerManifestEntry(id: "F221", cardContractVersion: 2)]))
 
         // Unimplemented producer (F225 / F260 / F306) even at v1 -> read-only fallback.
         let f225Manifest = [ApprovalProducerManifestEntry(id: "F225", cardContractVersion: 1)]

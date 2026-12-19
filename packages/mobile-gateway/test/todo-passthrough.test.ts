@@ -84,8 +84,8 @@ test('to-do passthrough: forwards owner-attention, approval-hub, shell-copy ETag
           count: 0,
           identity: { ownerUserId: 'example-owner' },
           manifest: [
-            { id: 'F128', cardContractVersion: 1 },
-            { id: 'F139', cardContractVersion: 1 },
+            { id: 'F128', cardContractVersion: 2 },
+            { id: 'F139', cardContractVersion: 2 },
             { id: 'F221', cardContractVersion: 1 },
           ],
           coverage: { state: 'complete' },
@@ -192,7 +192,9 @@ test('to-do passthrough: forwards owner-attention, approval-hub, shell-copy ETag
     // 5. Approval Hub pending (with cardContractVersion) & settled page (preserves 503 preparing, then 200).
     const hubPending = await call(g.port, 'GET', '/v1/approval-hub/pending', { key });
     assert.equal(hubPending.status, 200);
-    assert.equal(hubPending.body.manifest[0].cardContractVersion, 1);
+    assert.equal(hubPending.body.manifest[0].cardContractVersion, 2);
+    assert.equal(hubPending.body.manifest[1].cardContractVersion, 2);
+    assert.equal(hubPending.body.manifest[2].cardContractVersion, 1);
 
     const settled503 = await call(g.port, 'GET', '/v1/approval-hub/settled/page?limit=30', { key });
     assert.equal(settled503.status, 503);
