@@ -208,9 +208,11 @@ struct ConversationScreen: View {
     }
 
     private var composerPlaceholder: String {
-        if embeddedAsGeneral { return "跟总说…" }
-        if let name = store.conversation?.cat?.name { return "跟\(name)说话…" }
-        return "说点什么…"
+        let separator = String(localized: "、")
+        if let names = ConversationPlaceholder.joinedNames(from: store.defaultRecipients, separator: separator) {
+            return String(localized: "发给 \(names)…")
+        }
+        return String(localized: "输入消息…")
     }
 
     // MARK: v6 Screen 3 top bar (embedded 「总」 tab) & `⋯` menu
@@ -234,7 +236,7 @@ struct ConversationScreen: View {
                     }
                 }
                 if let children = store.children, children.total > 0 {
-                    Button("它开出去的（\(children.total)）", systemImage: "arrow.turn.down.right") {
+                    Button("子对话（\(children.total)）", systemImage: "arrow.turn.down.right") {
                         showChildren = true
                     }
                 }
@@ -253,7 +255,7 @@ struct ConversationScreen: View {
                 }
             } label: {
                 HStack(spacing: 8) {
-                    if let cat = store.conversation?.cat {
+                    if let cat = store.headerCat {
                         AvatarView(cat: cat, size: 26, ring: false, spinning: store.conversation?.status.kind.isActive ?? false)
                     }
                     Text(generalHeaderTitle)
@@ -281,7 +283,7 @@ struct ConversationScreen: View {
     }
 
     private var generalHeaderTitle: String {
-        if let name = store.conversation?.cat?.name, !name.isEmpty {
+        if let name = store.headerCat?.name, !name.isEmpty {
             return "总 · \(name)"
         }
         return "总"
@@ -319,7 +321,7 @@ struct ConversationScreen: View {
                 }
             }
             if let children = store.children, children.total > 0 {
-                Button("它开出去的（\(children.total)）", systemImage: "arrow.turn.down.right") {
+                Button("子对话（\(children.total)）", systemImage: "arrow.turn.down.right") {
                     showChildren = true
                 }
             }
@@ -341,8 +343,9 @@ struct ConversationScreen: View {
 
     private var header: some View {
         let conversation = store.conversation
+        let shownCat = store.headerCat
         return HStack(spacing: 9) {
-            if let cat = conversation?.cat {
+            if let cat = shownCat {
                 AvatarView(cat: cat, size: 30, spinning: conversation?.status.kind.isActive ?? false)
             }
             VStack(alignment: .leading, spacing: 1) {
@@ -363,10 +366,11 @@ struct ConversationScreen: View {
         }
         .frame(maxWidth: 230, alignment: .leading)
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("conversationHeader")
     }
 
     private var headerTitle: String {
-        store.conversation?.cat?.nameWithModel ?? store.conversation?.title ?? "对话"
+        store.headerCat?.nameWithModel ?? store.conversation?.title ?? "对话"
     }
 
     private var stopButton: some View {
@@ -440,7 +444,7 @@ struct ConversationScreen: View {
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.turn.down.right")
                         .font(.system(size: 12, weight: .medium))
-                    Text("它开出去的 · \(children.total)")
+                    Text("子对话 \(children.total)")
                     if children.running > 0 {
                         Text("· \(children.running) 条在跑")
                             .foregroundStyle(Palette.infoText)
@@ -677,9 +681,19 @@ struct ConversationScreen: View {
     private func streamAuthor(_ stream: LiveStream, previous: ConversationRow?) -> CatRef? {
         guard let catId = stream.catId else { return nil }
         if Self.sameCat(previous, as: catId) || (presentation == .plain && catId == store.leadCatId) { return nil }
-        let known = store.messages.last(where: { $0.author.catId == catId }).flatMap { Self.catRef($0.author) }
-        return known ?? CatRef(id: catId, name: store.conversation?.cat?.id == catId ? store.conversation?.cat?.name ?? catId : catId,
-                               avatarUrl: "/v1/avatars/\(catId)")
+        if let known = store.messages.last(where: { $0.author.catId == catId }).flatMap({ Self.catRef($0.author) }) {
+            return known
+        }
+        if let header = store.headerCat, header.id == catId {
+            return header
+        }
+        if let lead = store.conversation?.cat, lead.id == catId {
+            return lead
+        }
+        if let listed = app.mentionCats.first(where: { $0.id == catId }) {
+            return CatRef(id: listed.id, name: listed.name, model: listed.model, avatarUrl: listed.avatarUrl)
+        }
+        return CatRef(id: catId, name: catId, avatarUrl: "/v1/avatars/\(catId)")
     }
 
     private static func catRef(_ author: Author) -> CatRef? {

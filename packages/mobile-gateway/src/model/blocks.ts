@@ -10,6 +10,7 @@
  */
 
 import { galleryImages, workBlock } from './images.js';
+import { extractProposalId, type ProposalResolutionLookup } from './proposals.js';
 import type { CardLink, MessageBlock } from './protocol.js';
 
 const PLACEHOLDER_TITLE: Readonly<Record<string, string>> = {
@@ -47,7 +48,7 @@ function cardLinks(value: unknown): CardLink[] {
   return out;
 }
 
-export function mapBlock(raw: unknown): MessageBlock | null {
+export function mapBlock(raw: unknown, resolutions?: ProposalResolutionLookup): MessageBlock | null {
   if (!raw || typeof raw !== 'object') return null;
   const b = raw as Record<string, unknown>;
   const kind = text(b.kind) ?? text(b.type);
@@ -61,9 +62,12 @@ export function mapBlock(raw: unknown): MessageBlock | null {
           return typeof field?.label === 'string' && typeof field.value === 'string' ? [{ label: field.label, value: field.value }] : [];
         })
       : [];
-    const actions = Array.isArray(b.actions)
-      ? b.actions.flatMap((a) => (text((a as { label?: unknown } | null)?.label) ? [{ label: (a as { label: string }).label }] : []))
-      : [];
+    const proposalId = resolutions ? extractProposalId(b) : null;
+    const resolution = proposalId ? resolutions?.(proposalId) : undefined;
+    const actions =
+      resolution === undefined && Array.isArray(b.actions)
+        ? b.actions.flatMap((a) => (text((a as { label?: unknown } | null)?.label) ? [{ label: (a as { label: string }).label }] : []))
+        : [];
     const links = cardLinks(b.links);
     return {
       kind: 'card',
@@ -73,6 +77,7 @@ export function mapBlock(raw: unknown): MessageBlock | null {
       ...(fields.length ? { fields } : {}),
       ...(links.length ? { links } : {}),
       ...(actions.length ? { actions } : {}),
+      ...(resolution ? { resolution } : {}),
     };
   }
   if (kind === 'media_gallery') {
@@ -84,8 +89,11 @@ export function mapBlock(raw: unknown): MessageBlock | null {
 }
 
 /** Blocks of one upstream message, in order. */
-export function blocksOf(extra: Readonly<Record<string, unknown>> | undefined): MessageBlock[] {
+export function blocksOf(
+  extra: Readonly<Record<string, unknown>> | undefined,
+  resolutions?: ProposalResolutionLookup,
+): MessageBlock[] {
   const rich = extra?.rich as { blocks?: unknown } | undefined;
   if (!rich || !Array.isArray(rich.blocks)) return [];
-  return rich.blocks.map(mapBlock).filter((b): b is MessageBlock => b !== null);
+  return rich.blocks.map((block) => mapBlock(block, resolutions)).filter((b): b is MessageBlock => b !== null);
 }

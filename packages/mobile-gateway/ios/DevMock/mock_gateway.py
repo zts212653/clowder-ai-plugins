@@ -286,6 +286,13 @@ def route_text(cid, text, preferred_cats=None):
                 return {"targets": [{"catId": pid, "name": known[pid]}], "reason": "preferred_cat", "unavailable": [], "requiresConfirmation": False}
         return {"targets": [{"catId": XIANXIAN["id"], "name": XIANXIAN["name"]}], "reason": "default_cat", "unavailable": [], "requiresConfirmation": False}
     convo = STATE.conversations[cid]
+    if convo.get("defaultRecipients"):
+        return {
+            "targets": [{"catId": c["id"], "name": c["name"]} for c in convo["defaultRecipients"]],
+            "reason": "recent_replier",
+            "unavailable": [],
+            "requiresConfirmation": False,
+        }
     prefs = convo.get("preferredCats") or []
     c = convo.get("cat")
     if prefs and prefs[0] in known and not STATE.messages.get(cid):
@@ -828,12 +835,7 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
             now = now_ms()
             by_id = {c["id"]: c for c in (XIANXIAN, XIAOTAIYANG, XIAOXINGXING, NAIGAI, TANTAN)}
             prefs = list(preferred_cats) if isinstance(preferred_cats, list) else []
-            if not prefs:
-                gen = self.home.get("generalConversation") or {}
-                gen_cat = (gen.get("cat") or {}).get("id")
-                if gen_cat:
-                    prefs = [gen_cat]
-            lead = next((by_id[p] for p in prefs if p in by_id), XIANXIAN)
+            lead = next((by_id[p] for p in prefs if p in by_id), None)
             convo = {
                 "id": cid,
                 "title": title or "新对话",
@@ -911,6 +913,152 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
             self.messages[cid] = msgs
             self.full_page_cids.add(cid)
             return convo
+
+    def seed_polish_fixtures(self):
+        """Dev: synthetic conversations for the 4 v6 polish fixes (decided/pending proposal cards,
+        full-width Markdown card fields, sub-threads strip, and running cat + host defaultRecipients)."""
+        with self.lock:
+            now = now_ms()
+            child = self._make(
+                "thread_demo_polish_child",
+                "示例：首页卡片渲染改造",
+                NAIGAI,
+                "replied",
+                "刚回",
+            )
+            self.messages[child["id"]] = [
+                message(child["id"], "msg_demo_polish_child_1", author(NAIGAI), "子对话已经建好，这里继续跟进卡片渲染改造。", now - 60_000),
+            ]
+
+            approved = self._make(
+                "thread_demo_polish_approved",
+                "示例：已同意提议卡片",
+                XIANXIAN,
+                "replied",
+                "刚回",
+            )
+            self.messages[approved["id"]] = [
+                message(approved["id"], "msg_demo_polish_app_0", OWNER, "把卡片改造拆一条子对话单独推进吧。", now - 240_000),
+                message(
+                    approved["id"],
+                    "msg_demo_polish_app_1",
+                    author(XIANXIAN),
+                    "好，我把开子对话的提议发出来了，已批准并建好。",
+                    now - 180_000,
+                    blocks=[{
+                        "kind": "card",
+                        "title": "提议新建子对话",
+                        "tone": "info",
+                        "fields": [
+                            {"label": "标题", "value": "首页卡片渲染改造"},
+                            {"label": "负责人", "value": "奶盖"},
+                            {
+                                "label": "首条消息",
+                                "value": (
+                                    "把已处理卡片改成**状态回执**并补全整宽 Markdown 渲染：\n\n"
+                                    "- 隐藏「批准并创建」「驳回」按钮\n"
+                                    "- 展示 `已同意 · 对话已开` 与可点「打开 ›」\n"
+                                    "- 长字段上下排布，不再大片右缩进"
+                                ),
+                            },
+                        ],
+                        "resolution": {
+                            "status": "approved",
+                            "threadId": child["id"],
+                        },
+                    }],
+                ),
+            ]
+
+            rejected = self._make(
+                "thread_demo_polish_rejected",
+                "示例：已拒绝提议卡片",
+                XIANXIAN,
+                "replied",
+                "刚回",
+            )
+            self.messages[rejected["id"]] = [
+                message(rejected["id"], "msg_demo_polish_rej_0", OWNER, "这条提议先别开，按电脑同一套规矩来。", now - 220_000),
+                message(
+                    rejected["id"],
+                    "msg_demo_polish_rej_1",
+                    author(XIANXIAN),
+                    "明白，这条提议已经记录为已拒绝。",
+                    now - 160_000,
+                    blocks=[{
+                        "kind": "card",
+                        "title": "提议新建子对话",
+                        "tone": "info",
+                        "fields": [
+                            {"label": "标题", "value": "单独维护移动端专属文案"},
+                            {
+                                "label": "首条消息",
+                                "value": "在移动端新建一套**独立文案表**与按钮命名，与电脑端分别迭代。",
+                            },
+                        ],
+                        "resolution": {
+                            "status": "rejected",
+                            "reason": "手机和电脑统一用同一套规则与文案，不另造一套",
+                        },
+                    }],
+                ),
+            ]
+
+            pending = self._make(
+                "thread_demo_polish_pending",
+                "示例：待批提议卡片",
+                XIANXIAN,
+                "replied",
+                "刚回",
+            )
+            self.messages[pending["id"]] = [
+                message(pending["id"], "msg_demo_polish_pen_0", OWNER, "还有一条待确认的子对话提议？", now - 200_000),
+                message(
+                    pending["id"],
+                    "msg_demo_polish_pen_1",
+                    author(XIANXIAN),
+                    "对，这一条还在等你拍板，按钮原样保留着。",
+                    now - 140_000,
+                    blocks=[{
+                        "kind": "card",
+                        "title": "提议新建子对话",
+                        "tone": "warning",
+                        "fields": [
+                            {"label": "标题", "value": "补充离线草稿冲突回归"},
+                            {"label": "负责人", "value": "小星星"},
+                            {
+                                "label": "首条消息",
+                                "value": "补两条**端到端**回归：\n\n1. 电脑修改草稿后手机保存命中 `409`\n2. 点选「用电脑上的」后草稿即时同步",
+                            },
+                        ],
+                        "actions": [
+                            {"label": "批准并创建"},
+                            {"label": "驳回"},
+                        ],
+                    }],
+                ),
+            ]
+
+            running = self._make(
+                "thread_demo_polish_running",
+                "示例：非主猫在跑顶栏",
+                XIANXIAN,
+                "thinking",
+                "在想…",
+            )
+            running["status"]["cat"] = XIAOXINGXING
+            running["defaultRecipients"] = [XIAOXINGXING]
+            self.messages[running["id"]] = [
+                message(running["id"], "msg_demo_polish_run_0", author(XIANXIAN), "这条对话平常是我主带，有难题可以随时叫小星星。", now - 300_000),
+                message(running["id"], "msg_demo_polish_run_1", OWNER, "@codex63-astra 帮我复核一下这组卡片渲染边界。", now - 30_000),
+            ]
+            return {
+                "child": child["id"],
+                "approved": approved["id"],
+                "rejected": rejected["id"],
+                "pending": pending["id"],
+                "running": running["id"],
+            }
 
     def add_waiting(self, count, cid):
         """Dev: many made-up waiting items in one conversation, for putting off a long list."""
@@ -1076,14 +1224,16 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
         slow = "慢" in owner_text
         run = secrets.token_hex(3)
         lead = convo.get("presentation") == "lead"
-        c = convo.get("cat") or XIANXIAN
+        by_id = {x["id"]: x for x in (XIANXIAN, XIAOTAIYANG, XIAOXINGXING, NAIGAI, TANTAN)}
+        routed = route_text(cid, owner_text)["targets"]
+        c = (by_id.get(routed[0]["catId"]) if routed else None) or convo.get("cat") or XIANXIAN
 
         def go():
             time.sleep(0.6)
-            self.set_status(cid, {"kind": "thinking", "text": "在想…", "at": now_ms(),
+            self.set_status(cid, {"kind": "thinking", "text": "在想…", "at": now_ms(), "cat": c,
                                   "executionId": f"exec_{run}", "invocationId": f"inv_{run}"})
             time.sleep(3.0 if slow else 1.4)
-            self.set_status(cid, {"kind": "replying", "text": "在回你", "at": now_ms(),
+            self.set_status(cid, {"kind": "replying", "text": "在回你", "at": now_ms(), "cat": c,
                                   "executionId": f"exec_{run}", "invocationId": f"inv_{run}"})
             earlier = ["我去推理优化和手机 App 两条线各看一眼。", "两边都看完了。"]
             answer = ("收到。我去看了一眼：\n\n"
@@ -1108,6 +1258,10 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
                            "fields": [{"label": "目标", "value": "≤ 18 ms"}, {"label": "现在", "value": "18.8 ms"}],
                            "links": [{"label": "A 队", "conversationId": "thread_demo_team_a"},
                                      {"label": "这件事的 4 条线", "groupId": "group:demo_inference"}]}]
+            with self.lock:
+                if convo.get("cat") is None:
+                    convo["cat"] = c
+                convo["defaultRecipients"] = [c]
             final = message(cid, f"msg_demo_reply_{run}", author(c), answer, now_ms(), blocks,
                             earlier=earlier if lead else None)
             self.add_message(final, replaces=stream_id)
@@ -1350,6 +1504,8 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["dev", "bulk-threads"]:
             STATE.seed_bulk_threads(int(body.get("count") or 51), body.get("title") or "Jasper Secret Finding")
             return self.send_json(200, {"count": len(STATE.conversations)})
+        if parts == ["dev", "polish-fixtures"]:
+            return self.send_json(200, STATE.seed_polish_fixtures())
         STATE.log_request("POST", path, body)
         if parts == ["v1", "pair"]:
             if not body.get("code"):
@@ -1419,9 +1575,7 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(STATE.preview_delay_ms / 1000)
             prefs = body.get("preferredCats")
             if prefs is None:
-                gen = STATE.home.get("generalConversation") or {}
-                gen_cat = (gen.get("cat") or {}).get("id")
-                prefs = [gen_cat] if gen_cat else []
+                prefs = []
             return self.send_json(200, route_text(None, text, preferred_cats=prefs))
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "routing-preview":
             return self.routing_preview(parts[2], body)
@@ -1496,8 +1650,18 @@ class Handler(BaseHTTPRequestHandler):
             lead_cat = (STATE.conversations[cid].get("cat") or {}).get("id")
             if lead_cat and lead_cat not in in_thread:
                 in_thread.append(lead_cat)
+            by_id = {c["id"]: c for c in (XIANXIAN, XIAOTAIYANG, XIAOXINGXING, NAIGAI, TANTAN)}
+            convo_copy = {k: v for k, v in STATE.conversations[cid].items() if k != "defaultRecipients"}
+            if STATE.conversations[cid].get("defaultRecipients"):
+                default_recipients = list(STATE.conversations[cid]["defaultRecipients"])
+            else:
+                default_recipients = [
+                    by_id[t["catId"]]
+                    for t in route_text(cid, "")["targets"]
+                    if t["catId"] in by_id
+                ]
             body = {
-                "conversation": STATE.conversations[cid],
+                "conversation": convo_copy,
                 "children": {"total": len(kids), "running": sum(1 for c in kids if c["status"]["kind"] in ACTIVE)},
                 "hasMore": len(msgs) > len(page),
                 "messages": page,
@@ -1505,6 +1669,7 @@ class Handler(BaseHTTPRequestHandler):
                 "draft": dict(STATE.draft(cid)),
                 "phoneFocused": STATE.focus == cid,
                 "inThreadCatIds": in_thread,
+                "defaultRecipients": default_recipients,
             }
         self.send_json(200, body)
 
@@ -2038,6 +2203,12 @@ class Handler(BaseHTTPRequestHandler):
                 draft["text"] = ""
                 draft["revision"] += 1
                 cleared = draft["revision"]
+            convo = STATE.conversations[cid]
+            if convo.get("cat") is None and not convo.get("defaultRecipients"):
+                by_id = {c["id"]: c for c in (XIANXIAN, XIAOTAIYANG, XIAOXINGXING, NAIGAI, TANTAN)}
+                routed = [by_id[t["catId"]] for t in route_text(cid, text)["targets"] if t["catId"] in by_id]
+                if routed:
+                    convo["defaultRecipients"] = routed
         self.send_json(202, {"clientId": client_id, "messageId": msg["id"], "status": "accepted", "draftRevision": cleared})
 
         def later():

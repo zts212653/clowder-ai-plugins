@@ -2,6 +2,7 @@ import type { Message } from '../model/protocol.js';
 import { isDraft, type UpstreamMessage } from '../model/messages.js';
 import type { UpstreamClient } from '../upstream/http.js';
 import { readMessages, readMessagesById } from '../upstream/reads.js';
+import { hydrateProposals } from './proposal-hydration.js';
 import { KeyedDebounce, restAfter, type Logger } from './schedule.js';
 import type { GatewayStore } from './store.js';
 
@@ -194,8 +195,10 @@ export class MessageIntake {
     this.#restTimer.unref?.();
   }
 
-  #take(threadId: string, messages: readonly unknown[]): void {
-    const fresh = this.#o.store.ingest(threadId, messages.filter(isMessage));
+  async #take(threadId: string, messages: readonly unknown[]): Promise<void> {
+    const valid = messages.filter(isMessage);
+    await hydrateProposals(this.#o.upstream, this.#o.store, valid, this.#o.log);
+    const fresh = this.#o.store.ingest(threadId, valid);
     if (fresh.length) this.#o.fresh(threadId, fresh);
   }
 
@@ -204,10 +207,10 @@ export class MessageIntake {
     try {
       if (job.latest) {
         const page = await readMessages(upstream, threadId, LATEST_PAGE);
-        this.#take(threadId, page.messages);
+        await this.#take(threadId, page.messages);
         for (const m of page.messages) job.ids.delete(m.id);
       }
-      if (job.ids.size) this.#take(threadId, await readMessagesById(upstream, threadId, [...job.ids]));
+      if (job.ids.size) await this.#take(threadId, await readMessagesById(upstream, threadId, [...job.ids]));
     } catch (error) {
       log('warn', 'mobile gateway: message read failed', { threadId, error: String(error) });
     }

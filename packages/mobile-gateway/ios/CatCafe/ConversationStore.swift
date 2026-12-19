@@ -145,6 +145,12 @@ final class ConversationStore {
     var draftQuote: DraftQuote? { draftSync.quote }
     /// Cats that have spoken in or participate in this conversation (most recent speaker first).
     private(set) var inThreadCatIds: [String] = []
+    /// Whom the host's routing preview (`content: ""`) says the next plain message defaults to.
+    private(set) var defaultRecipients: [CatRef] = []
+    /// Optimistic top-bar cat for a brand-new conversation whose first message explicitly `@`-mentioned
+    /// a cat, preventing a flash of the default cat before the first live status or reply arrives.
+    private(set) var optimisticHeaderCat: CatRef?
+    @ObservationIgnored private var defaultRoutingTask: Task<Void, Never>?
     /// Pictures picked for the next message: only on this phone (not in the host draft), kept on disk until sent so
     /// they outlive the app being closed. More than a message takes is possible (some came back while others were
     /// picked); sending then waits until he takes some out.
@@ -271,6 +277,7 @@ final class ConversationStore {
         app = nil
         copies = nil
         routingTask?.cancel()
+        defaultRoutingTask?.cancel()
         draftSaveTask?.cancel()
         return last
     }
@@ -307,6 +314,45 @@ final class ConversationStore {
     }
 
     var leadCatId: String? { conversation?.cat?.id }
+
+    /// The cat displayed in the top bar: follows the cat actually running, else optimistic first-message
+    /// `@cat` before any reply arrives, else the conversation's lead cat.
+    var headerCat: CatRef? {
+        ConversationHeaderCat.resolve(
+            conversation: conversation,
+            optimisticCat: optimisticHeaderCat,
+            hasCatReplies: messages.contains { $0.author.kind == .cat }
+        )
+    }
+
+    /// Seeds a brand-new conversation with the host routing preview's first-message target(s) before
+    /// navigating into it, so the top bar and composer placeholder never flash the default cat.
+    func seedNewConversation(cat: CatRef?, defaultRecipients recipients: [CatRef]) {
+        if let cat {
+            optimisticHeaderCat = cat
+        }
+        if !recipients.isEmpty {
+            defaultRecipients = recipients
+        }
+    }
+
+    /// Queries the host's routing preview with empty text (`content: ""`) for who the next plain
+    /// message defaults to, without inventing any client-side routing rule.
+    func refreshDefaultRecipients() {
+        defaultRoutingTask?.cancel()
+        guard let client else { return }
+        defaultRoutingTask = Task { [weak self, id] in
+            guard let preview = try? await client.routingPreview(id, text: "") else { return }
+            guard !Task.isCancelled, let self else { return }
+            let catalog = Dictionary(uniqueKeysWithValues: (self.app?.mentionCats ?? []).map { ($0.id, $0) })
+            self.defaultRecipients = preview.targets.map { target in
+                if let cat = catalog[target.catId] {
+                    return CatRef(id: cat.id, name: cat.name, model: cat.model, avatarUrl: cat.avatarUrl)
+                }
+                return CatRef(id: target.catId, name: target.name, avatarUrl: "/v1/avatars/\(target.catId)")
+            }
+        }
+    }
 
     /// The last owner message on screen, which carries the time and ✓ line.
     var lastOwnerMessageId: String? {
@@ -425,10 +471,22 @@ final class ConversationStore {
 
     /// `live`: read from the gateway just now (the cache's host draft is never shown).
     private func apply(detail: ConversationDetail, replacing: Bool, live: Bool, snapshot: Timeline.Anchor? = nil) {
+        let hasCatReplies = detail.messages.contains(where: { $0.author.kind == .cat })
+        let awaitingFirstNewMessage = detail.messages.isEmpty && messages.isEmpty && !pending.isEmpty
         conversation = detail.conversation
         children = detail.children
         if !detail.inThreadCatIds.isEmpty {
             inThreadCatIds = detail.inThreadCatIds
+        }
+        if let recipients = detail.defaultRecipients,
+           !(awaitingFirstNewMessage && !defaultRecipients.isEmpty),
+           !(recipients.isEmpty && !hasCatReplies && optimisticHeaderCat != nil && !defaultRecipients.isEmpty) {
+            defaultRecipients = recipients
+        }
+        if hasCatReplies {
+            optimisticHeaderCat = nil
+        } else if detail.conversation.status.kind.isActive, let runningCat = detail.conversation.status.cat {
+            optimisticHeaderCat = runningCat
         }
         if processViewWrites == 0 { processView = detail.processView }
         if live {
@@ -1021,6 +1079,9 @@ final class ConversationStore {
 
     func apply(status: ConversationStatus) {
         conversation?.status = status
+        if status.kind.isActive, let runningCat = status.cat, !messages.contains(where: { $0.author.kind == .cat }) {
+            optimisticHeaderCat = runningCat
+        }
         version += 1
         guard !status.kind.isActive, !streams.isEmpty else { return }
         // The run ended. The final `message` normally replaces the stream; if it never
@@ -1047,13 +1108,26 @@ final class ConversationStore {
     }
 
     func apply(message event: MessageEvent) {
+        let hadCatReplies = messages.contains { $0.author.kind == .cat }
         if let streamId = event.replacesStreamId { streams.removeAll { $0.streamId == streamId } }
         if event.message.author.kind == .cat, let catId = event.message.author.catId {
+            optimisticHeaderCat = nil
             inThreadCatIds.removeAll { $0 == catId }
             inThreadCatIds.insert(catId, at: 0)
+            if !hadCatReplies {
+                conversation?.cat = CatRef(
+                    id: catId,
+                    name: event.message.author.name ?? catId,
+                    model: event.message.author.model,
+                    avatarUrl: "/v1/avatars/\(catId)"
+                )
+            }
         }
         merge([event.message])
         reconcilePending()
+        if event.message.author.kind == .user || event.message.author.kind == .cat {
+            refreshDefaultRecipients()
+        }
         version += 1
         if isViewing {
             if app?.isForegroundVisible(id) == true {

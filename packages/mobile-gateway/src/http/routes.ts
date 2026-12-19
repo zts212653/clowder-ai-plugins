@@ -8,10 +8,11 @@ import {
 } from '../constants.js';
 import { cursorFor, mapMessage } from '../model/messages.js';
 import { bubbleCliOf, processSteps, processViewOf } from '../model/process.js';
-import type { ConversationDraft, Message } from '../model/protocol.js';
+import type { CatRef, ConversationDraft, Message } from '../model/protocol.js';
 import { PairingRejected, WatchPairingRejected, type DeviceRecord, type DeviceRegistry } from '../pairing/devices.js';
 import type { SseHub } from '../sse/hub.js';
 import type { LabelKeeper } from '../state/label-keeper.js';
+import { hydrateProposals } from '../state/proposal-hydration.js';
 import type { Logger } from '../state/schedule.js';
 import type { GatewayStore, UpstreamThread } from '../state/store.js';
 import type { Sync } from '../state/sync.js';
@@ -39,7 +40,6 @@ import {
 } from './send-images.js';
 import {
   createRoutingPreviewRoute,
-  defaultNewConversationPreferredCats,
   optionalPreferredCats,
 } from './routing-preview.js';
 import { bearer, HttpError, readJson, sendError, sendJson, str, upstreamFailure } from './io.js';
@@ -186,12 +186,26 @@ export function createRoutes(s: RouteServices) {
       throw upstreamFailure(error);
     }
     const upstream = res.messages;
+    await hydrateProposals(s.upstream, s.store, upstream, s.log);
     s.store.ingest(threadId, upstream);
     const messages = upstream
       .filter((m) => m.lifecycle?.status !== 'processing' || (m.content ?? '').trim())
-      .map((m) => mapMessage(m, threadId, s.store.catNames))
+      .map((m) => mapMessage(m, threadId, s.store.catNames, s.store.resolveProposal))
       .filter((m): m is Message => m !== null);
     return { messages, hasMore: Boolean(res.hasMore) };
+  }
+
+  /** Whom the host would send the next plain (empty-text) message to; undefined when the host cannot say. */
+  async function defaultRecipientIdsOf(threadId: string): Promise<readonly string[] | undefined> {
+    try {
+      const preview = await previewRouting(s.upstream, threadId, '');
+      return preview.targetCats;
+    } catch (error) {
+      if (!(error instanceof UpstreamError && error.status === 404)) {
+        s.log('warn', 'mobile gateway: default routing preview unavailable', { threadId, error: String(error) });
+      }
+      return undefined;
+    }
   }
 
   async function pair(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -488,10 +502,17 @@ export function createRoutes(s: RouteServices) {
 
   async function conversation(threadId: string, res: ServerResponse): Promise<void> {
     await refreshConversation(threadId);
-    const [page, draft] = await Promise.all([history(threadId, CONVERSATION_PAGE), draftOf(threadId)]);
+    const [page, draft, defaultIds] = await Promise.all([
+      history(threadId, CONVERSATION_PAGE),
+      draftOf(threadId),
+      defaultRecipientIdsOf(threadId),
+    ]);
     const presenter = s.sync.presenter();
     const children = presenter.children(threadId);
     const phoneFocused = [...(s.phoneFocus?.values() ?? [])].includes(threadId);
+    const defaultRecipients = defaultIds
+      ?.map((catId) => presenter.cat(catId))
+      .filter((cat): cat is CatRef => cat !== null);
     const inThread: string[] = [];
     const seenCats = new Set<string>();
     for (let i = page.messages.length - 1; i >= 0; i--) {
@@ -516,6 +537,7 @@ export function createRoutes(s: RouteServices) {
       draft,
       phoneFocused,
       inThreadCatIds: inThread,
+      ...(defaultRecipients ? { defaultRecipients } : {}),
     });
   }
 
@@ -530,7 +552,7 @@ export function createRoutes(s: RouteServices) {
     if (body.title !== undefined && body.title !== null && !title) {
       throw new HttpError(400, 'bad_request', 'title must be a non-empty string of at most 200 characters');
     }
-    const preferredCats = optionalPreferredCats(body.preferredCats) ?? defaultNewConversationPreferredCats(s);
+    const preferredCats = optionalPreferredCats(body.preferredCats) ?? [];
     requireNotRevoked(device);
     let created: UpstreamThread;
     try {

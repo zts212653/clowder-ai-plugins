@@ -69,7 +69,7 @@ struct StarRow: View {
         }
         if let rest { return Text(rest).foregroundColor(Palette.muted) }
         let status = star.conversation.status
-        let name = star.conversation.cat.map { Text("\($0.name) · ").foregroundColor(Palette.body) } ?? Text("")
+        let name = star.conversation.displayCat.map { Text("\($0.name) · ").foregroundColor(Palette.body) } ?? Text("")
         return name + Text(status.displayText).foregroundColor(Palette.statusColor(status.kind))
     }
 }

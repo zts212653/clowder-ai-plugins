@@ -1,6 +1,7 @@
 import { DAY_MS } from '../constants.js';
 import { foldedOf, listedStars, type HomeData } from '../model/home-data.js';
 import { classifyMessage, catIdOf, isDraft, mapMessage, type CatNames, type UpstreamMessage } from '../model/messages.js';
+import { isTerminalProposal, toCardResolution, type ProposalResolutionLookup, type UpstreamProposal } from '../model/proposals.js';
 import type { Message } from '../model/protocol.js';
 import { ACTIVITY_WINDOW_DAYS, type QuietThread, type QuietViewInput } from '../model/quiet-view.js';
 import type { CatActivity } from '../model/status.js';
@@ -33,6 +34,7 @@ const SEEN_PER_THREAD = 4000;
 const RAW_CONTENT_PER_THREAD = 200;
 /** Owner sends with pictures whose host form is still to come (a canceled one never comes): the oldest are forgotten. */
 const AWAITING_PICTURES_MAX = 200;
+const PROPOSALS_CACHE_MAX = 1000;
 
 /** Everything the gateway knows; mutated only by the sync engine and the routes. */
 export class GatewayStore {
@@ -57,6 +59,7 @@ export class GatewayStore {
   readonly #seen = new Map<string, Map<string, { at: number; seq: number }>>();
   readonly #rawContent = new Map<string, Map<string, string>>();
   readonly #lastCat = new Map<string, { at: number; seq: number }>();
+  readonly #proposals = new Map<string, UpstreamProposal>();
   #seenSeq = 0;
   /** Owner sends with pictures, not echoed (`threadId\nmessageId`), oldest first: their host form is still to come. */
   readonly #awaitingPictures = new Set<string>();
@@ -99,6 +102,35 @@ export class GatewayStore {
   catNames: CatNames = (catId) => {
     const cat = this.cats.get(catId);
     return { name: cat?.name ?? catId, model: cat?.model ?? null };
+  };
+
+  getProposal(proposalId: string): UpstreamProposal | undefined {
+    return this.#proposals.get(proposalId);
+  }
+
+  /** Invalidates only the exact non-terminal snapshot a failed re-read started from, preserving any newer update. */
+  forgetUnverifiedProposal(previous: UpstreamProposal): void {
+    if (!isTerminalProposal(previous) && this.#proposals.get(previous.proposalId) === previous) {
+      this.#proposals.delete(previous.proposalId);
+    }
+  }
+
+  setProposal(proposal: UpstreamProposal): void {
+    const existing = this.#proposals.get(proposal.proposalId);
+    if (existing && isTerminalProposal(existing) && !isTerminalProposal(proposal)) {
+      return;
+    }
+    this.#proposals.delete(proposal.proposalId);
+    this.#proposals.set(proposal.proposalId, proposal);
+    if (this.#proposals.size > PROPOSALS_CACHE_MAX) {
+      this.#proposals.delete(this.#proposals.keys().next().value!);
+    }
+  }
+
+  resolveProposal: ProposalResolutionLookup = (proposalId) => {
+    const proposal = this.#proposals.get(proposalId);
+    if (!proposal) return { status: 'unknown' };
+    return toCardResolution(proposal, (id) => this.threads.get(id)?.title?.trim() || undefined) ?? undefined;
   };
 
   #carriesAny(threadId: string, labelIds: readonly string[]): boolean {
@@ -354,7 +386,7 @@ export class GatewayStore {
       }
       if (seen.has(m.id)) {
         if (this.#awaitingPictures.delete(`${threadId}\n${m.id}`)) {
-          const mapped = mapMessage(m, threadId, this.catNames);
+          const mapped = mapMessage(m, threadId, this.catNames, this.resolveProposal);
           if (mapped) fresh.push(mapped);
         }
         continue;
@@ -380,7 +412,7 @@ export class GatewayStore {
         }
         if (!stats.last || m.timestamp >= stats.last.at) stats.last = { kind: 'cat', at: m.timestamp, catId };
       }
-      const mapped = mapMessage(m, threadId, this.catNames);
+      const mapped = mapMessage(m, threadId, this.catNames, this.resolveProposal);
       if (mapped) fresh.push(mapped);
     }
     if (seen.size > SEEN_PER_THREAD) {

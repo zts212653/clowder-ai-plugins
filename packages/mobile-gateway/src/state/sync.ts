@@ -11,12 +11,14 @@ import {
 } from '../constants.js';
 import { Presenter, statusFor } from '../model/present.js';
 import { agentEffect, type AgentEvent } from '../model/agent-events.js';
+import { mapMessage } from '../model/messages.js';
+import { parseUpstreamProposal } from '../model/proposals.js';
 import type { ConversationStatus, Message } from '../model/protocol.js';
 import { ACTIVITY_WINDOW_DAYS, descendantsOf, leadingCat } from '../model/quiet-view.js';
 import { applyActivity, KeyedThrottle, sameStatus, type ActivityEvent } from '../model/status.js';
 import type { SseHub } from '../sse/hub.js';
 import { UpstreamError, type UpstreamClient } from '../upstream/http.js';
-import { readCatOrder, readCats, readExecutions, readGroups, readMessages, readThreads } from '../upstream/reads.js';
+import { readCatOrder, readCats, readExecutions, readGroups, readMessages, readMessagesById, readThreads } from '../upstream/reads.js';
 import { MessageIntake, namedMessages } from './message-intake.js';
 import type { UpstreamEventName } from '../upstream/socket.js';
 import { HomeDataSync } from './home-data-sync.js';
@@ -643,12 +645,41 @@ export class Sync {
       case 'thread_updated':
         if (threadId) this.#threadMeta.trigger(threadId);
         return;
+      case 'proposal_updated':
+        this.#proposalUpdated(payload);
+        return;
     }
+  }
+
+  #proposalUpdated(payload: unknown): void {
+    const proposal = parseUpstreamProposal(payload);
+    if (!proposal) return;
+    this.#o.store.setProposal(proposal);
+    this.homeData.soon();
+    const threadId = proposal.sourceThreadId;
+    const messageId = proposal.cardMessageId;
+    if (!threadId || !messageId) return;
+    const focusedNow = this.#o.focused().has(threadId);
+    const homeRow = this.#o.store.homeRows().includes(threadId);
+    if (!focusedNow && !homeRow) return;
+    guard(this.#o.log, 'proposal card refresh', async () => {
+      const items = await readMessagesById(this.#o.upstream, threadId, [messageId]);
+      const raw = items.find((m) => m.id === messageId);
+      if (!raw) return;
+      const mapped = mapMessage(raw, threadId, this.#o.store.catNames, this.#o.store.resolveProposal);
+      if (!mapped) return;
+      const phoneFocused = this.#o.phoneFocused?.().has(threadId) ?? false;
+      this.#o.hub.publish('message', { conversationId: threadId, message: mapped, replacesStreamId: null, phoneFocused });
+    });
   }
 
   #agentMessage(threadId: string, m: AgentEvent): void {
     const effect = agentEffect(m, this.#now(), (catId) => this.#o.store.cats.get(catId)?.name ?? catId);
     if (!effect) return;
+    if (effect.persistedMessageId) {
+      this.#messages.read(threadId, [effect.persistedMessageId]);
+      return;
+    }
     if (effect.activity) this.#activity(threadId, effect.catId, effect.activity);
     if (effect.text && this.#o.focused().has(threadId)) {
       let streams = this.#streams.get(threadId);

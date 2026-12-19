@@ -137,22 +137,41 @@ export function composeStatus(activity: CatActivity | undefined, idleAt: number)
 /**
  * A conversation shows its leading cat while that cat is active; otherwise the most recently active
  * cat that is still running; otherwise the latest finished state of anyone.
+ * Returns both the composed status and the catId whose activity produced it.
  */
+export function conversationStatusWithCat(
+  activities: ReadonlyMap<string, CatActivity> | undefined,
+  leadCatId: string | null,
+  idleAt: number,
+): { readonly status: ConversationStatus; readonly catId: string | null } {
+  if (!activities || activities.size === 0) return { status: composeStatus(undefined, idleAt), catId: null };
+  const lead = leadCatId ? activities.get(leadCatId) : undefined;
+  if (lead?.phase === 'active') return { status: composeStatus(lead, idleAt), catId: leadCatId };
+  const entries = [...activities.entries()].sort(([, a], [, b]) => b.at - a.at);
+  const active = entries.find(([, a]) => a.phase === 'active');
+  const chosen = active ?? entries[0];
+  return chosen ? { status: composeStatus(chosen[1], idleAt), catId: chosen[0] } : { status: composeStatus(undefined, idleAt), catId: null };
+}
+
 export function conversationStatus(
   activities: ReadonlyMap<string, CatActivity> | undefined,
   leadCatId: string | null,
   idleAt: number,
 ): ConversationStatus {
-  if (!activities || activities.size === 0) return composeStatus(undefined, idleAt);
-  const lead = leadCatId ? activities.get(leadCatId) : undefined;
-  if (lead?.phase === 'active') return composeStatus(lead, idleAt);
-  const all = [...activities.values()].sort((a, b) => b.at - a.at);
-  const active = all.find((a) => a.phase === 'active');
-  return composeStatus(active ?? all[0], idleAt);
+  return conversationStatusWithCat(activities, leadCatId, idleAt).status;
 }
 
 export function sameStatus(a: ConversationStatus | undefined, b: ConversationStatus): boolean {
-  return !!a && a.kind === b.kind && a.key === b.key && a.arg === b.arg && a.text === b.text && a.executionId === b.executionId && a.invocationId === b.invocationId;
+  return (
+    !!a &&
+    a.kind === b.kind &&
+    a.key === b.key &&
+    a.arg === b.arg &&
+    a.text === b.text &&
+    a.executionId === b.executionId &&
+    a.invocationId === b.invocationId &&
+    (a.cat?.id ?? null) === (b.cat?.id ?? null)
+  );
 }
 
 export interface Clock {

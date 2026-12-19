@@ -85,7 +85,7 @@ titles:
 
 A "看原对话" switch shows the same conversation in the plain presentation: earlier parts then
 the final text, as one block, no process card. Every other conversation opens in the plain
-presentation, reached from links or from "它开出去的". A corner button opens the full list.
+presentation, reached from links or from "子对话". A corner button opens the full list.
 
 ## Transport
 
@@ -138,8 +138,8 @@ takes the key it handed out with it); revoking the watch leaves the phone.
 |---|---|
 | `GET /v1/home` | Where the app opens: the stars, the waiting items, the tagged 「总」 conversation (`generalConversationId`, `generalConversation`), plus the data for the corner list (fixture `home.json`) |
 | `GET /v1/cats` | Routable cats for the `@` mention picker, in the desktop's catalog order (`catOrder` first, then host catalog order) → `{"cats": [...]}` |
-| `POST /v1/conversations` | Create a new empty conversation (`{"clientId"?: "<UUID>", "title"?: "...", "preferredCats"?: ["<cat id>"]}`; `clientId` maps to host `idempotencyKey`; when `preferredCats` is omitted, defaults to the current `「总」` conversation's cat if known) → `201 {"conversation": ...}` |
-| `POST /v1/conversations/routing-preview` | `{"text": "...", "preferredCats"?: ["<cat id>"]}` (same response shape as `POST /v1/conversations/:id/routing-preview`): read-only routing preview for a prospective new conversation (`POST /api/routing/preview` with `scope: "new-thread"`). When `preferredCats` is omitted, defaults to the current `「总」` conversation's cat if known |
+| `POST /v1/conversations` | Create a new empty conversation (`{"clientId"?: "<UUID>", "title"?: "...", "preferredCats"?: ["<cat id>"]}`; `clientId` maps to host `idempotencyKey`; when `preferredCats` is omitted or empty, host default routing decides — matching desktop) → `201 {"conversation": ...}` |
+| `POST /v1/conversations/routing-preview` | `{"text": "...", "preferredCats"?: ["<cat id>"]}` (same response shape as `POST /v1/conversations/:id/routing-preview`): read-only routing preview for a prospective new conversation (`POST /api/routing/preview` with `scope: "new-thread"`). When `preferredCats` is omitted or empty, host default routing decides — matching desktop |
 | `PUT /v1/conversations/:id/general` | Tag this conversation with `「总」` (creating the label if missing) and remove `「总」` from every other conversation → `200 {"conversationId", "run", "version"}`; a `home` event follows. Every previous `「总」` tag is removed first; if any clear or add fails, partial mutations are rolled back and the endpoint returns `502`/`503` (never `200` with dual tags) |
 | `GET /v1/conversations/:id` | Open one conversation: header, latest messages, children summary (fixture `conversation.json`). Reads nothing: what the owner has seen is what the phone reports (`…/read`) |
 | `POST /v1/conversations/:id/read` | `{"seen": ["<message id>", …]}` (1 to 50 ids, each ≤ 100 characters) → `202 {}`: the phone had these delivered messages open while the owner was viewing this conversation in the foreground (this conversation on top with no sheet or dialog over it, the app active — even if he is scrolled up through older history). A visit lasts while all of these hold; in it the app reports the visible delivered messages, the latest delivered message, and any message arriving while viewing, each at least once per visit and again in the next visit. The gateway sends each id to the host as it is (`PATCH /api/threads/:id/read {upToMessageId}`): the host checks it, places it in its own visibility order and never moves back, so his position ends at the latest of them. As on the desktop the position is a watermark that clears unread only (it never dismisses an unanswered `@`): what comes before it in the host's order counts as read, nothing after the latest reported message does. The host's `caughtUp: true` confirms only that his read position has reached that `upToMessageId` (not the whole conversation); the gateway deducts only locally counted unread arrivals at or before that confirmed message (clearing pre-existing unread only when no newer cat message is known), so newer unread messages arriving after it are preserved. The gateway neither orders messages nor picks a newer one before asking the host. One request per conversation at a time; an id asked for while on its way is sent once more after; an id the host has taken is not sent again. A host that is busy or unreachable is asked again with the same id after 2, 5 and 10 s, then when the phone says it again; one it could not take yet (shown while still queued, not delivered) is asked again after 5, 15, 45, 120 and 300 s, as nothing the phone sees changes on delivery: one such chain per message, which the phone saying it again (asked at once) does not restart or double, and which ends when the host takes it or refuses it. Then home is read again, so `unread` and the order follow. A conversation in the background or covered by a sheet or dialog is never read. 400 for a missing or bad `seen` |
@@ -200,8 +200,9 @@ takes the key it handed out with it); revoking the watch leaves the phone.
   `handoff` with the cat it is handed to in `status.arg`) and the app shows that phrase in its own
   language; without `key` the line is the cat's own words and is shown as it is. A key the app does
   not know falls back to `text`.
-  When `kind` is `thinking`, `working` or `replying`, `status.executionId` and
-  `status.invocationId` are present so the app can stop exactly that run.
+  When `kind` is `thinking`, `working` or `replying`, `status.executionId`,
+  `status.invocationId`, and `status.cat` (optional `CatRef`) are present so the app can stop
+  exactly that run and display the exact cat actually running rather than a static fallback.
 - `running` counts conversations opened from this one that are running now (threads, not cats).
 
 `ConversationDetail` (`GET /v1/conversations/:id`) also carries:
@@ -216,6 +217,8 @@ takes the key it handed out with it); revoking the watch leaves the phone.
 - `phoneFocused`: boolean, true when a paired iPhone currently has this conversation open in the
   foreground; the watch skips its reply notification tap when true (defaults to `false` when omitted).
 - `inThreadCatIds`: array of cat IDs that have spoken in or participate in this conversation (most recent speaker first), used by the `@` mention picker to put in-thread cats at the top (defaults to `[]` when omitted).
+- `defaultRecipients` (optional array of `CatRef`): whom the host's routing preview (`POST /api/routing/preview` with empty text) would send the next plain message to; omitted when unavailable.
+- Card blocks representing F128 thread proposals carry an optional `resolution` (`{"status": "approved" | "rejected" | "withdrawn" | "expired" | "superseded" | "unknown", "threadId"?, "threadTitle"?, "reason"?, "decidedAt"?}`) hydrated from `GET /api/proposals/:proposalId` and live `proposal_updated` events; only a confirmed `pending` proposal retains `actions`. Unverifiable or in-flight (`approving`) states emit `unknown` without actions until the next successful read.
 
 `Message`:
 

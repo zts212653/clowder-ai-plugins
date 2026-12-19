@@ -1,6 +1,6 @@
 id: 1795960000000001
 event: status
-data: {"conversationId":"thread_demo_main","status":{"kind":"replying","text":"在回你","at":1795959960000,"executionId":"exec_demo_9","invocationId":"inv_demo_9"}}
+data: {"conversationId":"thread_demo_main","status":{"kind":"replying","text":"在回你","at":1795959960000,"executionId":"exec_demo_9","invocationId":"inv_demo_9","cat":{"id":"opus55","name":"宪宪","model":"Opus 5.5","avatarUrl":"/v1/avatars/opus55"}}}
 
 id: 1795960000000002
 event: delta

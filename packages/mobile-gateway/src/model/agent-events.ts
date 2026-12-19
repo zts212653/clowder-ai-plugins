@@ -12,6 +12,9 @@ export interface AgentEvent {
   readonly threadId?: string;
   readonly content?: string;
   readonly textMode?: 'append' | 'replace';
+  readonly origin?: string;
+  readonly messageId?: string;
+  readonly extra?: Readonly<Record<string, unknown>>;
   readonly invocationId?: string;
   readonly turnInvocationId?: string;
   readonly toolName?: string;
@@ -28,11 +31,20 @@ export interface AgentEffect {
   readonly text: { readonly content: string; readonly mode: 'append' | 'replace'; readonly streamKey: string } | null;
   /** The turn ended: re-read the thread's latest messages and the running executions. */
   readonly settle: boolean;
+  /** Persisted post delivered via callback/cross-post: fetch message only, never hijack local activity or streams. */
+  readonly persistedMessageId?: string;
 }
 
 export function agentEffect(m: AgentEvent, at: number, catName: (catId: string) => string): AgentEffect | null {
   const catId = m.catId;
   if (!catId || !m.type) return null;
+  const isCallbackPost =
+    m.origin === 'callback' || Boolean(m.extra && typeof m.extra === 'object' && 'crossPost' in m.extra && m.extra.crossPost);
+  if (isCallbackPost) {
+    return typeof m.messageId === 'string' && m.messageId
+      ? { catId, activity: null, text: null, settle: false, persistedMessageId: m.messageId }
+      : null;
+  }
   const ids = { executionId: m.invocationId ?? null, invocationId: m.turnInvocationId ?? null };
   const none = { catId, activity: null, text: null, settle: false };
   switch (m.type) {

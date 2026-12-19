@@ -20,41 +20,17 @@ struct NewConversationView: View {
     @State private var errorToast: String?
     @State private var routing: ConversationStore.RoutingLine?
     @State private var routedText: String?
-    @State private var routedPreferredCats: [String]?
     @State private var routingTask: Task<Void, Never>?
+    @State private var hostDefaultRecipients: [CatRef] = []
+    @State private var defaultPreviewTask: Task<Void, Never>?
     @FocusState private var composerFocused: Bool
 
     private var isCreating: Bool {
         app.isCreatingNewConversation(for: sessionId)
     }
 
-    private var defaultCat: CatRef? {
-        if let cat = app.home?.generalConversation?.cat { return cat }
-        if let lead = app.mentionCats.first(where: \.isLead) ?? app.mentionCats.first {
-            return CatRef(id: lead.id, name: lead.name, model: lead.model, avatarUrl: lead.avatarUrl)
-        }
-        return nil
-    }
-
-    /// Preferred cats bound to the new thread when the owner does not explicitly `@` another cat:
-    /// the current 「总」 conversation's cat when one is tagged, else empty (host default).
-    private var preferredCats: [String] {
-        if let catId = app.home?.generalConversation?.cat?.id { return [catId] }
-        return []
-    }
-
     private var hasContent: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pictures.isEmpty || !files.isEmpty
-    }
-
-    private var emptyCaption: String {
-        if let cat = defaultCat {
-            if let breed = app.mentionCats.first(where: { $0.id == cat.id })?.breedName, !breed.isEmpty {
-                return "不 @ 谁，就交给「总」那只\(breed)。"
-            }
-            return "不 @ 谁，就交给「总」的\(cat.name)。"
-        }
-        return "不 @ 谁，就交给「总」那只布偶猫。"
     }
 
     var body: some View {
@@ -65,8 +41,8 @@ struct NewConversationView: View {
             }
             Spacer(minLength: 0)
             VStack(spacing: 12) {
-                CatAvatarOrBlank(cat: defaultCat, size: 46)
-                Text(emptyCaption)
+                CatAvatarOrBlank(cat: hostDefaultRecipients.first, size: 46)
+                Text("今天，想一起做点什么？")
                     .font(.system(size: 15))
                     .foregroundStyle(Palette.muted)
                     .multilineTextAlignment(.center)
@@ -92,7 +68,7 @@ struct NewConversationView: View {
                         persistCurrentDraft()
                     }
                 ),
-                placeholder: "说点什么，或打 @ 选猫…",
+                placeholder: String(localized: "描述要做的事，或 @ 伙伴…"),
                 offline: app.connection.isOffline,
                 busy: isCreating,
                 busyText: "正在新建对话…",
@@ -166,11 +142,13 @@ struct NewConversationView: View {
             syncFromStore()
             composerFocused = true
             if app.mentionCats.isEmpty { Task { await app.refreshCats() } }
+            refreshHostDefaultRecipients()
             refreshRouting(after: .zero)
         }
         .onDisappear {
             isOnScreen = false
             routingTask?.cancel()
+            defaultPreviewTask?.cancel()
             guard let folder = originFolder else { return }
             if !completedAndLeaving {
                 persistCurrentDraft()
@@ -178,9 +156,11 @@ struct NewConversationView: View {
             app.detachNewConversationEditor(sessionId: sessionId, originFolder: folder)
         }
         .onChange(of: text) { _, _ in refreshRouting() }
-        .onChange(of: preferredCats) { _, _ in refreshRouting(after: .zero) }
         .onChange(of: app.connection) { _, state in
-            if !state.isOffline { refreshRouting(after: .zero) }
+            if !state.isOffline {
+                refreshHostDefaultRecipients()
+                refreshRouting(after: .zero)
+            }
         }
         .onChange(of: app.newConversationVersion) { _, _ in
             if isOnScreen { syncFromStore() }
@@ -300,31 +280,41 @@ struct NewConversationView: View {
         }
     }
 
+    private func refreshHostDefaultRecipients() {
+        defaultPreviewTask?.cancel()
+        guard !app.connection.isOffline, let client = app.client else { return }
+        defaultPreviewTask = Task {
+            let preview = try? await client.newConversationRoutingPreview(text: "", preferredCats: [])
+            guard !Task.isCancelled, app.isCurrent(client), let preview else { return }
+            let catalog = Dictionary(uniqueKeysWithValues: app.mentionCats.map { ($0.id, $0) })
+            hostDefaultRecipients = preview.targets.map { target in
+                if let cat = catalog[target.catId] {
+                    return CatRef(id: cat.id, name: cat.name, model: cat.model, avatarUrl: cat.avatarUrl)
+                }
+                return CatRef(id: target.catId, name: target.name, avatarUrl: "/v1/avatars/\(target.catId)")
+            }
+        }
+    }
+
     private func refreshRouting(after delay: Duration = .milliseconds(300)) {
         routingTask?.cancel()
         let currentText = text
-        let currentPref = preferredCats
         guard hasContent, !app.connection.isOffline, let client = app.client else {
             routing = nil
             routedText = nil
-            routedPreferredCats = nil
             return
         }
-        if routedText != currentText || routedPreferredCats != currentPref {
+        if routedText != currentText {
             routing = .checking
             routedText = nil
-            routedPreferredCats = nil
         }
         routingTask = Task {
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
-            let preview = try? await client.newConversationRoutingPreview(text: currentText, preferredCats: currentPref)
-            guard !Task.isCancelled, app.isCurrent(client),
-                  text == currentText, preferredCats == currentPref
-            else { return }
+            let preview = try? await client.newConversationRoutingPreview(text: currentText, preferredCats: [])
+            guard !Task.isCancelled, app.isCurrent(client), text == currentText else { return }
             routing = preview.map { .ready($0) } ?? .unknown
             routedText = currentText
-            routedPreferredCats = currentPref
         }
     }
 
@@ -340,14 +330,23 @@ struct NewConversationView: View {
               pictures.count + files.count <= ComposerFile.maxTotalAttachments
         else { return }
 
-        let currentPref = preferredCats
+        let routingMatches = routedText == text
+        var readyPreview: RoutingPreview?
         var expectTo: [String]?
-        if case .ready(let preview)? = routing,
-           routedText == text,
-           routedPreferredCats == currentPref,
-           !preview.targets.isEmpty {
-            expectTo = preview.targets.map(\.catId)
+        if case .ready(let preview)? = routing, routingMatches {
+            readyPreview = preview
+            if !preview.targets.isEmpty {
+                expectTo = preview.targets.map(\.catId)
+            }
         }
+        let submission = NewConversationSubmission.resolve(
+            text: trimmed,
+            routing: readyPreview,
+            routingMatchesInput: routingMatches,
+            hostDefaultRecipients: hostDefaultRecipients,
+            explicitPreferredCats: [],
+            mentionCats: app.mentionCats
+        )
 
         // Exact wire-encoder pre-enqueue check covering both initial and retry payloads;
         // keeps everything editable if oversized.
@@ -367,7 +366,7 @@ struct NewConversationView: View {
         guard let pending = app.beginNewConversationCreation(
             editorSessionId: submitSessionId,
             originFolder: folder,
-            preferredCats: currentPref,
+            preferredCats: submission.preferredCats,
             expectTo: expectTo
         ) else {
             errorToast = "手机存储写不进去，这条没发出去。空出一些空间后再发"
@@ -378,12 +377,11 @@ struct NewConversationView: View {
         files = []
         routing = nil
         routedText = nil
-        routedPreferredCats = nil
 
         do {
             let created = try await startedClient.createConversation(
                 clientId: pending.createClientId,
-                preferredCats: pending.preferredCats.isEmpty ? nil : pending.preferredCats
+                preferredCats: pending.preferredCats
             )
             // Guard against pairing switch while POST /v1/conversations was on the wire.
             guard app.isCurrent(startedClient) else { return }
@@ -393,6 +391,7 @@ struct NewConversationView: View {
 
             app.seed(created)
             let store = app.store(for: created.id)
+            store.seedNewConversation(cat: submission.optimisticCat, defaultRecipients: submission.defaultRecipients)
             let sent = store.send(
                 pending.text,
                 images: pending.pictures,
