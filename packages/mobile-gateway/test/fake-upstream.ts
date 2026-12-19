@@ -143,6 +143,8 @@ export interface FakeState {
   humanTerminalStop?: (taskId: string) => { state: string; reasonCode: string; executionRefs?: string[] };
   /** F128 thread proposals served by `GET /api/proposals/:proposalId`. */
   proposals?: Map<string, any>;
+  /** Optional hook awaited before sending a proposal GET response (lets tests delay an earlier pending read). */
+  onProposalRead?: (proposalId: string) => Promise<void> | void;
 }
 
 export interface FakeUpstream {
@@ -1009,9 +1011,10 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     if (req.method === 'GET' && proposalMatch) {
       const proposalId = decodeURIComponent(proposalMatch[1]!);
       proposalReads.push(proposalId);
-      const proposal = state.proposals?.get(proposalId);
-      if (!proposal) return json(res, 404, { error: 'Proposal not found' });
-      return json(res, 200, { proposal });
+      const snapshot = state.proposals?.get(proposalId);
+      if (state.onProposalRead) await state.onProposalRead(proposalId);
+      if (!snapshot) return json(res, 404, { error: 'Proposal not found' });
+      return json(res, 200, { proposal: snapshot });
     }
     json(res, 404, { error: 'not found' });
   });

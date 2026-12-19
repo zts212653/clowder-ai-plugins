@@ -210,7 +210,7 @@ export interface WorkBlock {
   readonly coverSrc?: string;
 }
 
-export type CardResolutionStatus = 'approved' | 'rejected' | 'withdrawn' | 'expired' | 'superseded';
+export type CardResolutionStatus = 'approved' | 'rejected' | 'withdrawn' | 'expired' | 'superseded' | 'unknown';
 
 /** Final decision state of a proposal card, hydrated from the host's live proposal record. */
 export interface CardResolution {

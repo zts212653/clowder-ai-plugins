@@ -834,14 +834,8 @@ h1{font-size:21px;margin:0 0 8px}h2{font-size:16px;margin:20px 0 8px;color:#8F47
             cid = f"thread_demo_new_{secrets.token_hex(4)}"
             now = now_ms()
             by_id = {c["id"]: c for c in (XIANXIAN, XIAOTAIYANG, XIAOXINGXING, NAIGAI, TANTAN)}
-            if preferred_cats is None:
-                gen = self.home.get("generalConversation") or {}
-                gen_cat = (gen.get("cat") or {}).get("id")
-                prefs = [gen_cat] if gen_cat else []
-                lead = next((by_id[p] for p in prefs if p in by_id), XIANXIAN)
-            else:
-                prefs = list(preferred_cats) if isinstance(preferred_cats, list) else []
-                lead = next((by_id[p] for p in prefs if p in by_id), None)
+            prefs = list(preferred_cats) if isinstance(preferred_cats, list) else []
+            lead = next((by_id[p] for p in prefs if p in by_id), None)
             convo = {
                 "id": cid,
                 "title": title or "新对话",
@@ -1581,9 +1575,7 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(STATE.preview_delay_ms / 1000)
             prefs = body.get("preferredCats")
             if prefs is None:
-                gen = STATE.home.get("generalConversation") or {}
-                gen_cat = (gen.get("cat") or {}).get("id")
-                prefs = [gen_cat] if gen_cat else []
+                prefs = []
             return self.send_json(200, route_text(None, text, preferred_cats=prefs))
         if len(parts) == 4 and parts[:2] == ["v1", "conversations"] and parts[3] == "routing-preview":
             return self.routing_preview(parts[2], body)

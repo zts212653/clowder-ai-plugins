@@ -292,32 +292,247 @@ test('v6 polish: status.cat follows actually running non-lead cat and GET /v1/co
   }
 });
 
-test('v6 polish: POST /v1/conversations honors explicit preferredCats=[] (no forced 「总」 cat) while omitting it preserves 「总」 default', async () => {
+test('v6 polish P1-1: new conversations delegate plain & @ first messages to host routing (never forcing 「总」 cat)', async () => {
   const s = state();
   const GENERAL = 'lbl_demo_general';
   s.labels!.push({ id: GENERAL, name: '「总」', color: '#B05F45', sortOrder: 3, createdBy: 'default-user', createdAt: now - 5 * DAY });
   s.threads.find((t) => t.id === MAIN)!.labels.push(GENERAL);
+  s.cats.push({ id: 'tiger', displayName: '示例虎猫', nickname: '虎猫', mentionPatterns: ['@tiger'] });
+  s.routingPreview = (body: any) => {
+    const pref = body.scope === 'new-thread' ? body.preferredCats : s.threads.find((t) => t.id === body.threadId)?.preferredCats;
+    const content = String(body.content ?? '');
+    const id = content.startsWith('@tiger') ? 'tiger' : pref?.[0] ?? 'tiger';
+    return {
+      status: 200,
+      body: {
+        targetCats: [id],
+        reason: { kind: content.startsWith('@tiger') ? 'current_message_mentions' : pref?.length ? 'preferred_cat' : 'default_cat' },
+        requiresConfirmation: false,
+        unavailableTargets: [],
+      },
+    };
+  };
   const g = await boot(s);
   try {
     const key = await pairDevice(g);
 
-    // Explicit empty array (when first message starts with @cat): host thread must NOT bind preferredCats=[opus55].
-    const explicitEmpty = await call(g.port, 'POST', '/v1/conversations', {
+    // Omitted preferredCats: preview, create, and plain first send all follow host default (tiger), NOT 「总」 (opus55).
+    const pvImplicit = await call(g.port, 'POST', '/v1/conversations/routing-preview', { key, body: { text: '你好' } });
+    assert.equal(pvImplicit.status, 200);
+    assert.deepEqual(pvImplicit.body.targets.map((t: any) => t.catId), ['tiger']);
+    const createdImplicit = await call(g.port, 'POST', '/v1/conversations', {
       key,
-      body: { clientId: '11111111-1111-4111-8111-111111111111', preferredCats: [] },
+      body: { clientId: '11111111-1111-4111-8111-111111111111' },
     });
-    assert.equal(explicitEmpty.status, 201);
-    assert.equal(explicitEmpty.body.conversation.cat, null);
+    assert.equal(createdImplicit.status, 201);
+    assert.equal(createdImplicit.body.conversation.cat, null);
     assert.equal(g.upstream.createdThreads.at(-1).body.preferredCats, undefined);
-
-    // Omitted preferredCats (plain message): still defaults to 「总」 conversation's leading cat.
-    const omitted = await call(g.port, 'POST', '/v1/conversations', {
+    const sentImplicit = await call(g.port, 'POST', `/v1/conversations/${createdImplicit.body.conversation.id}/messages`, {
       key,
-      body: { clientId: '22222222-2222-4222-8222-222222222222' },
+      body: { clientId: '11111111-2222-4111-8111-111111111111', text: '你好', expectTo: ['tiger'] },
     });
-    assert.equal(omitted.status, 201);
-    assert.equal(omitted.body.conversation.cat.id, 'opus55');
-    assert.deepEqual(g.upstream.createdThreads.at(-1).body.preferredCats, ['opus55']);
+    assert.equal(sentImplicit.status, 202);
+    assert.deepEqual(g.upstream.posts.at(-1).body.confirmedTargetCats, ['tiger']);
+
+    // Explicit preferredCats: [] on both plain and @tiger messages routes to tiger without binding opus55.
+    const pvEmpty = await call(g.port, 'POST', '/v1/conversations/routing-preview', {
+      key,
+      body: { text: '你好', preferredCats: [] },
+    });
+    assert.deepEqual(pvEmpty.body.targets.map((t: any) => t.catId), ['tiger']);
+    const createdEmpty = await call(g.port, 'POST', '/v1/conversations', {
+      key,
+      body: { clientId: '22222222-1111-4222-8222-222222222222', preferredCats: [] },
+    });
+    assert.equal(createdEmpty.status, 201);
+    assert.equal(g.upstream.createdThreads.at(-1).body.preferredCats, undefined);
+    const sentEmpty = await call(g.port, 'POST', `/v1/conversations/${createdEmpty.body.conversation.id}/messages`, {
+      key,
+      body: { clientId: '22222222-2222-4222-8222-222222222222', text: '你好', expectTo: ['tiger'] },
+    });
+    assert.equal(sentEmpty.status, 202);
+    assert.deepEqual(g.upstream.posts.at(-1).body.confirmedTargetCats, ['tiger']);
+  } finally {
+    await g.close();
+  }
+});
+
+test('v6 polish P1-2: terminal proposal beats delayed pending GET; failed lookup renders unknown without stale buttons', async () => {
+  const s = state();
+  const proposalId = 'proposal_demo_race';
+  const mCard = proposalCardMessage(
+    MAIN,
+    proposalId,
+    '示例开线提议（乱序与容错）',
+    '验证乱序与查失败时不回退待批按钮。',
+    '**重点**：终态优先。',
+    now - 20_000,
+  );
+  s.messages.get(MAIN)!.push(mCard);
+
+  const pending = {
+    proposalId,
+    status: 'pending',
+    title: '示例子对话',
+    sourceThreadId: MAIN,
+    cardMessageId: mCard.id,
+  };
+  const approved = {
+    ...pending,
+    status: 'approved',
+    createdThreadId: 'thread_demo_race_child',
+    approvedAt: now - 5_000,
+  };
+  s.proposals = new Map(); // Start missing (404) to verify unconfirmed != confirmed pending.
+
+  const held: { release?: () => void } = {};
+  let heldReadStarted = false;
+  let holdNextRead = false;
+  s.onProposalRead = async (id) => {
+    if (id === proposalId && holdNextRead) {
+      holdNextRead = false;
+      heldReadStarted = true;
+      await new Promise<void>((resolve) => {
+        held.release = resolve;
+      });
+    }
+  };
+
+  const g = await boot(s);
+  try {
+    const key = await pairDevice(g);
+    await call(g.port, 'POST', '/v1/focus', { key, body: { conversationId: MAIN } });
+    await until(async () => (await g.upstream.roomSize(`thread:${MAIN}`)) > 0);
+    const sse = events(g.port, key);
+    await new Promise((r) => setTimeout(r, 50));
+
+    // 1. Lookup failure (404): MUST strip pending buttons and emit resolution.status='unknown' (not confirmed pending).
+    const failedRead = await call(g.port, 'GET', `/v1/conversations/${MAIN}`, { key });
+    const unknownCard = failedRead.body.messages.find((m: any) => m.id === mCard.id).blocks[0];
+    assert.equal(unknownCard.actions, undefined, 'failed proposal lookup must not expose stale pending buttons');
+    assert.deepEqual(unknownCard.resolution, { status: 'unknown' });
+
+    // 2. Host recovers with confirmed pending -> buttons appear cleanly.
+    s.proposals.set(proposalId, pending);
+    const pendingRead = await call(g.port, 'GET', `/v1/conversations/${MAIN}`, { key });
+    const pendingCard = pendingRead.body.messages.find((m: any) => m.id === mCard.id).blocks[0];
+    assert.equal(pendingCard.resolution, undefined);
+    assert.equal(pendingCard.actions.length, 2);
+
+    // 3. Out-of-order race: hold an earlier pending GET while live proposal_updated approves it.
+    holdNextRead = true;
+    const delayedGetPromise = call(g.port, 'GET', `/v1/conversations/${MAIN}`, { key });
+    await until(() => heldReadStarted, 2000);
+
+    s.proposals.set(proposalId, approved);
+    g.upstream.io.emit('proposal_updated', approved);
+    const liveEvent = await sse.waitFor((e) => e.event === 'message' && e.data.message?.id === mCard.id);
+    const liveCard = liveEvent.data.message.blocks[0];
+    assert.equal(liveCard.resolution.status, 'approved');
+    assert.equal(liveCard.actions, undefined);
+
+    // Now release the earlier GET carrying the stale `pending` snapshot.
+    held.release?.();
+    const delayedResponse = await delayedGetPromise;
+    const delayedCard = delayedResponse.body.messages.find((m: any) => m.id === mCard.id).blocks[0];
+    assert.equal(delayedCard.resolution?.status, 'approved', 'delayed pending GET must not regress terminal approved card');
+    assert.equal(delayedCard.actions, undefined, 'delayed pending GET must not bring back pending buttons');
+
+    // Subsequent read remains approved.
+    const afterRead = await call(g.port, 'GET', `/v1/conversations/${MAIN}`, { key });
+    const afterCard = afterRead.body.messages.find((m: any) => m.id === mCard.id).blocks[0];
+    assert.equal(afterCard.resolution?.status, 'approved');
+    assert.equal(afterCard.actions, undefined);
+    sse.close();
+  } finally {
+    held.release?.();
+    await g.close();
+  }
+});
+
+test('v6 polish P1-3: callback/cross-post notices never hijack local active cat or stop ids; sparse activity never borrows another cat execution', async () => {
+  const s = state();
+  s.cats.push({ id: 'tiger', displayName: '示例虎猫', nickname: '虎猫', mentionPatterns: ['@tiger'] });
+  s.executions.push({
+    executionId: 'exec_here',
+    turnInvocationId: 'turn_here',
+    threadId: PLAIN,
+    catId: 'opus55',
+    startedAt: now - 18_000,
+    cancelability: { state: 'cancelable' },
+  });
+
+  const g = await boot(s);
+  try {
+    const key = await pairDevice(g);
+    await call(g.port, 'POST', '/v1/focus', { key, body: { conversationId: PLAIN } });
+    await until(async () => (await g.upstream.roomSize(`thread:${PLAIN}`)) > 0);
+    const sse = events(g.port, key);
+    await new Promise((r) => setTimeout(r, 50));
+
+    // Initial local execution belongs to opus55 (exec_here / turn_here).
+    const before = await call(g.port, 'GET', `/v1/conversations/${PLAIN}`, { key });
+    assert.equal(before.body.conversation.status.cat?.id, 'opus55');
+    assert.equal(before.body.conversation.status.executionId, 'exec_here');
+    assert.equal(before.body.conversation.status.invocationId, 'turn_here');
+
+    // Deliver a cross-thread callback persisted post from tiger (matching host callbacks.ts shape).
+    const postExtra = { isExplicitPost: true, crossPost: { sourceThreadId: 'thread_demo_other', sourceInvocationId: 'exec_there' } };
+    const post = msg(PLAIN, 'tiger', Date.now(), {
+      content: '跨线同步：已完成外线检查。',
+      extra: postExtra,
+    });
+    s.messages.get(PLAIN)!.push(post);
+    const room = g.upstream.io.to(`thread:${PLAIN}`);
+    room.emit('agent_message', {
+      type: 'text',
+      threadId: PLAIN,
+      catId: 'tiger',
+      content: post.content,
+      origin: 'callback',
+      messageId: post.id,
+      invocationId: 'exec_there',
+      turnInvocationId: 'turn_there',
+      extra: postExtra,
+      timestamp: post.timestamp,
+    });
+    room.emit('thread_message_appended', { threadId: PLAIN, messageId: post.id });
+
+    // Wait for persisted post message event to land on the phone.
+    await sse.waitFor((e) => e.event === 'message' && e.data.message?.id === post.id);
+    await new Promise((r) => setTimeout(r, 150));
+
+    // Callback post must NOT emit delta fragments or hijack status to tiger / exec_there.
+    assert.equal(
+      sse.list().filter((e) => e.event === 'delta' && e.data.catId === 'tiger').length,
+      0,
+      'persisted callback post must not stream delta fragments',
+    );
+    assert.equal(
+      sse.list().filter((e) => e.event === 'status' && e.data.conversationId === PLAIN && e.data.status.cat?.id === 'tiger').length,
+      0,
+      'persisted callback post must not push tiger as active status',
+    );
+    const afterCallback = await call(g.port, 'GET', `/v1/conversations/${PLAIN}`, { key });
+    assert.equal(afterCallback.body.conversation.status.cat?.id, 'opus55');
+    assert.equal(afterCallback.body.conversation.status.executionId, 'exec_here');
+    assert.equal(afterCallback.body.conversation.status.invocationId, 'turn_here');
+    assert.ok(afterCallback.body.messages.some((m: any) => m.id === post.id));
+
+    // Sparse live activity from tiger WITHOUT executionId must NEVER borrow opus55's exec_here/turn_here.
+    room.emit('agent_message', {
+      type: 'status',
+      catId: 'tiger',
+      threadId: PLAIN,
+      content: '查看外线进展',
+    });
+    const sparseStatus = await sse.waitFor(
+      (e) => e.event === 'status' && e.data.conversationId === PLAIN && e.data.status.kind === 'working',
+    );
+    assert.equal(sparseStatus.data.status.cat?.id, 'tiger');
+    assert.equal(sparseStatus.data.status.executionId, undefined, 'sparse activity must not borrow opus55 executionId');
+    assert.equal(sparseStatus.data.status.invocationId, undefined, 'sparse activity must not borrow opus55 invocationId');
+    sse.close();
   } finally {
     await g.close();
   }

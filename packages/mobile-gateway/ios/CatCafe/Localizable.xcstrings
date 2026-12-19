@@ -11,6 +11,26 @@
         }
       }
     },
+    "今天，想一起做点什么？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What shall we make together today?"
+          }
+        }
+      }
+    },
+    "描述要做的事，或 @ 伙伴…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Describe what you want to do, or @ a teammate…"
+          }
+        }
+      }
+    },
     "%@ 现在叫不到": {
       "localizations": {
         "en": {

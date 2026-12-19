@@ -63,12 +63,12 @@ public enum ConversationPlaceholder {
     }
 }
 
-/// Resolves new-conversation creation arguments and optimistic top-bar/placeholder cats when the
-/// first message explicitly `@`-mentions a cat vs plain text.
+/// Resolves new-conversation creation arguments and optimistic top-bar/placeholder cats using the
+/// host routing preview (matching desktop `NewConversationPage`: never forces 「总」 cat).
 public enum NewConversationSubmission {
     public struct Plan: Equatable, Sendable {
-        /// Preferred cats sent to `POST /v1/conversations`. Empty array `[]` explicitly tells the
-        /// gateway not to fall back to the 「总」 cat (matching desktop `NewConversationPage`).
+        /// Preferred cats sent to `POST /v1/conversations`. Empty array `[]` lets the host's own
+        /// routing decide for both plain first messages and explicit `@cat` mentions.
         public var preferredCats: [String]
         public var optimisticCat: CatRef?
         public var defaultRecipients: [CatRef]
@@ -84,7 +84,8 @@ public enum NewConversationSubmission {
         text: String,
         routing: RoutingPreview?,
         routingMatchesInput: Bool,
-        defaultPreferredCats: [String],
+        hostDefaultRecipients: [CatRef] = [],
+        explicitPreferredCats: [String] = [],
         mentionCats: [MentionCat]
     ) -> Plan {
         let byId = Dictionary(uniqueKeysWithValues: mentionCats.map { ($0.id, $0) })
@@ -95,9 +96,10 @@ public enum NewConversationSubmission {
             return CatRef(id: id, name: fallbackName ?? id, avatarUrl: "/v1/avatars/\(id)")
         }
 
-        if routingMatchesInput, let preview = routing, preview.byMention, !preview.targets.isEmpty {
+        if routingMatchesInput, let preview = routing, !preview.targets.isEmpty {
             let recipients = preview.targets.map { refFor($0.catId, $0.name) }
-            return Plan(preferredCats: [], optimisticCat: recipients.first, defaultRecipients: recipients)
+            let preferred = preview.byMention ? [] : explicitPreferredCats
+            return Plan(preferredCats: preferred, optimisticCat: recipients.first, defaultRecipients: recipients)
         }
 
         if let mentioned = MentionPicker.leadingMentionedCat(in: text, cats: mentionCats) {
@@ -105,14 +107,11 @@ public enum NewConversationSubmission {
             return Plan(preferredCats: [], optimisticCat: catRef, defaultRecipients: [catRef])
         }
 
-        let fallbackRecipients: [CatRef]
-        if routingMatchesInput, let preview = routing, !preview.targets.isEmpty {
-            fallbackRecipients = preview.targets.map { refFor($0.catId, $0.name) }
-        } else {
-            fallbackRecipients = defaultPreferredCats.map { refFor($0, nil) }
-        }
+        let fallbackRecipients = !hostDefaultRecipients.isEmpty
+            ? hostDefaultRecipients
+            : explicitPreferredCats.map { refFor($0, nil) }
         return Plan(
-            preferredCats: defaultPreferredCats,
+            preferredCats: explicitPreferredCats,
             optimisticCat: fallbackRecipients.first,
             defaultRecipients: fallbackRecipients
         )

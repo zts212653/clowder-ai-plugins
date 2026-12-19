@@ -32,10 +32,51 @@ public enum Timeline {
         messages.max { precedes(($0.at, $0.id), ($1.at, $1.id)) }.map(Anchor.init)
     }
 
-    /// Union by id (the incoming copy wins), in order.
+    private static func isTerminal(_ resolution: MessageBlock.Card.Resolution?) -> Bool {
+        guard let resolution else { return false }
+        if case .unknown = resolution.status { return false }
+        return true
+    }
+
+    /// Merges an incoming copy of the same message over an existing one while refusing to regress
+    /// a decided proposal card's terminal `resolution` back to pending (`nil`) or unconfirmed
+    /// (`.unknown`) if an older GET lands after a live `proposal_updated` push.
+    public static func mergeMessage(_ existing: Message, incoming: Message) -> Message {
+        guard existing.id == incoming.id, existing.blocks.count == incoming.blocks.count else {
+            return incoming
+        }
+        var mergedBlocks = incoming.blocks
+        var changed = false
+        for idx in mergedBlocks.indices {
+            if case .card(let oldCard) = existing.blocks[idx],
+               case .card(var newCard) = mergedBlocks[idx],
+               oldCard.title == newCard.title,
+               isTerminal(oldCard.resolution),
+               !isTerminal(newCard.resolution) {
+                newCard.resolution = oldCard.resolution
+                newCard.actions = nil
+                mergedBlocks[idx] = .card(newCard)
+                changed = true
+            }
+        }
+        guard changed else { return incoming }
+        var out = incoming
+        out.blocks = mergedBlocks
+        return out
+    }
+
+    /// Union by id (the incoming copy wins, except decided proposal cards never regress), in order.
     public static func merge(_ existing: [Message], _ incoming: [Message]) -> [Message] {
-        var byId = Dictionary(existing.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
-        for message in incoming { byId[message.id] = message }
+        var byId = Dictionary(existing.map { ($0.id, $0) }, uniquingKeysWith: { old, next in
+            mergeMessage(old, incoming: next)
+        })
+        for message in incoming {
+            if let current = byId[message.id] {
+                byId[message.id] = mergeMessage(current, incoming: message)
+            } else {
+                byId[message.id] = message
+            }
+        }
         return sorted(Array(byId.values))
     }
 

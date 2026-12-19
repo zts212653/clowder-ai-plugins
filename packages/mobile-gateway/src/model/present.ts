@@ -61,22 +61,30 @@ function catRefOf(store: GatewayStore, catId: string | null): CatRef | null {
  */
 export function statusFor(store: GatewayStore, threadId: string, leadCatId: string | null): ConversationStatus {
   const activities = store.activity.get(threadId);
-  const runs = [...store.executions.values()].filter((r) => r.threadId === threadId);
-  const pickRun = (preferredCatId: string | null) =>
-    (preferredCatId ? runs.find((r) => r.catId === preferredCatId) : undefined) ??
-    [...runs].sort((a, b) => a.startedAt - b.startedAt || a.executionId.localeCompare(b.executionId))[0];
+  const runs = [...store.executions.values()]
+    .filter((r) => r.threadId === threadId)
+    .sort((a, b) => a.startedAt - b.startedAt || a.executionId.localeCompare(b.executionId));
+  const runForCat = (catId: string | null) => (catId ? runs.find((r) => r.catId === catId) : undefined);
+  const pickRun = (preferredCatId: string | null) => runForCat(preferredCatId) ?? runs[0];
   const withCat = (status: ConversationStatus, catId: string | null): ConversationStatus => {
     const cat = catRefOf(store, catId);
     return cat ? { ...status, cat } : status;
   };
   if (activities && [...activities.values()].some((a) => a.phase === 'active')) {
     const { status, catId } = conversationStatusWithCat(activities, leadCatId, 0);
-    if (status.executionId) return withCat(status, catId);
-    const run = pickRun(catId ?? leadCatId);
-    const merged = run
-      ? { ...status, executionId: run.executionId, ...(run.invocationId ? { invocationId: run.invocationId } : {}) }
+    if (status.executionId && status.invocationId) return withCat(status, catId);
+    // Only fill missing stop ids from a local execution owned by the SAME cat; never borrow another cat's run.
+    const run = runForCat(catId);
+    const sameExec = run && (!status.executionId || run.executionId === status.executionId);
+    const invId = sameExec ? (status.invocationId ?? run.invocationId ?? undefined) : undefined;
+    const merged: ConversationStatus = sameExec
+      ? {
+          ...status,
+          executionId: status.executionId ?? run.executionId,
+          ...(invId ? { invocationId: invId } : {}),
+        }
       : status;
-    return withCat(merged, catId ?? run?.catId ?? null);
+    return withCat(merged, catId);
   }
   const run = pickRun(leadCatId);
   if (run) {

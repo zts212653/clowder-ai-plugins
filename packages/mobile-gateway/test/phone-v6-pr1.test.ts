@@ -385,7 +385,7 @@ test('PUT /v1/conversations/:id/general fails cleanly and rolls back when cleari
   }
 });
 
-test('New conversation routing preview & POST /v1/conversations bind preferredCats to 「总」 cat, honor explicit @, unavailable fallback, and 「总」 switch', async () => {
+test('New conversation routing preview & POST /v1/conversations delegate omitted preferredCats to host default (never forcing 「总」), honor explicit preferredCats and @', async () => {
   const available = new Set(['opus55', 'gemini-neon', 'codex61-sol']);
   const g = await startTestGateway({
     labels: [{ id: 'lbl_gen', name: '「总」', color: '#B05F45', sortOrder: 0 }],
@@ -416,8 +416,8 @@ test('New conversation routing preview & POST /v1/conversations bind preferredCa
     },
     routingPreview(body) {
       const content = String(body.content ?? '');
-      if (content.includes('@opus55')) {
-        return { status: 200, body: { targetCats: ['opus55'], reason: { kind: 'current_message_mentions' }, unavailableTargets: [] } };
+      if (content.includes('@codex61-sol')) {
+        return { status: 200, body: { targetCats: ['codex61-sol'], reason: { kind: 'current_message_mentions' }, unavailableTargets: [] } };
       }
       const pref: string[] =
         body.scope === 'new-thread'
@@ -431,20 +431,20 @@ test('New conversation routing preview & POST /v1/conversations bind preferredCa
     },
   });
   try {
-    // 1. Default new-thread preview uses 「总」 cat (gemini-neon), NOT host default (opus55).
+    // 1. Omitted preferredCats delegates to host default_cat (opus55), NOT 「总」 cat (gemini-neon).
     const p1 = await call(g.port, 'POST', '/v1/conversations/routing-preview', { key: g.key, body: { text: '你好' } });
     assert.equal(p1.status, 200);
-    assert.deepEqual(p1.body.targets.map((t: any) => t.catId), ['gemini-neon']);
-    assert.equal(p1.body.reason, 'preferred_cat');
-    assert.deepEqual(g.upstream.previews.at(-1), { scope: 'new-thread', preferredCats: ['gemini-neon'], content: '你好' });
+    assert.deepEqual(p1.body.targets.map((t: any) => t.catId), ['opus55']);
+    assert.equal(p1.body.reason, 'default_cat');
+    assert.deepEqual(g.upstream.previews.at(-1), { scope: 'new-thread', preferredCats: [], content: '你好' });
 
-    // 2. Explicit @opus55 overrides preferredCats.
-    const p2 = await call(g.port, 'POST', '/v1/conversations/routing-preview', { key: g.key, body: { text: '@opus55 看一下' } });
+    // 2. Explicit @codex61-sol routes by current_message_mentions.
+    const p2 = await call(g.port, 'POST', '/v1/conversations/routing-preview', { key: g.key, body: { text: '@codex61-sol 看一下' } });
     assert.equal(p2.status, 200);
-    assert.deepEqual(p2.body.targets.map((t: any) => t.catId), ['opus55']);
+    assert.deepEqual(p2.body.targets.map((t: any) => t.catId), ['codex61-sol']);
     assert.equal(p2.body.reason, 'current_message_mentions');
 
-    // 3. Creating new conversation forwards preferredCats and first send with expectTo confirms gemini-neon.
+    // 3. Explicit preferredCats is still forwarded when explicitly provided by caller.
     const created = await call(g.port, 'POST', '/v1/conversations', {
       key: g.key,
       body: { clientId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', preferredCats: ['gemini-neon'] },
@@ -459,7 +459,7 @@ test('New conversation routing preview & POST /v1/conversations bind preferredCa
     assert.equal(sent.status, 202);
     assert.deepEqual(g.upstream.posts.at(-1).body.confirmedTargetCats, ['gemini-neon']);
 
-    // 4. Default cat becomes unavailable -> preview truthfully falls back to default_cat (opus55).
+    // 4. Unavailable explicit preferredCat falls back to host default_cat (opus55).
     available.delete('gemini-neon');
     const pUnavail = await call(g.port, 'POST', '/v1/conversations/routing-preview', {
       key: g.key,
@@ -469,13 +469,13 @@ test('New conversation routing preview & POST /v1/conversations bind preferredCa
     assert.deepEqual(pUnavail.body.targets.map((t: any) => t.catId), ['opus55']);
     assert.equal(pUnavail.body.reason, 'default_cat');
 
-    // 5. Switch 「总」 to thread_gen_b (codex61-sol) -> omitted preferredCats follows the new 「总」 cat.
+    // 5. Switching 「总」 to thread_gen_b does NOT hijack omitted new-thread preferredCats.
     const sw = await call(g.port, 'PUT', '/v1/conversations/thread_gen_b/general', { key: g.key, body: {} });
     assert.equal(sw.status, 200);
     const pSwitch = await call(g.port, 'POST', '/v1/conversations/routing-preview', { key: g.key, body: { text: '你好' } });
     assert.equal(pSwitch.status, 200);
-    assert.deepEqual(pSwitch.body.targets.map((t: any) => t.catId), ['codex61-sol']);
-    assert.equal(pSwitch.body.reason, 'preferred_cat');
+    assert.deepEqual(pSwitch.body.targets.map((t: any) => t.catId), ['opus55']);
+    assert.equal(pSwitch.body.reason, 'default_cat');
   } finally {
     await g.close();
   }

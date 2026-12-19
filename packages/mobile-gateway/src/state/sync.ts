@@ -676,6 +676,10 @@ export class Sync {
   #agentMessage(threadId: string, m: AgentEvent): void {
     const effect = agentEffect(m, this.#now(), (catId) => this.#o.store.cats.get(catId)?.name ?? catId);
     if (!effect) return;
+    if (effect.persistedMessageId) {
+      this.#messages.read(threadId, [effect.persistedMessageId]);
+      return;
+    }
     if (effect.activity) this.#activity(threadId, effect.catId, effect.activity);
     if (effect.text && this.#o.focused().has(threadId)) {
       let streams = this.#streams.get(threadId);

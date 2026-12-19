@@ -40,7 +40,6 @@ import {
 } from './send-images.js';
 import {
   createRoutingPreviewRoute,
-  defaultNewConversationPreferredCats,
   optionalPreferredCats,
 } from './routing-preview.js';
 import { bearer, HttpError, readJson, sendError, sendJson, str, upstreamFailure } from './io.js';
@@ -553,7 +552,7 @@ export function createRoutes(s: RouteServices) {
     if (body.title !== undefined && body.title !== null && !title) {
       throw new HttpError(400, 'bad_request', 'title must be a non-empty string of at most 200 characters');
     }
-    const preferredCats = optionalPreferredCats(body.preferredCats) ?? defaultNewConversationPreferredCats(s);
+    const preferredCats = optionalPreferredCats(body.preferredCats) ?? [];
     requireNotRevoked(device);
     let created: UpstreamThread;
     try {

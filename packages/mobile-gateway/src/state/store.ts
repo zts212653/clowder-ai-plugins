@@ -1,7 +1,7 @@
 import { DAY_MS } from '../constants.js';
 import { foldedOf, listedStars, type HomeData } from '../model/home-data.js';
 import { classifyMessage, catIdOf, isDraft, mapMessage, type CatNames, type UpstreamMessage } from '../model/messages.js';
-import { toCardResolution, type ProposalResolutionLookup, type UpstreamProposal } from '../model/proposals.js';
+import { isTerminalProposal, toCardResolution, type ProposalResolutionLookup, type UpstreamProposal } from '../model/proposals.js';
 import type { Message } from '../model/protocol.js';
 import { ACTIVITY_WINDOW_DAYS, type QuietThread, type QuietViewInput } from '../model/quiet-view.js';
 import type { CatActivity } from '../model/status.js';
@@ -109,6 +109,10 @@ export class GatewayStore {
   }
 
   setProposal(proposal: UpstreamProposal): void {
+    const existing = this.#proposals.get(proposal.proposalId);
+    if (existing && isTerminalProposal(existing) && !isTerminalProposal(proposal)) {
+      return;
+    }
     this.#proposals.delete(proposal.proposalId);
     this.#proposals.set(proposal.proposalId, proposal);
     if (this.#proposals.size > PROPOSALS_CACHE_MAX) {
@@ -118,7 +122,7 @@ export class GatewayStore {
 
   resolveProposal: ProposalResolutionLookup = (proposalId) => {
     const proposal = this.#proposals.get(proposalId);
-    if (!proposal) return undefined;
+    if (!proposal) return { status: 'unknown' };
     return toCardResolution(proposal, (id) => this.threads.get(id)?.title?.trim() || undefined) ?? undefined;
   };
 

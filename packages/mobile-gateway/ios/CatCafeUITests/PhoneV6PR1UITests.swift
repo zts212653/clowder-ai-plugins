@@ -302,7 +302,7 @@ final class PhoneV6PR1UITests: XCTestCase {
         sleep(1)
         let sentReqs = mock.requests(since: seqBefore)
         let createReq = sentReqs.first { $0.method == "POST" && $0.path == "/v1/conversations" }
-        XCTAssertEqual(createReq?.body?["preferredCats"] as? [String], ["opus55"], "new thread binds preferredCats to 「总」 cat")
+        XCTAssertEqual(createReq?.body?["preferredCats"] as? [String], [], "new thread delegates to host default without forcing 「总」 cat")
         let msgReq = sentReqs.first { $0.method == "POST" && $0.path.hasSuffix("/messages") }
         XCTAssertEqual(msgReq?.body?["text"] as? String, "离线前写的第一句", "first send carries only the frozen sentence 1")
         XCTAssertEqual(msgReq?.body?["expectTo"] as? [String], ["opus55"], "first send carries previewed expectTo")

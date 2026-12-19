@@ -151,7 +151,7 @@ struct PolishTests {
         #expect(older.defaultRecipients == nil)
     }
 
-    @Test("MentionPicker.leadingMentionedCat and NewConversationSubmission avoid default-cat flash on @cat first messages")
+    @Test("MentionPicker.leadingMentionedCat and NewConversationSubmission follow host routing without forcing 「总」 cat")
     func newConversationExplicitMentionPlan() {
         #expect(MentionPicker.leadingMentionedCat(in: "@codex63-astra 嘿嘿来聊聊", cats: catalog)?.id == "codex63-astra")
         #expect(MentionPicker.leadingMentionedCat(in: "@小星星：帮我看看", cats: catalog)?.id == "codex63-astra")
@@ -167,7 +167,7 @@ struct PolishTests {
             text: "@codex63-astra 嘿嘿来聊聊",
             routing: byMentionPreview,
             routingMatchesInput: true,
-            defaultPreferredCats: ["opus55"],
+            hostDefaultRecipients: [opus],
             mentionCats: catalog
         )
         #expect(mentionPlan.preferredCats == [])
@@ -179,25 +179,99 @@ struct PolishTests {
             text: "@codex63-astra 嘿嘿来聊聊",
             routing: nil,
             routingMatchesInput: false,
-            defaultPreferredCats: ["opus55"],
+            hostDefaultRecipients: [opus],
             mentionCats: catalog
         )
         #expect(fallbackPlan.preferredCats == [])
         #expect(fallbackPlan.optimisticCat?.id == "codex63-astra")
 
-        // Plain message without @ preserves 「总」 cat defaultPreferredCats.
+        // Plain message without @ delegates to host default (never forcing 「总」 cat into preferredCats).
+        let tiger = CatRef(id: "tiger", name: "虎猫", avatarUrl: "/v1/avatars/tiger")
         let plainPreview = RoutingPreview(
-            targets: [.init(catId: "opus55", name: "宪宪")],
-            reason: "preferred_cat"
+            targets: [.init(catId: "tiger", name: "虎猫")],
+            reason: "default_cat"
         )
         let plainPlan = NewConversationSubmission.resolve(
             text: "今天有什么安排",
             routing: plainPreview,
             routingMatchesInput: true,
-            defaultPreferredCats: ["opus55"],
+            hostDefaultRecipients: [tiger],
             mentionCats: catalog
         )
-        #expect(plainPlan.preferredCats == ["opus55"])
-        #expect(plainPlan.optimisticCat?.id == "opus55")
+        #expect(plainPlan.preferredCats == [])
+        #expect(plainPlan.optimisticCat?.id == "tiger")
+        #expect(plainPlan.defaultRecipients.map(\.id) == ["tiger"])
+    }
+
+    @Test("Timeline.applyLatestPage preserves terminal proposal card resolution over delayed older pending GET")
+    func timelinePreservesDecidedCardOverDelayedPendingGet() {
+        let decidedCard = MessageBlock.card(.init(
+            title: "提议新建子对话",
+            body: "",
+            resolution: .init(status: .approved, threadId: "thread_demo_child")
+        ))
+        let delayedPendingCard = MessageBlock.card(.init(
+            title: "提议新建子对话",
+            body: "",
+            actions: [.init(label: "批准并创建"), .init(label: "驳回")]
+        ))
+        let unknownCard = MessageBlock.card(.init(
+            title: "提议新建子对话",
+            body: "",
+            resolution: .init(status: .unknown("unknown"))
+        ))
+
+        let decidedMsg = Message(
+            id: "msg_proposal_1",
+            conversationId: "thread_demo_main",
+            author: Author(kind: .cat, catId: "opus55", name: "宪宪"),
+            text: "",
+            at: 1_700_000_000_000,
+            blocks: [decidedCard]
+        )
+        let delayedPendingMsg = Message(
+            id: "msg_proposal_1",
+            conversationId: "thread_demo_main",
+            author: Author(kind: .cat, catId: "opus55", name: "宪宪"),
+            text: "",
+            at: 1_700_000_000_000,
+            blocks: [delayedPendingCard]
+        )
+        let unknownMsg = Message(
+            id: "msg_proposal_1",
+            conversationId: "thread_demo_main",
+            author: Author(kind: .cat, catId: "opus55", name: "宪宪"),
+            text: "",
+            at: 1_700_000_000_000,
+            blocks: [unknownCard]
+        )
+
+        // Delayed older pending GET after SSE approval must keep approved resolution and zero actions.
+        let afterDelayed = Timeline.applyLatestPage([delayedPendingMsg], hasMore: false, to: [decidedMsg], snapshot: Timeline.Anchor(decidedMsg))
+        if case .card(let merged) = afterDelayed.messages[0].blocks[0] {
+            #expect(merged.resolution?.status == .approved)
+            #expect(merged.resolution?.threadId == "thread_demo_child")
+            #expect(merged.actions == nil)
+        } else {
+            Issue.record("expected card block")
+        }
+
+        // Delayed unknown lookup failure after SSE approval must also keep approved resolution.
+        let afterUnknown = Timeline.applyLatestPage([unknownMsg], hasMore: false, to: [decidedMsg], snapshot: Timeline.Anchor(decidedMsg))
+        if case .card(let merged) = afterUnknown.messages[0].blocks[0] {
+            #expect(merged.resolution?.status == .approved)
+            #expect(merged.actions == nil)
+        } else {
+            Issue.record("expected card block")
+        }
+
+        // Unconfirmed `.unknown` card DOES upgrade to confirmed pending (with buttons) once host lookup succeeds.
+        let recoveredPending = Timeline.applyLatestPage([delayedPendingMsg], hasMore: false, to: [unknownMsg], snapshot: Timeline.Anchor(unknownMsg))
+        if case .card(let merged) = recoveredPending.messages[0].blocks[0] {
+            #expect(merged.resolution == nil)
+            #expect(merged.actions?.count == 2)
+        } else {
+            Issue.record("expected card block")
+        }
     }
 }
