@@ -138,7 +138,7 @@ struct BottomTabBar: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            tabButton(.home, title: "首页", id: "tabHome") { active in
+            tabButton(.home, title: app.todo.t("homeConstellationCopy.homeTab"), id: "tabHome") { active in
                 Image(systemName: active ? "house.fill" : "house")
                     .font(.system(size: 18, weight: .regular))
                     .foregroundStyle(active ? Palette.ink : Palette.faint)

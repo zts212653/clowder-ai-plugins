@@ -1,6 +1,6 @@
 {
   "v": 1,
-  "version": "f4a7c808be00b5dcd3d841c9221fcad2e58d5db2095bf4cc0dd8af9be21f69ca",
+  "version": "8648cbfc21b2b2606bdd61c0f47db1b0aa44f0c1132bbac6fc4f80fddd6413f6",
   "entries": {
     "approvalEffectCopy.effects.entity-written": {
       "parameters": [],
@@ -4803,6 +4803,127 @@
         ]
       }
     },
+    "executionDetailCopy.cancel": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "取消"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Cancel"
+      }
+    },
+    "executionDetailCopy.close": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "收起"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Collapse"
+      }
+    },
+    "executionDetailCopy.loading": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "正在读取这次执行…"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Reading this execution…"
+      }
+    },
+    "executionDetailCopy.retry": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "重试"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Retry"
+      }
+    },
+    "executionDetailCopy.stop": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "停止"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Stop"
+      }
+    },
+    "executionDetailCopy.stopFailed": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "停止失败"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Could not stop execution"
+      }
+    },
+    "executionDetailCopy.stopPersistenceUnconfirmed": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "未能确认停止记录已保存，若此时重启，原回合仍可能被自动续接。"
+      },
+      "en": {
+        "op": "literal",
+        "value": "The stop record could not be confirmed. This turn may resume automatically after a restart."
+      }
+    },
+    "executionDetailCopy.stopRequested": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "已请求停止"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Stop requested"
+      }
+    },
+    "executionDetailCopy.title": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "执行详情"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Execution details"
+      }
+    },
+    "executionDetailCopy.unavailable": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "读不到这次执行的位置"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Cannot read the location of this execution"
+      }
+    },
+    "executionRowCopy.compact.working": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "处理中"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Working"
+      }
+    },
     "handledHistoryCopy.accepted": {
       "parameters": [],
       "zh": {
@@ -5473,6 +5594,2175 @@
       "en": {
         "op": "literal",
         "value": "You"
+      }
+    },
+    "happeningCopy.dur.hours": {
+      "parameters": [
+        "h"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "小时"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "h"
+          }
+        ]
+      }
+    },
+    "happeningCopy.dur.hoursMinutes": {
+      "parameters": [
+        "h",
+        "m"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "小时"
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": "分"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "h "
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": "m"
+          }
+        ]
+      }
+    },
+    "happeningCopy.dur.minutes": {
+      "parameters": [
+        "n"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "分"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "m"
+          }
+        ]
+      }
+    },
+    "happeningCopy.dur.seconds": {
+      "parameters": [
+        "n"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "秒"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "s"
+          }
+        ]
+      }
+    },
+    "happeningCopy.dur.verboseHours": {
+      "parameters": [
+        "n"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 小时"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " h"
+          }
+        ]
+      }
+    },
+    "happeningCopy.dur.verboseMinutes": {
+      "parameters": [
+        "n"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 分钟"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " min"
+          }
+        ]
+      }
+    },
+    "happeningCopy.groups.jobs": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "后台在跑"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Background jobs"
+      }
+    },
+    "happeningCopy.groups.needsLook": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "待查看"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Needs a look"
+      }
+    },
+    "happeningCopy.groups.restart": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "等重启"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Waiting for restart"
+      }
+    },
+    "happeningCopy.groups.scheduled": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "定时"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Scheduled"
+      }
+    },
+    "happeningCopy.groups.working": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "在干活"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Working"
+      }
+    },
+    "happeningCopy.job.noLimitWakes": {
+      "parameters": [
+        "name"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "不限时 · 跑完叫醒 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "No time limit · wakes "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " when done"
+          }
+        ]
+      }
+    },
+    "happeningCopy.job.pastLimit": {
+      "parameters": [
+        "elapsed",
+        "limit"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " / "
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": " · 已超时限，仍在运行"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " / "
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": " · past its limit, still running"
+          }
+        ]
+      }
+    },
+    "happeningCopy.job.progressWakes": {
+      "parameters": [
+        "elapsed",
+        "limit",
+        "name"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " / "
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": " · 跑完叫醒 "
+          },
+          {
+            "op": "arg",
+            "index": 2
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " / "
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": " · wakes "
+          },
+          {
+            "op": "arg",
+            "index": 2
+          },
+          {
+            "op": "literal",
+            "value": " when done"
+          }
+        ]
+      }
+    },
+    "happeningCopy.job.progressWatching": {
+      "parameters": [
+        "elapsed",
+        "limit",
+        "until"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " / "
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": " · 盯到 "
+          },
+          {
+            "op": "arg",
+            "index": 2
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " / "
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": " · watching until "
+          },
+          {
+            "op": "arg",
+            "index": 2
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "happeningCopy.more": {
+      "parameters": [
+        "count"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "还有 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 项"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " more"
+          }
+        ]
+      }
+    },
+    "happeningCopy.partialProjects": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "部分项目的运行状态暂时读不到。"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Some projects couldn't be read right now."
+      }
+    },
+    "happeningCopy.restartFoot.jobsKeepRunning": {
+      "parameters": [
+        "count"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 个后台照跑"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " "
+          },
+          {
+            "op": "if",
+            "test": {
+              "op": "binary",
+              "kind": "===",
+              "left": {
+                "op": "arg",
+                "index": 0
+              },
+              "right": {
+                "op": "literal",
+                "value": 1
+              }
+            },
+            "yes": {
+              "op": "literal",
+              "value": "job keeps"
+            },
+            "no": {
+              "op": "literal",
+              "value": "jobs keep"
+            }
+          },
+          {
+            "op": "literal",
+            "value": " running"
+          }
+        ]
+      }
+    },
+    "happeningCopy.restartFoot.lead": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "现在重启："
+      },
+      "en": {
+        "op": "literal",
+        "value": "Restart now: "
+      }
+    },
+    "happeningCopy.restartFoot.releases": {
+      "parameters": [
+        "count"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "放行 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 件等重启"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "releases "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "happeningCopy.restartFoot.stopsAtLeastTurns": {
+      "parameters": [
+        "count"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "至少打断 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 轮干活"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "stops at least "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " working "
+          },
+          {
+            "op": "if",
+            "test": {
+              "op": "binary",
+              "kind": "===",
+              "left": {
+                "op": "arg",
+                "index": 0
+              },
+              "right": {
+                "op": "literal",
+                "value": 1
+              }
+            },
+            "yes": {
+              "op": "literal",
+              "value": "turn"
+            },
+            "no": {
+              "op": "literal",
+              "value": "turns"
+            }
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "happeningCopy.restartFoot.stopsNoTurns": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "不会打断干活"
+      },
+      "en": {
+        "op": "literal",
+        "value": "stops no working turns"
+      }
+    },
+    "happeningCopy.restartFoot.stopsTurns": {
+      "parameters": [
+        "count"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "打断 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 轮干活"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "stops "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " working "
+          },
+          {
+            "op": "if",
+            "test": {
+              "op": "binary",
+              "kind": "===",
+              "left": {
+                "op": "arg",
+                "index": 0
+              },
+              "right": {
+                "op": "literal",
+                "value": 1
+              }
+            },
+            "yes": {
+              "op": "literal",
+              "value": "turn"
+            },
+            "no": {
+              "op": "literal",
+              "value": "turns"
+            }
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "happeningCopy.restartFoot.turnsUnverified": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "干活状态未核实"
+      },
+      "en": {
+        "op": "literal",
+        "value": "working turns unverified"
+      }
+    },
+    "happeningCopy.scheduleUnavailable": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "定时任务暂时读不到。"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Couldn't load scheduled tasks right now."
+      }
+    },
+    "happeningCopy.scheduled.everyDay": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "每天"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Every day"
+      }
+    },
+    "happeningCopy.scheduled.everyHour": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "每小时"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Every hour"
+      }
+    },
+    "happeningCopy.scheduled.everyHours": {
+      "parameters": [
+        "n"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "每 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 小时"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Every "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " hours"
+          }
+        ]
+      }
+    },
+    "happeningCopy.scheduled.everyMinutes": {
+      "parameters": [
+        "n"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "每 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 分钟"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Every "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " min"
+          }
+        ]
+      }
+    },
+    "happeningCopy.scheduled.everyWeek": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "每周"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Every week"
+      }
+    },
+    "happeningCopy.scheduled.laterCount": {
+      "parameters": [
+        "count"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "之后 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 项"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " later"
+          }
+        ]
+      }
+    },
+    "happeningCopy.scheduled.moreToday": {
+      "parameters": [
+        "count"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "今天还有 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 项"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " more today"
+          }
+        ]
+      }
+    },
+    "happeningCopy.scheduled.onceAt": {
+      "parameters": [
+        "time"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "单次 · "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 回来看"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Once · checks back at "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "happeningCopy.scheduled.onceIn": {
+      "parameters": [
+        "duration"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "单次 · "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "后回来看"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Once · checks back in "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "happeningCopy.scheduled.onceRoutine": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "单次"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Once"
+      }
+    },
+    "happeningCopy.scheduled.openSchedule": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "打开调度"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Open Schedule"
+      }
+    },
+    "happeningCopy.scheduled.overdueHold": {
+      "parameters": [
+        "duration"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "本应 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "前唤醒"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Should have woken "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " ago"
+          }
+        ]
+      }
+    },
+    "happeningCopy.scheduled.overdueTask": {
+      "parameters": [
+        "duration"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "本应 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "前开始"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Should have started "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " ago"
+          }
+        ]
+      }
+    },
+    "happeningCopy.scheduled.recurring": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "例行任务"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Recurring"
+      }
+    },
+    "happeningCopy.scope.jobs": {
+      "parameters": [
+        "count"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 后台"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " "
+          },
+          {
+            "op": "if",
+            "test": {
+              "op": "binary",
+              "kind": "===",
+              "left": {
+                "op": "arg",
+                "index": 0
+              },
+              "right": {
+                "op": "literal",
+                "value": 1
+              }
+            },
+            "yes": {
+              "op": "literal",
+              "value": "job"
+            },
+            "no": {
+              "op": "literal",
+              "value": "jobs"
+            }
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "happeningCopy.scope.needsLook": {
+      "parameters": [
+        "count"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 项待看"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " to look at"
+          }
+        ]
+      }
+    },
+    "happeningCopy.scope.restart": {
+      "parameters": [
+        "count"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 等重启"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " for restart"
+          }
+        ]
+      }
+    },
+    "happeningCopy.scope.scheduled": {
+      "parameters": [
+        "count"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 定时"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " scheduled"
+          }
+        ]
+      }
+    },
+    "happeningCopy.scope.working": {
+      "parameters": [
+        "count"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 在干活"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " working"
+          }
+        ]
+      }
+    },
+    "happeningCopy.showLess": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "收起其余"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Show less"
+      }
+    },
+    "happeningCopy.summary.catChecksBack": {
+      "parameters": [
+        "name"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 回来看"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " checks back"
+          }
+        ]
+      }
+    },
+    "happeningCopy.summary.catJob": {
+      "parameters": [
+        "name",
+        "title"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "："
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "’s "
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "happeningCopy.summary.longestJob": {
+      "parameters": [
+        "time",
+        "label"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "最久 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " · "
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "longest "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " · "
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "happeningCopy.summary.longestJobShort": {
+      "parameters": [
+        "time"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "最久 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "longest "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "happeningCopy.summary.nextRestart": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "下次重启"
+      },
+      "en": {
+        "op": "literal",
+        "value": "next restart"
+      }
+    },
+    "happeningCopy.summary.nextScheduled": {
+      "parameters": [
+        "time",
+        "who"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "今天 · 下次 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " · "
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "today · next "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " · "
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "happeningCopy.summary.nextScheduledTime": {
+      "parameters": [
+        "time"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "今天 · 下次 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "today · next "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "happeningCopy.summary.readyToResume": {
+      "parameters": [
+        "count"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 件已就绪"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " ready"
+          }
+        ]
+      }
+    },
+    "happeningCopy.summary.scheduledLaterOnly": {
+      "parameters": [
+        "count"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "之后 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 项"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " later"
+          }
+        ]
+      }
+    },
+    "happeningCopy.working.companionJobs": {
+      "parameters": [
+        "count"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "+"
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 个后台任务"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "+"
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " background "
+          },
+          {
+            "op": "if",
+            "test": {
+              "op": "binary",
+              "kind": "===",
+              "left": {
+                "op": "arg",
+                "index": 0
+              },
+              "right": {
+                "op": "literal",
+                "value": 1
+              }
+            },
+            "yes": {
+              "op": "literal",
+              "value": "job"
+            },
+            "no": {
+              "op": "literal",
+              "value": "jobs"
+            }
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "happeningCopy.working.errorNoOutput": {
+      "parameters": [
+        "duration"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "出错后无终态 · "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "无新输出"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Errored, no final state · no new output for "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "happeningCopy.working.noOutput": {
+      "parameters": [
+        "duration"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "无新输出"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "No new output for "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "happeningCopy.working.noOutputStuck": {
+      "parameters": [
+        "duration"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "无新输出 · 可能卡住"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "No new output for "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " · may be stuck"
+          }
+        ]
+      }
+    },
+    "happeningCopy.working.noOutputTool": {
+      "parameters": [
+        "duration",
+        "tool"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "无新输出（"
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": "）"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "No new output for "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " ("
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": ")"
+          }
+        ]
+      }
+    },
+    "happeningCopy.working.noOutputToolStuck": {
+      "parameters": [
+        "duration",
+        "tool"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "无新输出（"
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": "）· 可能卡住"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "No new output for "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " ("
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": ") · may be stuck"
+          }
+        ]
+      }
+    },
+    "happeningCopy.working.watching": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "守望查看"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Watching"
       }
     },
     "headerCountsCopy.accessibleName": {
@@ -8793,6 +11083,660 @@
         "value": "Conversation list view"
       }
     },
+    "homeCopy.live.cancelHold": {
+      "parameters": [
+        "name"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "取消"
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "的持球"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Cancel "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "'s hold"
+          }
+        ]
+      }
+    },
+    "homeCopy.live.loading": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "正在同步所有对话的运行状态…"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Syncing run status across conversations…"
+      }
+    },
+    "homeCopy.live.stale": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "同步暂时失败，以上为最近一次已验证状态。"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Couldn't sync. Showing the last verified status."
+      }
+    },
+    "homeCopy.live.title": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "正在发生"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Happening now"
+      }
+    },
+    "homeCopy.live.unverified": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "当前无法验证运行状态，请稍后重试。"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Can't verify run status right now. Try again shortly."
+      }
+    },
+    "homeCopy.wait.afterReturn": {
+      "parameters": [
+        "nextStep"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "接回后："
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "After resuming: "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "homeCopy.wait.awaitingNewBoot": {
+      "parameters": [
+        "services"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "等待新启动，"
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 就绪"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Waiting for a restart and "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " to be ready"
+          }
+        ]
+      }
+    },
+    "homeCopy.wait.awaitingRevision": {
+      "parameters": [
+        "revision",
+        "services"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "等待运行版本包含 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "，"
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": " 就绪"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Waiting until the running version includes "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " and "
+          },
+          {
+            "op": "if",
+            "test": {
+              "op": "call",
+              "name": "includes",
+              "args": [
+                {
+                  "op": "arg",
+                  "index": 1
+                },
+                {
+                  "op": "literal",
+                  "value": "+"
+                }
+              ]
+            },
+            "yes": {
+              "op": "concat",
+              "args": [
+                {
+                  "op": "literal",
+                  "value": ""
+                },
+                {
+                  "op": "arg",
+                  "index": 1
+                },
+                {
+                  "op": "literal",
+                  "value": " are"
+                }
+              ]
+            },
+            "no": {
+              "op": "concat",
+              "args": [
+                {
+                  "op": "literal",
+                  "value": "the "
+                },
+                {
+                  "op": "arg",
+                  "index": 1
+                },
+                {
+                  "op": "literal",
+                  "value": " is"
+                }
+              ]
+            }
+          },
+          {
+            "op": "literal",
+            "value": " ready"
+          }
+        ]
+      }
+    },
+    "homeCopy.wait.canContinue": {
+      "parameters": [
+        "nextStep"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "可以继续："
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Ready to resume: "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "homeCopy.wait.error": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "当前无法读取等待更新清单。"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Can't load waiting items right now."
+      }
+    },
+    "homeCopy.wait.nextStepFallback": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "回原任务确认下一步"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Confirm the next step in the original task"
+      }
+    },
+    "homeCopy.wait.ownerUnknown": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "待确认负责猫"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Owner not confirmed"
+      }
+    },
+    "homeCopy.wait.readyDetails": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "继续处理"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Continue"
+      }
+    },
+    "homeCopy.wait.readyShort": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "可以接回"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Ready to resume"
+      }
+    },
+    "homeCopy.wait.reasonIncomplete": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "还没确认正式环境已满足这项等待"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Haven't confirmed the live environment meets this condition"
+      }
+    },
+    "homeCopy.wait.reasonRecheck": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "检测到可能就绪，正在复核并安排原猫接回。"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Looks ready; rechecking before the original cat resumes."
+      }
+    },
+    "homeCopy.wait.reasonUnavailable": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "暂时读不到运行状态，这项等待先保留。"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Can't read run status right now; this item stays."
+      }
+    },
+    "homeCopy.wait.resumeForecast": {
+      "parameters": [
+        "count"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "main 上已有新版本，正式环境更新后这 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 件会接回"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "A newer version is on main; after the live update, "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " "
+          },
+          {
+            "op": "if",
+            "test": {
+              "op": "binary",
+              "kind": "===",
+              "left": {
+                "op": "arg",
+                "index": 0
+              },
+              "right": {
+                "op": "literal",
+                "value": 1
+              }
+            },
+            "yes": {
+              "op": "literal",
+              "value": "item will"
+            },
+            "no": {
+              "op": "literal",
+              "value": "items will"
+            }
+          },
+          {
+            "op": "literal",
+            "value": " resume"
+          }
+        ]
+      }
+    },
+    "homeCopy.wait.returnDetails": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "接回后"
+      },
+      "en": {
+        "op": "literal",
+        "value": "After resuming"
+      }
+    },
+    "homeCopy.wait.satisfiedNewBoot": {
+      "parameters": [
+        "services"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "已出现新启动，"
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 已就绪"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Restarted; "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " ready"
+          }
+        ]
+      }
+    },
+    "homeCopy.wait.satisfiedRevision": {
+      "parameters": [
+        "revision",
+        "services"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "运行版本已包含 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "，"
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": " 已就绪"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Running version includes "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "; "
+          },
+          {
+            "op": "arg",
+            "index": 1
+          },
+          {
+            "op": "literal",
+            "value": " ready"
+          }
+        ]
+      }
+    },
+    "homeCopy.wait.undetermined": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "暂时无法判定条件是否已满足"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Can't tell yet whether the condition is met"
+      }
+    },
+    "homeCopy.wait.unknownEvidence": {
+      "parameters": [
+        "count"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "另有 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " 项证据待确认"
+          }
+        ]
+      },
+      "en": {
+        "op": "if",
+        "test": {
+          "op": "binary",
+          "kind": "===",
+          "left": {
+            "op": "arg",
+            "index": 0
+          },
+          "right": {
+            "op": "literal",
+            "value": 1
+          }
+        },
+        "yes": {
+          "op": "literal",
+          "value": "1 more item to confirm"
+        },
+        "no": {
+          "op": "concat",
+          "args": [
+            {
+              "op": "literal",
+              "value": ""
+            },
+            {
+              "op": "arg",
+              "index": 0
+            },
+            {
+              "op": "literal",
+              "value": " more items to confirm"
+            }
+          ]
+        }
+      }
+    },
+    "homeCopy.wait.unknownShort": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "条件待确认"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Condition unconfirmed"
+      }
+    },
+    "homeCopy.wait.updateShort": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "等正式环境更新"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Waiting for live update"
+      }
+    },
     "humanDispositionCopy.cancel": {
       "parameters": [],
       "zh": {
@@ -8956,6 +11900,39 @@
       "en": {
         "op": "literal",
         "value": "Why reject this?"
+      }
+    },
+    "identityCopy.close": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "关闭"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Close"
+      }
+    },
+    "identityCopy.follow": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "跟随当前头像"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Use current avatar"
+      }
+    },
+    "identityCopy.retryPortraits": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "重新加载正典头像"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Reload canon portraits"
       }
     },
     "mailboxEntryCopy.accessibleName": {
@@ -14430,6 +17407,188 @@
       "en": {
         "op": "literal",
         "value": "Waiting for the new card"
+      }
+    },
+    "managedJobCopy.details": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "输出与执行记录"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Output and execution history"
+      }
+    },
+    "managedJobCopy.exit": {
+      "parameters": [
+        "code"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "退出码 "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Exit code "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "managedJobCopy.noOutput": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "暂时没有输出"
+      },
+      "en": {
+        "op": "literal",
+        "value": "No output yet"
+      }
+    },
+    "managedJobCopy.retryRead": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "重新读取状态"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Read status again"
+      }
+    },
+    "managedJobCopy.state.cancelled": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "已停止"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Stopped"
+      }
+    },
+    "managedJobCopy.state.cancelling": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "正在停止"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Stopping"
+      }
+    },
+    "managedJobCopy.state.failed": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "执行失败"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Failed"
+      }
+    },
+    "managedJobCopy.state.lost": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "执行中断，未重跑"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Execution interrupted; not replayed"
+      }
+    },
+    "managedJobCopy.state.queued": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "待启动"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Queued"
+      }
+    },
+    "managedJobCopy.state.running": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "正在运行"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Running"
+      }
+    },
+    "managedJobCopy.state.succeeded": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "已完成"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Completed"
+      }
+    },
+    "managedJobCopy.state.timed_out": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "已超时"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Timed out"
+      }
+    },
+    "managedJobCopy.title": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "后台任务"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Background task"
+      }
+    },
+    "managedJobCopy.trace": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "执行记录"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Execution history"
       }
     },
     "memorySearchWords.close": {
@@ -26113,6 +29272,189 @@
         "value": "Subtask"
       }
     },
+    "threadSignalsCopy.activity.days": {
+      "parameters": [
+        "count"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "天"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " d"
+          }
+        ]
+      }
+    },
+    "threadSignalsCopy.activity.hours": {
+      "parameters": [
+        "count"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "时"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " h"
+          }
+        ]
+      }
+    },
+    "threadSignalsCopy.activity.minutes": {
+      "parameters": [
+        "count"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "分"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": ""
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": " min"
+          }
+        ]
+      }
+    },
+    "threadSignalsCopy.activity.now": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "刚刚"
+      },
+      "en": {
+        "op": "literal",
+        "value": "just now"
+      }
+    },
+    "threadSignalsCopy.unreadBadge": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "未读"
+      },
+      "en": {
+        "op": "literal",
+        "value": "unread"
+      }
+    },
+    "threadSignalsCopy.untitled": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "未命名对话"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Untitled conversation"
+      }
+    },
+    "threadSignalsCopy.working": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "执行中"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Running"
+      }
+    },
+    "trajectoryCopy.deletedMessage": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "原消息已删除"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Original message deleted"
+      }
+    },
+    "trajectoryCopy.done": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "完成"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Done"
+      }
+    },
     "trajectoryCopy.error": {
       "parameters": [],
       "zh": {
@@ -26190,6 +29532,39 @@
         ]
       }
     },
+    "trajectoryCopy.invisibleMessage": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "原消息不可见"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Original message not visible"
+      }
+    },
+    "trajectoryCopy.missingMessage": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "原消息缺失"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Original message missing"
+      }
+    },
+    "trajectoryCopy.returnMessage": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "回到原消息"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Return to original message"
+      }
+    },
     "trajectoryCopy.running": {
       "parameters": [],
       "zh": {
@@ -26210,6 +29585,50 @@
       "en": {
         "op": "literal",
         "value": "Tool"
+      }
+    },
+    "trajectoryCopy.toolDetails": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "查看输入与结果"
+      },
+      "en": {
+        "op": "literal",
+        "value": "View input and result"
+      }
+    },
+    "trajectoryCopy.triggerInput": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "触发输入"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Trigger input"
+      }
+    },
+    "trajectoryCopy.triggerUnavailable": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "触发消息记录不可用"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Trigger-message records unavailable"
+      }
+    },
+    "trajectoryCopy.unknownResult": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "结果未知"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Result unknown"
       }
     },
     "workConversationCopy.annotation": {
@@ -27447,6 +30866,145 @@
       "en": {
         "op": "literal",
         "value": "Works"
+      }
+    },
+    "workspaceV3Copy.confirmExecutionMessage": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "只停止这一次执行，其它执行保持原状。"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Stop only this execution. Other executions are unchanged."
+      }
+    },
+    "workspaceV3Copy.confirmStopNamed": {
+      "parameters": [
+        "name"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "停止"
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "的这次执行？"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Stop this execution by "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "?"
+          }
+        ]
+      }
+    },
+    "workspaceV3Copy.empty": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "现在没有在跑的"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Nothing is running"
+      }
+    },
+    "workspaceV3Copy.stopNamed": {
+      "parameters": [
+        "name"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "停止"
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "的这次执行"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "Stop this execution by "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": ""
+          }
+        ]
+      }
+    },
+    "workspaceV3Copy.trajectoryNamed": {
+      "parameters": [
+        "name"
+      ],
+      "zh": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "查看"
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "的轨迹"
+          }
+        ]
+      },
+      "en": {
+        "op": "concat",
+        "args": [
+          {
+            "op": "literal",
+            "value": "View "
+          },
+          {
+            "op": "arg",
+            "index": 0
+          },
+          {
+            "op": "literal",
+            "value": "'s trajectory"
+          }
+        ]
       }
     }
   }

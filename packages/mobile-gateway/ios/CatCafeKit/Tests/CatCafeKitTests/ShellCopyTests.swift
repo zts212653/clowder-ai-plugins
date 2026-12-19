@@ -22,8 +22,9 @@ final class ShellCopyTests: XCTestCase {
         XCTAssertTrue(restEn.contains("3"), "Expected count in en copy, got: \(restEn)")
         XCTAssertNotEqual(restZh, restEn)
 
-        // Match the same host export as the v2 handoff and profile fixtures.
-        XCTAssertEqual(store.currentVersion, "f4a7c808be00b5dcd3d841c9221fcad2e58d5db2095bf4cc0dd8af9be21f69ca")
+        XCTAssertEqual(store.currentVersion, "8648cbfc21b2b2606bdd61c0f47db1b0aa44f0c1132bbac6fc4f80fddd6413f6")
+        XCTAssertEqual(store.text("trajectoryCopy.triggerInput", language: .zh), "触发输入")
+        XCTAssertEqual(store.text("trajectoryCopy.toolDetails", language: .en), "View input and result")
         XCTAssertEqual(store.text("headerCountsCopy.subThreads", language: .zh), "子对话")
         XCTAssertEqual(store.text("headerCountsCopy.subThreads", language: .en), "Sub-threads")
         XCTAssertEqual(store.text("headerCountsCopy.subThreadsRunning", args: [.int(2)], language: .zh), "2 条在跑")

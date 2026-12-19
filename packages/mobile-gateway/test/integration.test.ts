@@ -6,7 +6,7 @@ import test from 'node:test';
 import { createMobileGatewayPlugin } from '../src/index.ts';
 import { DeviceRegistry } from '../src/pairing/devices.ts';
 import { ensureCertificate } from '../src/tls/cert-store.ts';
-import { assertSameShape, fixture, fixtureText, memoryStorage, parseSse, silentLog } from './helpers.ts';
+import { assertSameShape, fixture, fixtureText, HOME_STAR_OPTIONAL_FIELDS, memoryStorage, parseSse, silentLog } from './helpers.ts';
 import { call, events, until } from './https-client.ts';
 import { boot, CHILD, DAY, HOME_OPTIONAL, LEARN, MAIN, MIN, msg, now, OLD_LEAD, OPTIONAL, PLAIN, QUIET, state, TEAM_A, TEAM_B } from './integration-world.ts';
 
@@ -62,8 +62,9 @@ test('gateway end to end against a fake Cat Café', async (t) => {
     // Every why kind against the fixture's example of that kind; kids against the fixture's kid.
     const whyByKind = new Map<string, any>(expected.stars.flatMap((s: any) => s.why).map((w: any) => [w.kind, w]));
     const kid = expected.stars.flatMap((s: any) => s.kids)[0];
+    const starOptional = new Set([...HOME_OPTIONAL, ...HOME_STAR_OPTIONAL_FIELDS]);
     for (const star of home.stars) {
-      assertSameShape({ ...star, why: [], kids: [] }, { ...expected.stars[0], why: [], kids: [] }, '$.stars', HOME_OPTIONAL);
+      assertSameShape({ ...star, why: [], kids: [] }, { ...expected.stars[0], why: [], kids: [] }, '$.stars', starOptional);
       for (const w of star.why) assertSameShape(w, whyByKind.get(w.kind), `$.stars.why.${w.kind}`);
       for (const k of star.kids) assertSameShape(k, kid, '$.stars.kids');
     }
@@ -80,6 +81,7 @@ test('gateway end to end against a fake Cat Café', async (t) => {
     assert.deepEqual([home.starsAsOf, home.allCount], [now - MIN, 8]);
     assert.deepEqual(home.composeTarget, { conversationId: MAIN, name: '家里的大事' });
     const main = home.stars[0];
+    assert.deepEqual(main.homeFields, { ...expected.stars[0].homeFields, lastOtherAt: now - MIN });
     assert.deepEqual([main.cat.name, main.cat.model, main.cat.avatarUrl, main.running, main.status.kind], ['宪宪', 'Opus 5.5', '/v1/avatars/opus55', 1, 'replied']);
     assert.deepEqual(main.kids, [{ id: CHILD, title: '示例：手机 App 第一版', lastActiveAt: now - 2 * MIN, running: true, waiting: true }]);
     // The corner list is the quiet view as before, every conversation saying how it presents and whether it is pinned.

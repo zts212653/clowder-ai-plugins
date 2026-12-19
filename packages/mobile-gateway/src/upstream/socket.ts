@@ -12,6 +12,7 @@ export const UPSTREAM_EVENTS = [
   'thread_created',
   'proposal_updated',
   'owner_attention_changed',
+  'thread_attention_changed',
 ] as const;
 
 export type UpstreamEventName = (typeof UPSTREAM_EVENTS)[number];

@@ -651,6 +651,10 @@ export class Sync {
       case 'owner_attention_changed':
         this.#attentionChanged(payload);
         return;
+      case 'thread_attention_changed':
+        this.homeData.settingsChanged();
+        this.#o.hub.publish('thread_attention_changed', {});
+        return;
     }
   }
 

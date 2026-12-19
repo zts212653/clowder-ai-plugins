@@ -21,7 +21,9 @@ import { UpstreamError, type UpstreamClient } from '../upstream/http.js';
 import { createThread, findMessage, previewRouting, readMessages, type MessagePage } from '../upstream/reads.js';
 import { readThreadInto, takeThreadAnswer } from '../state/thread-reads.js';
 import { createAvatarRoute, type AvatarResizer } from './avatars.js';
+import { createHomeHappeningRoutes } from './home-happening-routes.js';
 import { createHomeRoutes } from './home-routes.js';
+import { createHomeSettingsRoutes } from './home-settings-routes.js';
 import { serveMedia } from './media.js';
 import { createTasksRoutes } from './tasks-routes.js';
 import { createTodoRoutes } from './todo-routes.js';
@@ -673,6 +675,8 @@ export function createRoutes(s: RouteServices) {
 
   const avatar = createAvatarRoute(s);
   const home = createHomeRoutes(s, { requireNotRevoked, requireConversation });
+  const homeHappening = createHomeHappeningRoutes(s, { requireNotRevoked, requireConversation });
+  const homeSettings = createHomeSettingsRoutes(s, { requireNotRevoked, requireConversation });
   const routingPreview = createRoutingPreviewRoute(s, requireConversation);
   const works = createWorksRoutes(s, { requireNotRevoked });
   const tasks = createTasksRoutes(s, { requireNotRevoked, requireConversation });
@@ -719,6 +723,36 @@ export function createRoutes(s: RouteServices) {
     }
     const avatarMatch = path.match(/^\/v1\/avatars\/([^/]+)$/);
     if (method === 'GET' && avatarMatch) return avatar(decodeSegment(avatarMatch[1]!), res);
+    if (path === '/v1/home/happening-now') {
+      if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
+      if (url.search) throw new HttpError(400, 'bad_request', 'Unsupported Happening now query parameter');
+      return homeHappening.projection(res);
+    }
+    const homeHold = path.match(/^\/v1\/home\/holds\/([^/]+)$/);
+    if (homeHold) {
+      if (url.search) throw new HttpError(400, 'bad_request', 'Unsupported hold query parameter');
+      const taskId = decodeSegment(homeHold[1]!);
+      if (method === 'GET') return homeHappening.holdStatus(taskId, res);
+      if (method === 'DELETE') return homeHappening.holdCancel(taskId, device, res);
+      throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
+    }
+    const homeTrajectory = path.match(/^\/v1\/conversations\/([^/]+)\/trajectory\/([^/]+)$/);
+    if (method === 'GET' && homeTrajectory) {
+      return homeHappening.trajectory(decodeSegment(homeTrajectory[1]!), decodeSegment(homeTrajectory[2]!), res);
+    }
+    const homeTranscript = path.match(/^\/v1\/home\/sessions\/([^/]+)\/invocations\/([^/]+)$/);
+    if (method === 'GET' && homeTranscript) {
+      return homeHappening.transcript(decodeSegment(homeTranscript[1]!), decodeSegment(homeTranscript[2]!), res);
+    }
+    const homeCancel = path.match(/^\/v1\/conversations\/([^/]+)\/executions\/([^/]+)\/cancel$/);
+    if (method === 'POST' && homeCancel) {
+      return homeHappening.liveCancel(decodeSegment(homeCancel[1]!), decodeSegment(homeCancel[2]!), device, req, res);
+    }
+    const homePortrait = path.match(/^\/v1\/home\/portraits\/([^/]+)(\/image)?$/);
+    if (method === 'GET' && homePortrait) {
+      const catId = decodeSegment(homePortrait[1]!);
+      return homePortrait[2] ? homeSettings.portraitImage(catId, url, res) : homeSettings.portraits(catId, url, res);
+    }
     if (method === 'GET' && path === '/v1/media') return serveMedia(s.upstream, url, res);
     if (path === '/v1/ui/shell-copy') {
       if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
@@ -845,7 +879,7 @@ export function createRoutes(s: RouteServices) {
       if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
       return processDetail(decodeURIComponent(processMatch[1]!), decodeURIComponent(processMatch[2]!), res);
     }
-    const conv = path.match(/^\/v1\/conversations\/([^/]+)(\/(messages|stop|children|home|general|process-view|draft|routing-preview|read|tasks))?$/);
+    const conv = path.match(/^\/v1\/conversations\/([^/]+)(\/(messages|stop|children|home|home-face|general|process-view|draft|routing-preview|read|tasks))?$/);
     if (!conv) throw new HttpError(404, 'not_found', 'No such endpoint');
     const threadId = decodeURIComponent(conv[1]!);
     const sub = conv[3];
@@ -872,6 +906,8 @@ export function createRoutes(s: RouteServices) {
       return sendJson(res, 202, {});
     }
     if (method === 'POST' && sub === 'stop') return stop(threadId, req, res);
+    if (method === 'PATCH' && sub === 'home') return homeSettings.membership(threadId, device, req, res);
+    if (method === 'PUT' && sub === 'home-face') return homeSettings.face(threadId, device, req, res);
     if (method === 'PUT' && sub === 'home') return home.setHome(threadId, device, req, res);
     if (method === 'PUT' && sub === 'general') return home.setGeneral(threadId, device, req, res);
     if (method === 'PUT' && sub === 'process-view') return setProcessView(threadId, device, req, res);

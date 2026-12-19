@@ -249,6 +249,7 @@ export class Presenter {
       cat: star.leadCatId ? this.cat(star.leadCatId) : base.cat,
       lastHumanAt: star.ownerLastAt,
       name: this.#starName(star),
+      ...(star.homeFields ? { homeFields: star.homeFields } : {}),
       rank: star.rank,
       folded: foldedOf(star, base.homePinned),
       // Read or not is the host's (his read position, on any device); the gateway's own count stands in for an older host.

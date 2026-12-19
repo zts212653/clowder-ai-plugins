@@ -117,6 +117,10 @@ export function state(): FakeState {
         hostStar(MAIN, 1, {
           name: '家里的大事',
           leadCatId: 'opus55',
+          leadCatSource: 'owner',
+          appearedCatIds: ['opus55'],
+          lastOtherAt: now - MIN,
+          ownRunningCount: 0,
           ownerLastAt: now - 5 * MIN,
           lastActiveAt: now - MIN,
           runningCount: 1,

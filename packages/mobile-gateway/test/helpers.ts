@@ -78,6 +78,10 @@ export function assertSameShape(actual: unknown, expected: unknown, path = '$', 
   assert.equal(typeof actual, typeof expected, `${path}: kind`);
 }
 
+export const HOME_STAR_OPTIONAL_FIELDS = [
+  'homeFields', 'nameSource', 'leadCatSource', 'appearedCatIds', 'lastOtherAt', 'ownRunningCount',
+] as const;
+
 /** In-memory stand-in for host.storage with the same revision semantics. */
 export function memoryStorage() {
   const entries = new Map<string, { revision: number; value: unknown }>();

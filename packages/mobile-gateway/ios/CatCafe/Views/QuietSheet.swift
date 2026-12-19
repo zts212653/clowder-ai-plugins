@@ -21,10 +21,6 @@ struct QuietSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("小猫读过，这些没有要你做的事。判错了点「要我做」。")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Palette.muted)
-                        .padding(.horizontal, 2)
                     ForEach(items) { item in row(item) }
                 }
                 .padding(.horizontal, 14)
@@ -32,7 +28,7 @@ struct QuietSheet: View {
                 .padding(.bottom, 30)
             }
             .background(Palette.surface1)
-            .navigationTitle("猫说不用你做的")
+            .navigationTitle(app.todo.t("mailboxV2Copy.groups.quiet"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -59,7 +55,7 @@ struct QuietSheet: View {
                     + Text(verbatim: " · \(item.conversationName)").font(.system(size: 12.5)).foregroundColor(Palette.faint))
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                Text(TimeText.ago(item.at, nowMs: app.nowMs)).font(.system(size: 12)).foregroundStyle(Palette.faint).lineLimit(1).fixedSize()
+                Text(HomeWords.activityTime(item.at, now: app.nowMs, copy: app.todo)).font(.system(size: 12)).foregroundStyle(Palette.faint).lineLimit(1).fixedSize()
             }
             Text(MessageText.inline(words))
                 .font(.system(size: 13.5))
@@ -80,10 +76,10 @@ struct QuietSheet: View {
             reason(item)
             HStack(spacing: 8) {
                 Spacer()
-                Button("忽略") { Task { await send { await app.dismissStale([item]) } } }
+                Button(app.todo.t("mailboxV2Copy.ignore")) { Task { await send { await app.dismissStale([item]) } } }
                     .buttonStyle(QuietPill())
                     .accessibilityIdentifier("quietDismiss-\(item.id)")
-                Button("要我做") { Task { await send { await app.correct(item, needsOwner: true) } } }
+                Button(app.todo.t("mailboxV2Copy.forMe")) { Task { await send { await app.correct(item, needsOwner: true) } } }
                     .buttonStyle(PrimaryPill())
                     .accessibilityIdentifier("quietNeedsMe-\(item.id)")
             }
@@ -98,7 +94,7 @@ struct QuietSheet: View {
     /// Why it is here: his own word, or the status cat's reason when it gave one.
     @ViewBuilder private func reason(_ item: WaitingItem) -> some View {
         if item.judgement?.byOwner == true {
-            Text("你已改为不用你做").font(.system(size: 12)).foregroundStyle(Palette.faint)
+            Text(app.todo.t("homeConstellationCopy.peek.notNeededToast")).font(.system(size: 12)).foregroundStyle(Palette.faint)
                 .accessibilityIdentifier("quietReason-\(item.id)")
         } else if let reason = item.judgement?.reason.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
             (Text("判断理由 · ").fontWeight(.medium) + Text(verbatim: reason))

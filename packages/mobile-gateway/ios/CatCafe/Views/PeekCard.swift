@@ -91,6 +91,7 @@ extension Peek {
 /// The dimmed layer and the card. Swipe left = 先不看 (or close), right or tap = open; on a waiting
 /// card, 忽略 between them closes it for good, with a reason or without.
 struct PeekOverlay: View {
+    @Environment(AppModel.self) private var app
     let peek: Peek
     var night = false
     /// The card sits lower when a sky star is lifted above it.
@@ -162,7 +163,7 @@ struct PeekOverlay: View {
     private var ink: Color { night ? Color(hex: 0xFAF9F5) : Palette.ink }
     private var secondary: Color { night ? Color(hex: 0xA09D96) : Palette.faint }
     private var openColor: Color { night ? Color(hex: 0xE39A7E) : Palette.primary }
-    private var leftLabel: String { peek.snooze.isEmpty ? String(localized: "关闭") : String(localized: "先不看") }
+    private var leftLabel: String { app.todo.t(peek.snooze.isEmpty ? "homeConstellationCopy.peek.close" : "homeConstellationCopy.peek.notNow") }
 
     private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -210,7 +211,7 @@ struct PeekOverlay: View {
             }
             if let pinned = peek.homePinned {
                 Menu {
-                    Button(pinned ? LocalizedStringKey("取消置顶") : LocalizedStringKey("置顶"), systemImage: pinned ? "pin.slash" : "pin") {
+                    Button(app.todo.t(pinned ? "homeConstellationCopy.unpin" : "homeConstellationCopy.pin"), systemImage: pinned ? "pin.slash" : "pin") {
                         onPin(peek, !pinned)
                         dismiss(nil)
                     }
@@ -266,7 +267,7 @@ struct PeekOverlay: View {
         // Over the body, not in it: the body reads as one element, and a button in it could not be found.
         .overlay(alignment: .topTrailing) {
             if correctable {
-                Button("不用我做", action: notNeeded)
+                Button(app.todo.t("homeConstellationCopy.peek.notNeeded"), action: notNeeded)
                     .font(.system(size: 12))
                     .foregroundStyle(secondary)
                     .buttonStyle(.plain)
@@ -308,7 +309,7 @@ struct PeekOverlay: View {
     /// 忽略's reason, written or not, and its confirmation.
     private var ignorePanel: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField("附一句理由（可不填，忽略后不再提醒）", text: $reason, axis: .vertical)
+            TextField(app.todo.t("homeConstellationCopy.peek.ignoreReasonPlaceholder"), text: $reason, axis: .vertical)
                 .lineLimit(1...3)
                 .font(.system(size: 13))
                 .foregroundStyle(ink)
@@ -317,18 +318,18 @@ struct PeekOverlay: View {
                 .focused($reasonFocused)
                 .submitLabel(.done)
                 .onSubmit(ignore)
-                .accessibilityLabel("理由（可选）")
+                .accessibilityLabel(app.todo.t("homeConstellationCopy.peek.ignoreReasonLabel"))
                 .accessibilityIdentifier("peekIgnoreReason")
             HStack(spacing: 16) {
                 Spacer()
-                Button("取消") {
+                Button(app.todo.t("homeConstellationCopy.peek.ignoreCancel")) {
                     reasonFocused = false
                     reason = ""
                     withAnimation(.easeOut(duration: 0.15)) { ignoring = false }
                 }
                 .foregroundStyle(secondary)
                 .accessibilityIdentifier("peekIgnoreCancel")
-                Button("确认忽略", action: ignore)
+                Button(app.todo.t("homeConstellationCopy.peek.ignoreConfirm"), action: ignore)
                     .foregroundStyle(openColor)
                     .fontWeight(.medium)
                     .accessibilityIdentifier("peekIgnoreConfirm")
@@ -342,24 +343,24 @@ struct PeekOverlay: View {
 
     private var footer: some View {
         HStack(spacing: 0) {
-            Button("← " + leftLabel) { dismiss(.leading) }
+            Button(leftLabel) { dismiss(.leading) }
                 .foregroundStyle(secondary)
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("peekNotNow")
             if !peek.snooze.isEmpty {
                 Rectangle().fill(divider).frame(width: 1, height: 18)
-                Button("忽略") {
+                Button(app.todo.t("homeConstellationCopy.peek.ignore")) {
                     withAnimation(.easeOut(duration: 0.15)) { ignoring = true }
                     reasonFocused = true
                 }
                 .foregroundStyle(ignoring ? ink : secondary)
                 .frame(maxWidth: .infinity)
                 .disabled(ignoring)
-                .accessibilityHint("关掉这件，以后不再提醒；理由可写可不写")
+                .accessibilityHint(app.todo.t("homeConstellationCopy.peek.ignoreReasonPlaceholder"))
                 .accessibilityIdentifier("peekIgnore")
             }
             Rectangle().fill(divider).frame(width: 1, height: 18)
-            Button("打开 →") { dismiss(.trailing) }
+            Button(app.todo.t("homeConstellationCopy.peek.open")) { dismiss(.trailing) }
                 .foregroundStyle(openColor)
                 .fontWeight(.medium)
                 .frame(maxWidth: .infinity)

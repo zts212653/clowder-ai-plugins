@@ -39,8 +39,8 @@ public enum JSONValue: Sendable, Hashable, Codable {
         case .bool(let b):
             try container.encode(b)
         case .number(let n):
-            if n.isFinite && n.rounded() == n && n >= Double(Int64.min) && n <= Double(Int64.max) {
-                try container.encode(Int64(n))
+            if let integer = Int64(exactly: n) {
+                try container.encode(integer)
             } else {
                 try container.encode(n)
             }

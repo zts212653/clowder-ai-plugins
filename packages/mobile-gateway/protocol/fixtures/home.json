@@ -27,6 +27,13 @@
       "presentation": "lead",
       "name": "家里的大事",
       "rank": 1,
+      "homeFields": {
+        "nameSource": "status-cat",
+        "leadCatSource": "owner",
+        "appearedCatIds": ["opus55"],
+        "lastOtherAt": 1795959060000,
+        "ownRunningCount": 0
+      },
       "folded": false,
       "homePinned": true,
       "note": {
