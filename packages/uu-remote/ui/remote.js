@@ -1,6 +1,10 @@
 (() => {
   const rootEl = document.getElementById('app');
   const bootMode = document.documentElement.dataset.mode || 'standalone';
+  const paired = bootMode === 'paired';
+  if (paired && location.protocol === 'https:' && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
   const csrfToken = document.documentElement.dataset.csrf || '';
   const CHANNEL = 'clowder-plugin-ui/v1';
   const frameNonce = window.name || '';
@@ -66,6 +70,11 @@
       },
       body: JSON.stringify({ op, payload }),
     });
+    if (paired && response.status === 401) {
+      rootEl.replaceChildren();
+      location.replace('/pair');
+      throw new Error('请重新配对');
+    }
     const body = await response.json().catch(() => ({}));
     if (!response.ok || body.error) {
       throw new Error(body.error || `请求失败 (${response.status})`);
@@ -583,7 +592,7 @@
         box.focus();
         box.setSelectionRange(box.value.length, box.value.length);
       }
-      if (state.rot === 'off' && window.innerHeight > window.innerWidth * 1.2) {
+      if (!paired && state.rot === 'off' && window.innerHeight > window.innerWidth * 1.2) {
         void rpc('touch-keyboard', { action: 'show' }).catch(() => {});
       }
     });
@@ -610,7 +619,7 @@
     const closeSheet = () => {
       const wasComposer = state.sheet === 'composer';
       state.sheet = null;
-      if (wasComposer && state.rot === 'off' && window.innerHeight > window.innerWidth * 1.2) {
+      if (wasComposer && !paired && state.rot === 'off' && window.innerHeight > window.innerWidth * 1.2) {
         void rpc('touch-keyboard', { action: 'hide' }).catch(() => {});
       }
       render();
@@ -717,7 +726,7 @@
         h('div', { className: 'topbar-row' }, [
           h('strong', { text: `回复：${threadTitle}` }),
           h('div', { className: 'topbar-actions' }, [
-            h('button', {
+            paired ? null : h('button', {
               type: 'button',
               className: 'btn-compact',
               text: '⌨️ Win键盘',
@@ -780,7 +789,7 @@
               });
               state.draft = '';
               state.sheet = null;
-              if (state.rot === 'off' && window.innerHeight > window.innerWidth * 1.2) {
+              if (!paired && state.rot === 'off' && window.innerHeight > window.innerWidth * 1.2) {
                 void rpc('touch-keyboard', { action: 'hide' }).catch(() => {});
               }
             }, '指令已发送'),
@@ -837,7 +846,7 @@
           h('div', { className: 'brand-sub' }, [
             h('span', { className: 'dot-ok' }),
             h('span', {
-              text: d?.server?.port ? `本机串流 · 127.0.0.1:${d.server.port}/remote` : '本机回环已就绪',
+              text: paired ? '已配对 · 手机工作台' : d?.server?.port ? `本机串流 · 127.0.0.1:${d.server.port}/remote` : '本机回环已就绪',
             }),
           ]),
         ]),
@@ -874,7 +883,7 @@
             text: '刷新',
             onClick: () => refreshDashboard(false),
           }),
-          h('button', {
+          paired ? null : h('button', {
             type: 'button',
             className: 'btn-compact',
             text: 'UU指南',
@@ -1080,6 +1089,7 @@
 
   /* Finger press-and-drag scroll engine for UU Remote mouse-emulation mode */
   (() => {
+    if (paired) return;
     let active = false;
     let engaged = false;
     let pid = null;

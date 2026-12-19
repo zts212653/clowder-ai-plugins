@@ -23,10 +23,10 @@ function safeTokenEquals(expected, candidate) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-async function readBoundedJson(req) {
+export async function readBoundedJson(req) {
   const chunks = [];
   let total = 0;
-  for await (const chunk of req) {
+  for await (const chunk of req.iterator({destroyOnReturn:false})) {
     total += chunk.length;
     if (total > MAX_RPC_BODY_BYTES) throw new Error('REQUEST_TOO_LARGE');
     chunks.push(chunk);
@@ -35,7 +35,7 @@ async function readBoundedJson(req) {
   return raw ? JSON.parse(raw) : {};
 }
 
-function sendJson(res, status, payload) {
+export function sendJson(res, status, payload) {
   const bytes = Buffer.from(JSON.stringify(payload), 'utf8');
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',

@@ -1,16 +1,17 @@
 pluginId: official.uu-remote
-version: 0.1.31
+version: 0.2.0
 contractVersion: 0.4.0-candidate.0
-name: UU 远程竖屏工作台
+name: 带猫出门 · 远程接入
 description:
-  default: 面向网易 UU 远程的原生竖屏工作台：自动识别 UU 虚拟屏并旋转为竖屏，复用 Clowder 猫猫会话；内置随画面正立的雾凇拼音竖屏键盘，支持手指滑动、选猫发送，并提供首次设置向导与通过 WeChat Personal Connector 直达微信的通知。
+  default: 选择局域网、Cloudflare 或自有 HTTPS 服务器，扫码配对手机浏览器，在手机上查看会话、发送消息和审批。也可选择网易 UU 远程竖屏工作台，使用原生会话、雾凇拼音与微信提醒。
   translations:
-    en: "Native portrait workspace for NetEase UU Remote: detects the UU virtual display and rotates it upright, keeps the Clowder cat conversation, and adds an upright Rime Ice keyboard, finger scrolling, cat routing, one-tap send, a first-run setup guide, and WeChat notifications through the WeChat Personal Connector."
+    en: "Pair a phone over a trusted LAN, Cloudflare or your HTTPS server, or use NetEase UU Remote for the portrait desktop. Includes WeChat reminders."
 icon:
   type: svg
   src: assets/icon.svg
 steps:
-  - text: 首次使用点击左侧「带猫出门」打开设置向导：检测 UU 电脑端、扫码在手机安装并连接 UU、连接微信并确认测试提醒。微信提醒可以跳过手机连接，单独设置。
+  - text: 打开左侧「带猫出门」。可选同网 HTTP 直连、Cloudflare 或自有服务器 HTTPS，也可直接选择网易 UU 或设置微信提醒。浏览器接入默认关闭。
+  - text: 开启浏览器接入后点「配对设备」，用手机扫码输入 8 位配对码。仅配对自己的设备，已配对手机能查看会话、发送消息、停止任务和审批。局域网仅限可信网络。
   - text: 启用插件后进入 UU 虚拟屏，插件会自动旋转为竖屏；也可点左侧「旋转 UU 竖屏」手动切换。手机端 UU 点「旋转屏幕」后，原生猫猫会话即正立铺满。
   - text: 点击输入框会弹出随画面正立的「内嵌竖屏中文拼音键盘」，支持全拼/简拼连打、中英数切换、@选猫与一键发送。
   - text: 手指按住聊天流或输入框上下滑动即可滚动；回到电脑点右上角「✕桌面」立即还原。
@@ -191,7 +192,7 @@ contributions:
       method: uu-remote.panel
 features:
   - id: uu-remote
-    name: UU 远程竖屏工作台
+    name: 带猫出门 · 远程接入
     resources: []
     contributions:
       - type: identity

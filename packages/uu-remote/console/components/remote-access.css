@@ -1,0 +1,227 @@
+dialog.cc-access {
+  --ca-ink: #332c27;
+  --ca-sub: #71645c;
+  --ca-line: #e6dcd3;
+  --ca-paper: #fff;
+  --ca-tint: #fbf5ef;
+  --ca-active: #974225;
+  --ca-danger: #ad372b;
+  --ca-button: #994528;
+  color: var(--ca-ink);
+  background: var(--ca-paper);
+  padding: 0;
+  border: 1px solid var(--ca-line);
+  border-radius: 22px;
+  width: min(570px, calc(100vw - 26px));
+  max-height: min(90dvh, 860px);
+  margin: auto;
+  overflow: hidden;
+  font:
+    14px/1.5 system-ui,
+    sans-serif;
+  box-shadow: 0 20px 96px #25140838;
+}
+dialog.cc-access[open] {
+  display: flex;
+  flex-direction: column;
+}
+.cc-access::backdrop {
+  background: rgba(32, 24, 21, 0.45);
+  backdrop-filter: blur(4px);
+}
+.cc-access * {
+  box-sizing: border-box;
+}
+.cc-access header,
+.cc-access footer,
+.cc-access .ca-row {
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  align-items: center;
+}
+.cc-access header,
+.cc-access footer {
+  padding: 14px 22px;
+  flex: none;
+}
+.cc-access header {
+  border-bottom: 1px solid var(--ca-line);
+}
+.cc-access footer {
+  border-top: 1px solid var(--ca-line);
+  color: var(--ca-sub);
+  overflow-wrap: anywhere;
+}
+.cc-access h2,
+.cc-access h3 {
+  color: inherit;
+  font-weight: 650;
+  margin: 0;
+}
+.cc-access h2 {
+  font-size: 23px;
+  line-height: 1.25;
+}
+.cc-access h3 {
+  font-size: 16px;
+  margin-bottom: 10px;
+}
+.cc-access small {
+  display: block;
+  font-size: 12px;
+  color: var(--ca-sub);
+}
+.cc-access header small {
+  color: var(--ca-active);
+  margin-bottom: 3px;
+}
+.cc-access .ca-body {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 18px 22px;
+  min-height: 0;
+  overflow-wrap: anywhere;
+}
+.cc-access .ca-body[aria-busy='true'] {
+  opacity: 0.68;
+}
+.cc-access .ca-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.cc-access button,
+.cc-access input,
+.cc-access select {
+  font: inherit;
+  padding: 9px 12px;
+  background: var(--ca-paper);
+  border: 1px solid var(--ca-line);
+  border-radius: 11px;
+  color: inherit;
+}
+.cc-access button {
+  flex-shrink: 0;
+  cursor: pointer;
+  min-height: 40px;
+  font-weight: 550;
+}
+.cc-access button:hover,
+.cc-access button[aria-pressed='true'] {
+  background: var(--ca-tint);
+  border-color: var(--ca-active);
+  color: var(--ca-active);
+}
+.cc-access .ca-grid button {
+  text-align: left;
+  padding: 15px;
+  display: grid;
+  gap: 3px;
+}
+.cc-access svg {
+  width: 23px;
+  height: 23px;
+  fill: none;
+  stroke: var(--ca-active);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  margin-bottom: 5px;
+}
+.cc-access .ca-grid strong {
+  font-size: 16px;
+}
+.cc-access button.primary {
+  background: var(--ca-button);
+  border-color: transparent;
+  color: white;
+}
+.cc-access button.primary:hover {
+  filter: brightness(1.1);
+}
+.cc-access button.danger,
+.cc-access .ca-warn {
+  color: var(--ca-danger);
+}
+.cc-access .ca-row,
+.cc-access details {
+  border-top: 1px solid var(--ca-line);
+  padding-top: 14px;
+  margin-top: 14px;
+}
+.cc-access .ca-row > div {
+  min-width: 0;
+}
+.cc-access summary {
+  cursor: pointer;
+  font-weight: 550;
+  list-style: revert;
+}
+.cc-access .ca-box {
+  background: var(--ca-tint);
+  border-radius: 14px;
+  padding: 16px;
+  margin-top: 12px;
+}
+.cc-access .ca-box:first-child {
+  margin-top: 0;
+}
+.cc-access p {
+  color: var(--ca-sub);
+  margin: 8px 0 12px;
+}
+.cc-access label {
+  display: block;
+  margin: 12px 0;
+}
+.cc-access input,
+.cc-access select {
+  width: 100%;
+  margin-top: 6px;
+  font-size: 16px;
+}
+.cc-access .ca-pair {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin: 16px 0;
+}
+.cc-access .ca-pair img {
+  height: 162px;
+  width: 162px;
+  background: white;
+}
+.cc-access .ca-pair code {
+  font-size: 25px;
+  letter-spacing: 2px;
+  color: var(--ca-active);
+}
+@media (max-width: 440px) {
+  .cc-access .ca-body,
+  .cc-access header,
+  .cc-access footer {
+    padding: 12px;
+  }
+  .cc-access .ca-grid button {
+    padding: 10px;
+  }
+  .cc-access .ca-pair {
+    justify-content: center;
+    text-align: center;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  dialog.cc-access {
+    --ca-ink: #fff1e4;
+    --ca-sub: #c6b6a8;
+    --ca-paper: #262220;
+    --ca-line: #544943;
+    --ca-tint: #382d27;
+    --ca-active: #ffb28c;
+    --ca-danger: #ff9a90;
+    --ca-button: #a94d2d;
+    color-scheme: dark;
+  }
+}

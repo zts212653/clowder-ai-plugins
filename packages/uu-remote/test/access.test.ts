@@ -1,0 +1,246 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test, { type TestContext } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { createAccess } from '../runtime/access/index.js';
+import { createGateway } from '../runtime/access/gateway.js';
+import { workspaceEntry } from '../runtime/access/workspace.js';
+import { accessKey } from '../runtime/access/access-key.js';
+import { channels } from '../runtime/access/channels.js';
+import { sshCommand, publicHost, nginxSites, caddySites } from '../runtime/access/server.js';
+import { hostname } from '../runtime/access/cloudflare-zone.js';
+import { createUuRemotePlugin } from '../runtime/index.js';
+
+function temp(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'clowder-access-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+async function setup(t: TestContext) {
+  const dir = temp(t);
+  const home = { dir };
+  const key = accessKey(home, join(dir, 'key.json'));
+  const calls: string[] = [];
+  const service = {
+    async dispatchRpc(op: string) {
+      calls.push(op);
+      return { server: { nativeConsoleUrl: 'private' }, threads: [] };
+    },
+  };
+  const gateway = createGateway(
+    home,
+    fileURLToPath(new URL('../runtime/access/', import.meta.url)),
+    workspaceEntry(service, 'css', 'js'),
+    {
+      deviceFile: join(dir, 'devices.json'),
+      key,
+      changed() {},
+    },
+  );
+  t.after(async () => {
+    await gateway.close();
+  });
+  const origin = await gateway.listen(0);
+  gateway.publish(origin);
+  const devices = gateway.devices;
+  const pair = (code: string, extra = {}) =>
+    fetch(origin + '/api/pair', {
+      method: 'POST',
+      headers: { origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, ...extra }),
+    });
+  const authorize = async () => {
+    const res = await pair(devices.start(origin).code);
+    assert.equal(res.status, 200);
+    const cookie = res.headers.get('set-cookie')!.split(';')[0];
+    const page = await fetch(origin + '/', { headers: { cookie } });
+    const csrf = (await page.text()).match(/data-csrf="([^"]+)"/)![1];
+    return { cookie, origin, 'x-uu-remote-csrf': csrf };
+  };
+  return { devices, gateway, dir, key, calls, origin, pair, authorize };
+}
+
+test('fresh install is closed, validates management inputs and isolates the owner panel', async (t) => {
+  const host = {
+    dataPath: temp(t),
+    log() {},
+    pluginInstanceId: 'fixture',
+    secrets: { get: async () => undefined },
+    config: { get: async () => undefined },
+  };
+  const access = createAccess(host, {}, '', '');
+  await access.restore();
+  const state = await access.request('access-status');
+  assert.equal(state.active, false);
+  assert.equal(state.origin, undefined);
+  await assert.rejects(access.request('access-pair'));
+  for (const port of [-1, 1, 3003, 6379, 65536, '48126'])
+    await assert.rejects(access.request('access-configure', { port }));
+  for (const kind of ['lan', 'server', 'named']) await assert.rejects(access.request('access-start', { kind }));
+  await assert.rejects(access.request('access-start', { kind: 'lan', address: '0.0.0.0', confirmed: true }));
+  await assert.rejects(access.request('access-deploy', { command: 'ssh example' }));
+  await access.close();
+  await assert.rejects(access.request('access-status'));
+  const plugin = createUuRemotePlugin({ listenPort: 0, sessionSettler: false, platform: 'linux' }).create();
+  const started = await plugin.start(host);
+  t.after(() => started.stop());
+  const panel = started.actions['uu-remote.panel'];
+  const input = { request: { method: 'POST', path: 'panel/rpc', body: { op: 'access-status' } } };
+  await assert.rejects(panel(input, null, {}));
+  await assert.rejects(panel(input, null, { kind: 'owner-http-request', pluginInstanceId: 'other' }));
+  let checked = false;
+  const response = await panel(input, null, {
+    kind: 'owner-http-request',
+    pluginInstanceId: 'fixture',
+    assertCurrent() {
+      checked = true;
+    },
+  });
+  assert.equal(checked, true);
+  let data = '';
+  for await (const chunk of response.body) data += chunk;
+  assert.equal(JSON.parse(data).result.active, false);
+});
+
+test('pair page, app icons and manifest are public, workspace is private', async (t) => {
+  const { origin } = await setup(t);
+  const res = await fetch(origin + '/', { redirect: 'manual' });
+  assert.equal(res.headers.get('location'), '/pair');
+  for (const path of [
+    'pair',
+    'pair.js',
+    'manifest.webmanifest',
+    'favicon.svg',
+    'apple-touch-icon.png',
+    'icon-192.png',
+    'icon-512.png',
+    'access.css',
+    'sw.js',
+  ]) {
+    const asset = await fetch(origin + '/' + path);
+    assert.equal(asset.status, 200, path);
+    assert.ok((await asset.arrayBuffer()).byteLength > 100);
+  }
+  for (const path of ['remote/app.js', 'remote/api/rpc', 'api/remote', 'api/devices', 'channel.json', 'devices.json']) {
+    assert.equal((await fetch(origin + '/' + path)).status, 401);
+  }
+});
+
+test('QR contains URL only, code has a five-attempt limit and one redemption', async (t) => {
+  const { origin, pair, devices } = await setup(t);
+  const first = devices.start(origin);
+  assert.equal(first.url, origin + '/pair');
+  assert.ok(!decodeURIComponent(first.qr).includes(first.code));
+  assert.match(first.code, /^[A-HJ-NP-Z2-9]{8}$/);
+  for (let i = 0; i < 5; i++) assert.equal((await pair('invalid')).status, 400);
+  assert.equal((await pair(first.code)).status, 400);
+  const second = devices.start(origin);
+  const attempts = await Promise.all([pair(second.code), pair(second.code)]);
+  assert.deepEqual(attempts.map((r) => r.status).sort(), [200, 400]);
+  assert.equal(devices.list().length, 1);
+  assert.equal(devices.pendingId(), undefined);
+});
+
+test('optional key uses a digest, re-pair replaces a browser, credential binds to origin and is revocable', async (t) => {
+  const { key, dir, origin, devices, pair } = await setup(t);
+  await key.update('passphrase');
+  assert.ok(!readFileSync(join(dir, 'key.json'), 'utf8').includes('passphrase'));
+  assert.match(await (await fetch(origin + '/pair')).text(), /data-key="true"/);
+  const token = devices.start(origin);
+  assert.equal((await pair(token.code)).status, 400);
+  const browser = { key: 'passphrase', clientId: 'test-browser', name: 'Phone' };
+  const success = await pair(token.code, browser);
+  const cookie = success.headers.get('set-cookie')!;
+  assert.match(cookie, /HttpOnly; SameSite=Strict/);
+  assert.doesNotMatch(cookie, /Secure/);
+  const credential = cookie.split(';')[0].split('=')[1];
+  assert.equal(await devices.authenticate('https://other.example', credential), undefined);
+  assert.equal(await devices.authenticate(origin, credential), devices.list()[0].id);
+  assert.ok(!readFileSync(join(dir, 'devices.json'), 'utf8').includes(credential.split('.')[1]));
+  assert.ok(!JSON.stringify(devices.list()).includes('hash'));
+  const again = await pair(devices.start(origin).code, browser);
+  assert.equal(devices.list().length, 1);
+  assert.equal(await devices.authenticate(origin, credential), undefined);
+  devices.revoke(devices.list()[0].id);
+  const page = await fetch(origin + '/remote/app.js', { headers: { cookie: again.headers.get('set-cookie')! } });
+  assert.equal(page.status, 401);
+});
+
+test('paired sessions can use workbench operations only, with origin and CSRF checks', async (t) => {
+  const { origin, authorize, calls, devices } = await setup(t);
+  const auth = await authorize();
+  const rpc = (op: string, fields = {}) =>
+    fetch(origin + '/remote/api/rpc', {
+      method: 'POST',
+      headers: { ...auth, ...fields },
+      body: JSON.stringify({ op }),
+    });
+  for (const op of [
+    'access-start',
+    'access-pair',
+    'access-key',
+    'onboarding-wechat-test',
+    'display-probe',
+    'focus-window',
+    'touch-keyboard',
+    'ime-query',
+  ]) {
+    assert.equal((await rpc(op)).status, 403);
+  }
+  assert.equal((await rpc('send', { origin: 'https://other.example' })).status, 403);
+  assert.equal((await rpc('send', { 'x-uu-remote-csrf': 'invalid' })).status, 403);
+  assert.deepEqual(calls, []);
+  const dash = await rpc('dashboard');
+  assert.doesNotMatch(await dash.text(), /private/);
+  assert.equal((await rpc('send')).status, 200);
+  assert.deepEqual(calls, ['dashboard', 'send']);
+  devices.revoke(devices.list()[0].id);
+  assert.equal((await rpc('send')).status, 401);
+});
+
+test('rotating the published origin invalidates in-flight pairings and rejects old Host', async (t) => {
+  const { origin, devices, gateway } = await setup(t);
+  const token = devices.start(origin);
+  const pending = devices.pair(origin, token.code, 'Browser', async () => true);
+  gateway.publish('https://cats.example');
+  assert.equal(await pending, undefined);
+  assert.equal((await fetch(origin + '/pair')).status, 403);
+  assert.equal(devices.list().length, 0);
+});
+
+test('server mode accepts only SSH destinations and parses HTTPS proxies', () => {
+  assert.deepEqual(sshCommand('ssh -p 2222 user@my-server'), ['-p', '2222', 'user@my-server']);
+  for (const cmd of ['ssh -o X host', 'ssh host cmd', 'ssh -R 1 host', 'ssh -p 70000 host', 'ssh host;', 'ssh -V'])
+    assert.throws(() => sshCommand(cmd));
+  assert.equal(publicHost('Cats.Example:8443', hostname), 'cats.example:8443');
+  assert.throws(() => publicHost('127.0.0.1', hostname));
+  assert.deepEqual(
+    nginxSites(
+      'server { listen 443 ssl; server_name cats.example; location / { proxy_pass http://127.0.0.1:18080; } }',
+    ),
+    [{ host: 'cats.example', port: 443, upstream: 18080 }],
+  );
+  assert.deepEqual(caddySites({}), []);
+});
+
+test('channel persists a configured port across restarts without opening a listener', async (t) => {
+  const dir = temp(t);
+  const driver = () =>
+    channels(
+      { dir },
+      dir,
+      {
+        listen() {
+          assert.fail('unexpected listener');
+        },
+      },
+      () => {},
+    );
+  await driver().configure(48000);
+  const restored = driver();
+  await restored.restore();
+  assert.equal(restored.status().port, 48000);
+  assert.equal(restored.status().active, false);
+});

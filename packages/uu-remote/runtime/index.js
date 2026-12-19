@@ -1,3 +1,4 @@
+import { createAccess } from './access/index.js';
 import { readFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { PushMonitor, readPushConfig, sendTestPush } from './notifier.js';
@@ -28,7 +29,7 @@ export function createUuRemotePlugin(options = {}) {
       let activeServer = null;
       let activeService = null;
       let pushMonitor = null;
-let sessionSettler = null;
+      let sessionSettler = null;
 
       const testPushAction = async (host) => {
         const push = await readPushConfig(host);
@@ -147,6 +148,7 @@ let sessionSettler = null;
           });
           activeService = service;
 
+          let access;
           const installCache = { at: 0, value: null };
           const readUuInstall = async (force = false) => {
             if (!force && installCache.value && Date.now() - installCache.at < 30_000) return installCache.value;
@@ -250,6 +252,12 @@ let sessionSettler = null;
 
           try {
             await bootListener();
+            try {
+              access = createAccess(host,service,cssText,jsText);
+              await access.restore();
+            } catch {
+              host.log('warn','远程接入数据不可用，保留本机 UU 功能');
+            }
             pushMonitor = new PushMonitor({
               host,
               service,
@@ -269,6 +277,7 @@ let sessionSettler = null;
               sessionSettler.start();
             }
           } catch (error) {
+            await Promise.allSettled([access?.close(), server.stop()]);
             pushMonitor?.stop();
             sessionSettler?.stop();
             sessionSettler = null;
@@ -310,6 +319,11 @@ let sessionSettler = null;
                 if (req.method === 'POST' && req.path === 'panel/rpc') {
                   const body = asRecord(req.body);
                   try {
+                    if (typeof body.op === 'string' && body.op.startsWith('access-')) {
+                      if (!access) throw new Error('接入数据不可用，请检查插件数据目录');
+                      const result = await access.request(body.op, asRecord(body.payload));
+                      return jsonResponse(200, { ok:true, result:result ?? null });
+                    }
                     if (typeof body.op === 'string' && body.op.startsWith('onboarding-')) {
                       const result = await onboardingRpc(body.op, asRecord(body.payload));
                       return jsonResponse(200, { ok: true, result: result ?? null });
@@ -342,7 +356,7 @@ let sessionSettler = null;
               sessionSettler?.stop();
               sessionSettler = null;
               try {
-                await server.stop();
+                await Promise.all([server.stop(),access?.close()]);
               } finally {
                 touchKeyboard.close?.();
                 service?.dispose?.();

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#a9624a">
+<meta name="referrer" content="no-referrer">
+<title data-en="Clowder · Pair device">Clowder · 配对设备</title>
+<link rel="icon" href="/favicon.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/access.css">
+<main class="access">
+  <form id="pair" data-key="KEY_REQUIRED" method="post" action="/api/pair">
+    <header><img src="/apple-touch-icon.png" width="44" height="44" alt="">Clowder</header>
+    <section id="install" hidden>
+      <h1 data-en="Connect this phone">接入这台手机</h1>
+      <h2 data-en="Web app (recommended)">网页 App 接入（推荐）</h2>
+      <ol class="steps" id="ios-steps">
+        <li><span class="glyph" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14M5 12h14M5 17h14"/></svg></span><span data-en="Tap the menu button beside the address bar">点地址栏左侧的菜单按钮</span></li>
+        <li><span class="glyph" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M7 11H6a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg></span><span data-en="Tap Share">点「共享」</span></li>
+        <li><span class="glyph" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 10.5l4 4 4-4"/></svg></span><span data-en="Tap See More">点「查看更多」</span></li>
+        <li><span class="glyph" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8v8M8 12h8"/></svg></span><span data-en="Tap Add to Home Screen, keep Open as Web App on, then tap Add">点「添加到主屏幕」，保持「作为网页 App 打开」开启，再点「添加」</span></li>
+        <li><span class="glyph app" aria-hidden="true"><img src="/apple-touch-icon.png" width="22" height="22" alt=""></span><span data-en="Open Clowder from the Home Screen and enter the code from your computer">回到主屏幕打开 Clowder，输入电脑上的配对码</span></li>
+      </ol>
+      <ol class="steps" id="android-steps" hidden>
+        <li><span class="glyph" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="19" r="1.3" fill="currentColor"/></svg></span><span data-en="Tap the browser menu at the top right">点浏览器右上角的菜单</span></li>
+        <li><span class="glyph" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8v8M8 12h8"/></svg></span><span data-en="Tap Add to Home screen or Install app, then Install">点「添加到主屏幕」或「安装应用」，再点「安装」</span></li>
+        <li><span class="glyph app" aria-hidden="true"><img src="/apple-touch-icon.png" width="22" height="22" alt=""></span><span data-en="Open Clowder from the Home Screen and enter the code from your computer">回到主屏幕打开 Clowder，输入电脑上的配对码</span></li>
+      </ol>
+      <h2 data-en="Pair in this browser">浏览器直接配对</h2>
+      <p data-en="Skip the Home Screen and enter the code in this browser. You will need to open this address each time.">不添加到主屏幕，直接在当前浏览器里输入配对码。之后每次都要从浏览器打开这个地址。</p>
+      <button id="browser" class="secondary" type="button" data-en="Pair in this browser">在浏览器中配对</button>
+    </section>
+    <section id="redeem">
+    <h1 data-en="Pair this device">配对这台设备</h1>
+    <p id="instructions" data-en="Enter the code shown in Remote access → Pair device on your computer. It is valid for five minutes.">手动输入电脑「带猫出门 → 配对设备」里显示的 8 位配对码，有效期 5 分钟。</p>
+    <output id="destination"></output>
+    <label for="code" data-en="8-character code">8 位配对码</label>
+    <input id="code" type="text" maxlength="8" required pattern="[A-Za-z2-9]{8}" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="········" aria-describedby="error">
+    <div id="extra" hidden>
+      <label for="key" data-en="Access passphrase or key">接入口令或密钥</label>
+      <input id="key" type="password" autocomplete="current-password" maxlength="512">
+    </div>
+    <p id="error" role="alert"
+      data-invalid-zh="配对失败，请检查配对码、地址和接入口令。" data-invalid-en="Check your address, pairing code and access key."
+      data-offline-zh="连接失败，请检查网络后重试。" data-offline-en="Check your connection and try again."></p>
+    <button type="submit" data-en="Pair and open Clowder">配对并打开工作台</button>
+    <small data-en="Pair only your own devices. They can read chats, send messages, stop tasks and approve requests.">配对设备可阅读会话、发消息、停止任务并批准请求。只配对自己的设备。</small>
+    </section>
+  </form>
+</main>
+<script src="/pair.js"></script>
+</html>

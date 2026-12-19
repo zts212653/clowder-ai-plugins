@@ -2692,10 +2692,7 @@
       }
       state.autoDone = true;
       writeSetupRecord({ autoShown: true, lastChannel: normalizedPushChannel(status) });
-      await openWizard({
-        step: status.currentStep >= 1 && status.currentStep <= 3 ? Number(status.currentStep) : 1,
-        auto: true,
-      });
+      openAccess();
     } catch {
       if (attempt < 7) {
         state.autoAttempts = attempt + 1;
@@ -2703,6 +2700,16 @@
       } else {
         state.autoDone = true;
       }
+    }
+  }
+
+  function openAccess() {
+    state.autoDone = true;
+    if (state.open) return;
+    if (typeof window.__CLOWDER_ACCESS__ === 'function') {
+      window.__CLOWDER_ACCESS__(pluginRpc, step => void openWizard({manual:true,step}));
+    } else {
+      void openWizard({manual:true});
     }
   }
 
@@ -2715,7 +2722,7 @@
         if (!target.closest('[data-entry="' + GUIDE_ENTRY + '"]')) return;
         event.preventDefault();
         event.stopImmediatePropagation();
-        void openWizard({ manual: true });
+        openAccess();
       },
       true,
     );
