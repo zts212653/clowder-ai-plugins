@@ -35,7 +35,8 @@ export function workspaceEntry(service, css, js) {
         return;
       }
       if (req.method !== 'POST' || path !== '/remote/api/rpc') return sendJson(res, 404, { error: '没有此入口' });
-      if (req.headers['x-uu-remote-csrf'] !== csrfToken) return sendJson(res, 403, { error: '页面已过期，请刷新' });
+      if (req.headers['x-uu-remote-csrf'] !== csrfToken)
+        return sendJson(res, 403, { code: 'stale_page', error: '页面已过期，请刷新' });
       let body;
       try {
         body = await readBoundedJson(req);

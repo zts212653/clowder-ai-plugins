@@ -37,6 +37,8 @@
     <output id="destination"></output>
     <label for="code" data-en="8-character code">8 位配对码</label>
     <input id="code" type="text" maxlength="8" required pattern="[A-Za-z2-9]{8}" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="········" aria-describedby="error">
+    <label for="device" data-en="Device name (optional)">设备名称（选填）</label>
+    <input id="device" type="text" maxlength="60" autocomplete="off" placeholder="我的手机">
     <div id="extra" hidden>
       <label for="key" data-en="Access passphrase or key">接入口令或密钥</label>
       <input id="key" type="password" autocomplete="current-password" maxlength="512">

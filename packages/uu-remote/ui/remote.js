@@ -63,6 +63,7 @@
     }
 
     const response = await fetch('/remote/api/rpc', {
+      ...(paired && typeof AbortSignal.timeout === 'function' ? { signal: AbortSignal.timeout(30000) } : {}),
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -76,6 +77,11 @@
       throw new Error('请重新配对');
     }
     const body = await response.json().catch(() => ({}));
+    if (paired && body.code === 'stale_page' && op === 'dashboard' && !state.draft && !state.sheet) {
+      // A plugin restart rotates CSRF. Reload an idle page, never replay writes.
+      location.reload();
+      throw new Error('正在恢复连接');
+    }
     if (!response.ok || body.error) {
       throw new Error(body.error || `请求失败 (${response.status})`);
     }
@@ -84,6 +90,7 @@
 
   const state = {
     loading: true,
+    connected: false,
     data: null,
     selectedThreadId: null,
     expandedMessages: new Set(),
@@ -182,21 +189,45 @@
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   }
 
+  let dashboardSequence = 0;
+  let dashboardPending = false;
   async function refreshDashboard(silent = false) {
+    if (silent && dashboardPending) return;
+    const sequence = ++dashboardSequence;
+    dashboardPending = true;
     if (!silent) {
       state.loading = true;
       render();
     }
     try {
       const data = await rpc('dashboard', { threadId: state.selectedThreadId });
+      if (sequence !== dashboardSequence) return;
+      state.connected = true;
       state.data = data;
       state.selectedThreadId = data.activeThread ? data.activeThread.id : state.selectedThreadId;
       state.loading = false;
       render();
     } catch (err) {
+      if (sequence !== dashboardSequence) return;
+      state.connected = false;
       state.loading = false;
       if (!silent) showToast(err.message || '读取本机 Clowder 状态失败', 'error');
       render();
+    } finally {
+      if (sequence === dashboardSequence) dashboardPending = false;
+    }
+  }
+
+  async function forgetPhone() {
+    if (!window.confirm('解除这台设备的配对？再次访问时需要从电脑获取新配对码。')) return;
+    try {
+      const res = await fetch('/api/unpair', { method: 'POST', headers: { 'x-clowder-unpair': 'self' } });
+      if (!res.ok && res.status !== 401) throw new Error();
+      clearInterval(pollTimer);
+      rootEl.replaceChildren();
+      location.replace('/pair');
+    } catch {
+      showToast('未能解除配对，请在电脑端撤销此设备', 'error');
     }
   }
 
@@ -726,16 +757,18 @@
         h('div', { className: 'topbar-row' }, [
           h('strong', { text: `回复：${threadTitle}` }),
           h('div', { className: 'topbar-actions' }, [
-            paired ? null : h('button', {
-              type: 'button',
-              className: 'btn-compact',
-              text: '⌨️ Win键盘',
-              onClick: () => {
-                const box = document.getElementById('top-composer-input');
-                if (box) box.focus();
-                void rpc('touch-keyboard', { action: 'toggle' }).catch(() => {});
-              },
-            }),
+            paired
+              ? null
+              : h('button', {
+                  type: 'button',
+                  className: 'btn-compact',
+                  text: '⌨️ Win键盘',
+                  onClick: () => {
+                    const box = document.getElementById('top-composer-input');
+                    if (box) box.focus();
+                    void rpc('touch-keyboard', { action: 'toggle' }).catch(() => {});
+                  },
+                }),
             h('button', { type: 'button', className: 'btn-compact', text: '收起', onClick: closeSheet }),
           ]),
         ]),
@@ -844,9 +877,17 @@
         h('div', {}, [
           h('div', { className: 'brand-title', text: 'Clowder · 远程巡检' }),
           h('div', { className: 'brand-sub' }, [
-            h('span', { className: 'dot-ok' }),
+            h('span', { className: paired && !state.connected ? 'dot-ok dot-offline' : 'dot-ok' }),
             h('span', {
-              text: paired ? '已配对 · 手机工作台' : d?.server?.port ? `本机串流 · 127.0.0.1:${d.server.port}/remote` : '本机回环已就绪',
+              text: paired
+                ? state.connected
+                  ? '已配对 · 手机工作台'
+                  : state.loading
+                    ? '正在连接…'
+                    : '连接中断 · 正在重试'
+                : d?.server?.port
+                  ? `本机串流 · 127.0.0.1:${d.server.port}/remote`
+                  : '本机回环已就绪',
             }),
           ]),
         ]),
@@ -883,15 +924,17 @@
             text: '刷新',
             onClick: () => refreshDashboard(false),
           }),
-          paired ? null : h('button', {
-            type: 'button',
-            className: 'btn-compact',
-            text: 'UU指南',
-            onClick: () => {
-              state.sheet = 'guide';
-              render();
-            },
-          }),
+          paired
+            ? h('button', { type: 'button', className: 'btn-compact', text: '解除配对', onClick: forgetPhone })
+            : h('button', {
+                type: 'button',
+                className: 'btn-compact',
+                text: 'UU指南',
+                onClick: () => {
+                  state.sheet = 'guide';
+                  render();
+                },
+              }),
         ]),
       ]),
       h('div', { className: 'pulse-bar' }, [
@@ -1059,7 +1102,7 @@
       h('button', {
         type: 'button',
         className: 'composer-trigger',
-        text: state.draft ? `草稿：${state.draft}` : '轻触在屏幕上方输入（防远程键盘遮挡）…',
+        text: state.draft ? `草稿：${state.draft}` : paired ? '写消息给猫猫…' : '轻触在屏幕上方输入（防远程键盘遮挡）…',
         onClick: () => openComposer(),
       }),
     ]);
@@ -1190,9 +1233,23 @@
 
   void refreshDashboard(false);
   pollTimer = setInterval(() => {
-    if (!state.sheet && !state.rejectingId && !state.busy) {
+    if ((!paired || !document.hidden) && !state.sheet && !state.rejectingId && !state.busy) {
       void refreshDashboard(true);
     }
   }, 6000);
+  if (paired) {
+    const resume = () => {
+      if (!document.hidden && !state.busy && !state.sheet) void refreshDashboard(true);
+    };
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('online', resume);
+    window.addEventListener('offline', () => {
+      state.connected = false;
+      render();
+    });
+    window.addEventListener('pageshow', (e) => {
+      if (e.persisted) location.reload();
+    });
+  }
   window.addEventListener('beforeunload', () => clearInterval(pollTimer));
 })();

@@ -73,13 +73,26 @@
           ${button('start', '开启局域网接入', 'primary')}`;
       }
       if (view === 'named') {
+        if (state.login === 'waiting')
+          return (
+            '<p>请在本机浏览器中登录 Cloudflare，选择要授权的域名。完成后这里会自动刷新。</p>' +
+            button('login-cancel', '取消登录')
+          );
+        if (cloud?.status === 'install') return '<p>请安装 cloudflared 并加入 PATH，然后重启宿主。</p>';
+        const login =
+          (state.login === 'failed'
+            ? '<p class="ca-warn">授权未完成，请重试或在终端运行 <code>cloudflared tunnel login</code> 后刷新。</p>'
+            : '') + button('login', cloud?.status === 'ready' ? '授权其他域名' : '登录 Cloudflare');
         if (cloud?.status !== 'ready')
-          return `<p>${cloud?.status === 'install' ? '请安装 cloudflared 并加入 PATH，然后重启宿主。' : cloud?.status === 'login' ? '在本机终端运行 <code>cloudflared tunnel login</code>，在浏览器授权域名后刷新。' : '无法读取 Cloudflare 授权，请检查网络后刷新。'}</p>`;
+          return (
+            '<p>在本机浏览器授权你的域名。若没有弹出浏览器，可在本机终端运行 <code>cloudflared tunnel login</code> 后刷新。</p>' +
+            login
+          );
         const existing = cloud.tunnels.filter((t) => t.usable).map((t) => t.hostname);
         return `<p>已授权 · ${esc(cloud.zones.join('、'))}</p>
           <label>隧道子域名<input list="ca-domains" data-field="hostname" placeholder="cats.example.com" value="${esc(existing[0])}"></label>
           <datalist id="ca-domains">${existing.map((h) => `<option value="${esc(h)}"></option>`).join('')}</datalist>
-          <p>优先复用已有隧道。新子域将创建隧道和 DNS 记录，停止接入会保留这些资源。</p>${button('start', '连接 Cloudflare', 'primary')}`;
+          <p>优先复用已有隧道。新子域将创建隧道和 DNS 记录，停止接入会保留这些资源。</p>${button('start', '连接 Cloudflare', 'primary')} ${login}`;
       }
       if (view === 'server') {
         if (state.deploying && !state.deploying.error)
@@ -114,6 +127,7 @@
       if (!dialog.open) return;
       const error = state.error || state.deploying?.error;
       body.innerHTML = `${error ? `<p class="ca-warn">${esc(error)}</p>` : ''}
+        ${!state.active && state.restoreEnabled ? button('stop', '关闭自动恢复', 'danger') : ''}
         ${state.active ? running() : choices() + (view ? '<div class="ca-box">' + setup() + '</div>' : '')}
         <div class="ca-row"><div><strong>微信提醒</strong><small>审批、提问与任务完成</small></div>${button('wechat', '设置提醒')}</div>
         <details ${state.devices.length ? 'open' : ''}><summary>已配对设备 · ${state.devices.length}</summary>
@@ -133,7 +147,15 @@
     }
     function schedule() {
       clearTimeout(timer);
-      if (!dialog.open || (!pairing && !state?.active && !state?.deploying && !state?.busy)) return;
+      if (
+        !dialog.open ||
+        (!pairing &&
+          !state?.active &&
+          (!state?.deploying || state.deploying.error) &&
+          !state?.busy &&
+          state?.login !== 'waiting')
+      )
+        return;
       timer = setTimeout(
         async () => {
           if (working) return;
@@ -141,13 +163,21 @@
           try {
             const next = await api('status');
             if (working || old !== state || !dialog.open) return;
-            if (pairing && (next.pending !== pairing.id || Date.now() >= pairing.expiresAt)) {
+            if (old.login === 'waiting' && next.login !== 'waiting' && view === 'named') {
+              const zones = await api('cloud');
+              if (working || old !== state || !dialog.open) return;
+              cloud = zones;
+              state = next;
+              note.textContent = next.login === 'ready' ? '已授权，请选择子域名' : '授权未完成';
+              draw();
+            } else if (pairing && (next.pending !== pairing.id || Date.now() >= pairing.expiresAt)) {
               const paired = next.devices.some((d) => !old.devices.some((o) => o.id === d.id));
               cancelPair();
               note.textContent = paired ? '已配对，手机可以使用了' : '配对码已失效，请重新生成';
               state = next;
               draw();
             } else if (
+              old.login !== next.login ||
               old.active !== next.active ||
               old.origin !== next.origin ||
               old.busy !== next.busy ||
@@ -189,9 +219,11 @@
         if (['lan', 'named', 'server', 'refresh'].includes(action)) {
           state = await api('status');
           if (action !== 'refresh') view = action;
-          else if (!view && !state.active) view = state.deploying ? 'server' : state.channel?.kind;
+          else if (!view && !state.active)
+            view =
+              state.login === 'waiting' ? 'named' : state.deploying || state.server ? 'server' : state.channel?.kind;
           if (!state.active && view === 'lan') lan = await api('lan');
-          if (!state.active && view === 'named') cloud = await api('cloud');
+          if (!state.active && view === 'named') cloud = await api('cloud').catch(() => ({ status: 'unavailable' }));
           if (pairing && state.pending !== pairing.id) pairing = null;
         } else if (action === 'pair') {
           pairing = await api('pair');
@@ -209,7 +241,9 @@
           let op = action,
             input = {};
           let prompt = '';
-          if (action === 'start') {
+          if (action === 'login') {
+            prompt = '打开本机浏览器进行 Cloudflare 授权？凭据将保存在插件数据目录。';
+          } else if (action === 'start') {
             input = { kind: view, address: value('address'), hostname: value('hostname') };
             prompt =
               view === 'lan'
@@ -257,7 +291,12 @@
         note.textContent = message || (state.active ? '接入已启动' : '浏览器接入未开启');
       } catch (e) {
         note.textContent = e.message || '操作失败，请重试';
-        if (!state) body.textContent = '无法获取接入状态，请刷新重试。';
+        if (!state)
+          body.innerHTML =
+            '<p>无法获取接入状态，请刷新重试。仍可使用以下功能。</p>' +
+            button('uu', '网易 UU') +
+            ' ' +
+            button('wechat', '微信提醒');
       } finally {
         working = false;
         body.inert = false;

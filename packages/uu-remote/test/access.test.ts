@@ -1,3 +1,5 @@
+import { request } from 'node:http';
+import { openDevices } from '../runtime/access/devices.js';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -243,4 +245,101 @@ test('channel persists a configured port across restarts without opening a liste
   await restored.restore();
   assert.equal(restored.status().port, 48000);
   assert.equal(restored.status().active, false);
+});
+
+test('HTTPS gateway checks the external authority, emits secure cookies and accepts only self-revocation', async (t) => {
+  const { gateway, devices, origin } = await setup(t);
+  const external = 'https://cats.example:8443';
+  gateway.publish(external);
+  const { code } = devices.start(external);
+  // Transport stays on the fixture's own loopback socket. Only Host and Origin simulate the HTTPS proxy.
+  function send(path: string, headers: Record<string, string> = {}, data: object = {}) {
+    return new Promise<{ status: number; cookie?: string }>((resolve, reject) => {
+      const req = request(
+        origin + path,
+        { method: 'POST', headers: { host: 'cats.example:8443', origin: external, ...headers } },
+        (res) => {
+          res.resume();
+          res.on('end', () => resolve({ status: res.statusCode!, cookie: res.headers['set-cookie']?.[0] }));
+        },
+      );
+      req.on('error', reject);
+      req.end(JSON.stringify(data));
+    });
+  }
+  assert.equal((await send('/api/pair', { host: 'other.example' }, { code })).status, 403);
+  assert.equal((await send('/api/pair', { origin: 'https://other.example' }, { code })).status, 403);
+  assert.equal((await send('/api/pair', {}, { code, key: 'a'.repeat(3000) })).status, 413);
+  const result = await send('/api/pair', {}, { code });
+  assert.match(result.cookie!, /; Secure;/);
+  const cookie = result.cookie!.split(';')[0];
+  const second = await send('/api/pair', {}, {});
+  assert.equal(second.status, 400);
+  await send('/api/pair', {}, { code: devices.start(external).code });
+  const other = devices.list()[1].id;
+  assert.equal((await send('/api/unpair', { cookie })).status, 403);
+  const end = await send('/api/unpair', { cookie, 'x-clowder-unpair': 'self' }, { id: other });
+  assert.equal(end.status, 200);
+  assert.match(end.cookie!, /Max-Age=0/);
+  assert.deepEqual(
+    devices.list().map((d) => d.id),
+    [other],
+  );
+  assert.equal((await send('/api/unpair', { cookie, 'x-clowder-unpair': 'self' })).status, 401);
+});
+
+test('cold restart preserves digest and revocation, but not an unused code', async (t) => {
+  const dir = temp(t);
+  const open = () =>
+    openDevices(
+      { dir },
+      join(dir, 'devices.json'),
+      () => {},
+      () => {},
+    );
+  const devices = open(),
+    origin = 'https://cats.example';
+  const { id, credential } = await devices.pair(origin, devices.start(origin).code, 'mobile', async () => true);
+  const unused = devices.start(origin);
+  const restored = open();
+  assert.equal(await restored.authenticate(origin, credential), id);
+  assert.equal(await restored.pair(origin, unused.code, 'another', async () => true), undefined);
+  restored.revoke(id);
+  assert.equal(await open().authenticate(origin, credential), undefined);
+});
+
+test('a code expires after five minutes, and an inactive browser after ninety days', async (t) => {
+  const dir = temp(t);
+  const devices = openDevices(
+    { dir },
+    join(dir, 'devices.json'),
+    () => {},
+    () => {},
+  );
+  const clock = t.mock.method(Date, 'now', () => 1_000_000);
+  const origin = 'https://cats.example';
+  const paired = await devices.pair(origin, devices.start(origin).code, 'mobile', async () => true);
+  const code = devices.start(origin).code;
+  clock.mock.mockImplementation(() => 1_300_000);
+  assert.equal(devices.pendingId(), undefined);
+  assert.equal(await devices.pair(origin, code, 'phone', async () => true), undefined);
+  clock.mock.mockImplementation(() => 1_000_000 + 90 * 86400000);
+  assert.equal(await devices.authenticate(origin, paired.credential), undefined);
+  assert.deepEqual(devices.list(), []);
+});
+
+test('passphrase changes persist without exposing the digest', async (t) => {
+  const dir = temp(t);
+  const access = createAccess({ dataPath: dir, log() {} }, {}, '', '');
+  try {
+    const state = await access.request('access-key', { key: 'private-passphrase' });
+    assert.equal(state.protected, true);
+    assert.doesNotMatch(JSON.stringify(state), /passphrase|salt|digest/);
+    assert.equal((await access.request('access-clear-key')).protected, false);
+  } finally {
+    await access.close();
+  }
+  const reopened = createAccess({ dataPath: dir, log() {} }, {}, '', '');
+  assert.equal(reopened.status().protected, false);
+  await reopened.close();
 });

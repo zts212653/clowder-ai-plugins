@@ -56,7 +56,7 @@ function certificates(dir) {
   );
 }
 
-// Reads are free. The only write is deleting a tunnel's own DNS record on request. Never return a certificate or token to the UI.
+// The panel sees zone names only. DNS creation uses cloudflared after explicit confirmation.
 export async function zones(dir) {
   if (!(await onPath('cloudflared'))) return { status: 'install' };
   const found = new Map();
@@ -64,9 +64,8 @@ export async function zones(dir) {
   for (const cert of certificates(dir)) {
     const account = certificate(cert);
     if (!account || found.has(account.zoneID)) continue;
-    const get = (path, method = 'GET') =>
+    const get = (path) =>
       fetch('https://api.cloudflare.com/client/v4/zones/' + account.zoneID + path, {
-        method,
         headers: { authorization: 'Bearer ' + account.apiToken },
         redirect: 'error',
         signal: AbortSignal.timeout(10_000),
@@ -106,7 +105,7 @@ function tunnelOf(record) {
 
 /**
  * Hostnames in the authorized zones that route to a Cloudflare tunnel. Only a subdomain whose tunnel credentials are on
- * this computer can be connected; any of them can be removed.
+ * this computer can be connected.
  */
 export async function tunnels(dir, list) {
   const all = await Promise.all(
@@ -138,31 +137,11 @@ async function ready(dir) {
 }
 const zoneFor = (list, domain) => list.find((z) => domain === z.name || domain.endsWith('.' + z.name));
 
-/**
- * Delete the DNS record routing a hostname to a tunnel. Reports whether a hostname in any authorized domain still
- * uses that tunnel, in which case the tunnel itself must stay.
- */
-export async function unroute(dir, domain) {
-  const list = await ready(dir);
-  const zone = zoneFor(list, domain);
-  if (!zone) throw new HttpError(409, domain + ' 不在已授权的域名下');
-  const record = (await records(zone, 'type=CNAME&per_page=500')).find((r) => r.name.toLowerCase() === domain);
-  const id = record && tunnelOf(record);
-  if (!record || !id) throw new HttpError(404, domain + ' 没有指向隧道的记录');
-  // Read every domain before writing, so a failed read cannot leave the tunnel deleted under another hostname.
-  const others = (await Promise.all(list.map((z) => records(z, 'type=CNAME&per_page=500'))))
-    .flat()
-    .filter((r) => r.id !== record.id && tunnelOf(r) === id);
-  const res = await zone.get('/dns_records/' + encodeURIComponent(record.id), 'DELETE');
-  if (!res.ok) throw new HttpError(502, '删除 ' + domain + ' 的 DNS 记录失败，请检查授权后重试');
-  return { id, cert: zone.cert, shared: others.length > 0 };
-}
-
 /** What it takes to serve a hostname: an existing tunnel, a DNS route to add, or a new tunnel. Never replaces DNS. */
 export async function plan(dir, domain, savedId) {
   const zone = zoneFor(await ready(dir), domain);
   if (!zone) throw new HttpError(409, domain + ' 不在已授权的域名下，请先授权它所在的域名');
-  if (zone.name === domain) throw new HttpError(400, '请使用子域名，例如 hostlet.' + domain + '，不要占用根域名');
+  if (zone.name === domain) throw new HttpError(400, '请使用子域名，例如 cats.' + domain + '，不要占用根域名');
   const record = (await records(zone, 'name=' + encodeURIComponent(domain))).find(
     (r) => r.name.toLowerCase() === domain && ['A', 'AAAA', 'CNAME'].includes(r.type),
   );

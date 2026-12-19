@@ -96,7 +96,8 @@ export async function probe(args, cwd, signal) {
 const PRIVATE_IPV4 = /^(0|10|127)\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\.|^169\.254\./;
 
 /** The address the SSH configuration resolves to, as the IPv4 address an sslip.io name can encode. */
-export async function publicAddress(args, cwd) {
+export async function publicAddress(args, cwd, signal) {
+  signal?.throwIfAborted();
   let host = '';
   const child = startChild('ssh', ['-G', ...args], {
     cwd,
@@ -106,7 +107,16 @@ export async function publicAddress(args, cwd) {
       if (match) host = match[1];
     },
   });
-  await child.exited;
+  const abort = () => child.kill();
+  signal?.addEventListener('abort', abort, { once: true });
+  const timeout = setTimeout(abort, 15000);
+  try {
+    await child.exited;
+    signal?.throwIfAborted();
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener('abort', abort);
+  }
   if (!host) throw new HttpError(409, '无法从 SSH 配置读出服务器地址');
   const ip = isIP(host) === 4 ? host : (await lookup(host, { family: 4 }).catch(() => undefined))?.address;
   if (!ip || PRIVATE_IPV4.test(ip)) {
@@ -270,8 +280,8 @@ export async function portFree(args, cwd, port, signal) {
     throw new HttpError(409, '无法在服务器上检查端口 ' + port + '，请检查 SSH 连接和远程命令执行权限。');
 }
 
-export async function undeploy(args, cwd) {
-  const result = await run([...args, remote(UNDEPLOY)], cwd, 60_000);
+export async function undeploy(args, cwd, signal) {
+  const result = await run([...args, remote(UNDEPLOY)], cwd, 60_000, signal);
   if (result.code !== 0) throw new HttpError(409, '没能清除服务器上的配置，请检查 SSH 连接后重试');
 }
 
@@ -305,7 +315,6 @@ if command -v nginx >/dev/null 2>&1; then echo "HOSTLET_SECTION nginx"; $SUDO ng
 if command -v caddy >/dev/null 2>&1 && [ -f /etc/caddy/Caddyfile ]; then
   echo "HOSTLET_SECTION caddy"; $SUDO caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile 2>/dev/null; echo
 fi
-if command -v curl >/dev/null 2>&1; then echo "HOSTLET_SECTION caddy"; curl -s --max-time 3 http://127.0.0.1:2019/config/ 2>/dev/null; echo; fi
 echo "HOSTLET_SECTION end"
 `;
 

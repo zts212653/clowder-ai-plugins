@@ -11,6 +11,20 @@ const digest = (input) => createHash('sha256').update(input).digest();
 export function openDevices(home, file, changed, disconnect) {
   let pending;
   let devices = readJson(file, []);
+  if (
+    !Array.isArray(devices) ||
+    !devices.every(
+      (d) =>
+        d &&
+        typeof d.id === 'string' &&
+        typeof d.name === 'string' &&
+        typeof d.origin === 'string' &&
+        Number.isFinite(d.lastSeenAt) &&
+        /^[a-f0-9]{64}$/.test(d.hash),
+    )
+  ) {
+    throw new Error('设备数据格式错误');
+  }
   let dirty = false;
   const alive = (device) => Date.now() - device.lastSeenAt < MAX_AGE * 1000;
   function save(next) {
@@ -34,7 +48,10 @@ export function openDevices(home, file, changed, disconnect) {
   return {
     flush,
     cancel,
-    pendingId: () => pending?.id,
+    pendingId() {
+      if (pending && Date.now() >= pending.expiresAt) cancel();
+      return pending?.id;
+    },
     list: () => devices.filter(alive).map(({ hash, clientId, ...item }) => item),
     start(origin) {
       const code = Array.from(randomBytes(8), (byte) => ALPHABET[byte & 31]).join('');

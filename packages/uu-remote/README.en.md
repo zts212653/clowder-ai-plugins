@@ -5,7 +5,7 @@
 Version 0.2.0 retains the `official.uu-remote` ID, UU keyboard and notification settings. Open **带猫出门** in the sidebar. Choose one browser channel or NetEase UU. WeChat reminders can be configured independently.
 
 * **LAN** selects one private IPv4 interface. HTTP sends credentials and chats in cleartext. Use a trusted private network only. Stop before changing networks. Never forward the LAN port to the internet.
-* **Cloudflare** requires cloudflared on PATH. Run `cloudflared tunnel login` locally and refresh. Reuse a locally authorized tunnel or confirm creation of a new subdomain and DNS record.
+* **Cloudflare** requires cloudflared on PATH. Use the Cloudflare login button to authorize a zone in the browser, or run `cloudflared tunnel login` locally and refresh. Reuse a locally authorized tunnel or confirm creation of a new subdomain and DNS record.
 * **HTTPS server** uses SSH with an already verified host key and noninteractive authentication. Enter `ssh my-server` or `ssh -p 2222 user@example.com`. Forward the original Host header to a server loopback port from your existing proxy, then save and start SSH forwarding. On a blank Linux machine you can explicitly authorize Caddy installation with admin privileges, ports 80/443 and an sslip.io certificate.
 * **UU** uses the existing native portrait desktop and requires no browser gateway.
 
@@ -13,7 +13,7 @@ Version 0.2.0 retains the `official.uu-remote` ID, UU keyboard and notification 
 
 Start a channel, select **配对设备** and scan the address. For HTTPS you can add the page to the Home Screen before entering the code. The QR contains only a URL. Enter the eight-character single-use code within five minutes and the optional passphrase. Five mistakes, cancellation or switching origins invalidates the code. Return to the root address after pairing.
 
-Only pair your own devices. They can read chats, send messages, answer questions, approve requests and stop tasks. Channel, desktop and WeChat management remain local. Devices are origin-bound and expire after 90 inactive days. Revoke individual devices explicitly. Changing the passphrase affects new pairings only.
+Only pair your own devices. They can read chats, send messages, answer questions, approve requests and stop tasks. Channel, desktop and WeChat management remain local. Devices are origin-bound and expire after 90 inactive days. Revoke individual devices from the computer or tap 解除配对 on the phone. Changing the passphrase affects new pairings only.
 
 The gateway defaults to port 48126 and stores settings and credential digests in the plugin data directory under `remote-access/`. Disabling the plugin disconnects clients. Re-enabling attempts to restore a previously active channel. Stop access explicitly to prevent restoration. Stopping preserves DNS, server resources and device records. Keep the core and local inspection ports private.
 

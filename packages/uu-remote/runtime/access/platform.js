@@ -66,6 +66,10 @@ export function startChild(tool, args, options) {
   ]) {
     if (process.env[key]) env[key] = process.env[key];
   }
+  if (tool === 'cloudflared' && options.home) {
+    env.HOME = options.home;
+    env.USERPROFILE = options.home;
+  }
   const proc = spawn(file, args, {
     env,
     cwd: options.cwd,

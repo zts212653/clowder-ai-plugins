@@ -1,3 +1,4 @@
+import { cloudLogin } from './cloud-login.js';
 import { FORBIDDEN_PORTS } from '../service.js';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +11,7 @@ import { workspaceEntry } from './workspace.js';
 export function createAccess(host, service, css, js) {
   const dir = join(host.dataPath, 'remote-access');
   const home = { dir, log: host.log };
+  const login = cloudLogin(dir);
   const key = accessKey(home, join(dir, 'access-key.json'));
   const gateway = createGateway(home, fileURLToPath(new URL('.', import.meta.url)), workspaceEntry(service, css, js), {
     key,
@@ -31,6 +33,7 @@ export function createAccess(host, service, css, js) {
     ...driver.memberStatus(),
     origin: gateway.origin(),
     protected: key.enabled(),
+    login: login.status(),
     devices: devices.list(),
     pending: devices.pendingId(),
   });
@@ -43,6 +46,13 @@ export function createAccess(host, service, css, js) {
         return status();
       case 'access-lan':
         return driver.lan();
+      case 'access-login':
+        if (input.confirmed !== true) throw new HttpError(400, '请确认 Cloudflare 登录');
+        login.start();
+        break;
+      case 'access-login-cancel':
+        await login.cancel();
+        break;
       case 'access-cloud':
         return driver.overview();
       case 'access-configure':
@@ -108,6 +118,7 @@ export function createAccess(host, service, css, js) {
     return status();
   }
   return {
+    status,
     async request(op, input) {
       try {
         return await request(op, input);
@@ -128,7 +139,7 @@ export function createAccess(host, service, css, js) {
       closed = true;
       clearInterval(flush);
       try {
-        await driver.stop(true);
+        await Promise.all([driver.stop(true), login.cancel()]);
       } finally {
         await gateway.close();
       }

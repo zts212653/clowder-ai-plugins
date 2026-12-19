@@ -135,6 +135,17 @@ export function createGateway(home, dir, entry, options) {
       }
       return json(res, 401, { error: '请先配对设备', redirect: '/' });
     }
+    // A phone may forget itself, never any other device. Origin was checked above.
+    if (raw.method === 'POST' && path === '/api/unpair') {
+      if (raw.headers['x-clowder-unpair'] !== 'self') return json(res, 403, { error: '请从工作台退出' });
+      devices.revoke(id);
+      res.setHeader(
+        'set-cookie',
+        'clowder_remote=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0' +
+          (address.startsWith('https:') ? '; Secure' : ''),
+      );
+      return json(res, 200, { ok: true });
+    }
     if (header === undefined) renewCookie(res, credential, address.startsWith('https:'));
     // Transport credentials never become input to a downstream plugin.
     delete raw.headers['x-clowder-access-key'];
@@ -174,7 +185,7 @@ export function createGateway(home, dir, entry, options) {
     origin: () => origin,
     /** Listen on loopback for a tunnel, or on one LAN address the phone reaches directly. */
     async listen(port, beforeSwitch, bind = '127.0.0.1') {
-      const next = createServer((raw, res) => {
+      const next = createServer({ requestTimeout: 30000, headersTimeout: 15000 }, (raw, res) => {
         if (server !== next) return json(res, 503, { error: '入口已变更' });
         void handle(raw, res).catch((error) => {
           if (res.headersSent) return res.destroy();

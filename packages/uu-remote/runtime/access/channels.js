@@ -5,13 +5,7 @@ import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { HttpError, onPath, readJson, startChild, writeDocuments } from './platform.js';
 import { credentials, hostname, plan, tunnels, uuid, zones } from './cloudflare-zone.js';
-import * as server from './server.js';
-
-// A server prepared by deploy(): the user's SSH command, the HTTPS name Caddy serves and its loopback port there.
-// managed: the plugin deployed Caddy there and removes its site on undeploy. Otherwise the server's own proxy forwards
-// the hostname to remotePort, and the plugin only keeps the SSH forward.
-
-// A channel without its own process (the LAN) still needs something to stop.
+import * as ssh from './server.js';
 
 /** IPv4 addresses of this computer that another device on the same network can reach. */
 export function lanAddresses() {
@@ -19,21 +13,32 @@ export function lanAddresses() {
     (list ?? [])
       // Link-local addresses and the 198.18.0.0/15 range that proxy TUN adapters use are not reachable from a phone.
       .filter(
-        (a) =>
-          a.family === 'IPv4' &&
-          !a.internal &&
-          /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address) &&
-          !/^(169\.254|198\.1[89])\./.test(a.address),
+        (a) => a.family === 'IPv4' && !a.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address),
       )
       .map((a) => ({ name, address: a.address })),
   );
 }
 
-export function channels(home, dir, gateway, changed) {
+export function channels(home, dir, gateway, changed, providers = {}) {
+  const server = providers.ssh ?? ssh;
+  const interfaces = providers.lan ?? lanAddresses;
+  const launchChild = providers.launch ?? startChild;
+  const providerPlan = providers.plan ?? plan;
+  const available = providers.onPath ?? onPath;
+  const lifetime = new AbortController();
+  let inspecting = false;
   const stateFile = join(dir, 'channel.json');
   const config = join(dir, 'ingress.yml');
   const empty = join(dir, 'empty.yml');
   const state = readJson(stateFile, { enabled: false });
+  if (
+    !state ||
+    typeof state.enabled !== 'boolean' ||
+    (state.port !== undefined && (!Number.isInteger(state.port) || state.port < 1024 || state.port > 65535)) ||
+    (state.channel && !['named', 'lan', 'server'].includes(state.channel.kind))
+  ) {
+    throw new Error('通道数据格式错误');
+  }
   const port = () => state.port ?? 48126;
   const persist = () => writeDocuments(home, [{ path: stateFile, value: state, mode: 0o600 }]);
   const args = (file) => ['tunnel', '--config', file, '--no-autoupdate'];
@@ -61,7 +66,7 @@ export function channels(home, dir, gateway, changed) {
   async function command(action, cert, argv) {
     assertActive();
     let output = '';
-    const child = (task = startChild('cloudflared', [...args(empty), '--origincert', cert, ...argv], {
+    const child = (task = launchChild('cloudflared', [...args(empty), '--origincert', cert, ...argv], {
       cwd: dir,
       env: { TUNNEL_FORCE_PROVISIONING_DNS: undefined, TUNNEL_CRED_FILE: undefined },
       onLine(line) {
@@ -88,7 +93,7 @@ export function channels(home, dir, gateway, changed) {
 
   async function select(input) {
     if (input.kind === 'lan') {
-      if (!lanAddresses().some((a) => a.address === input.address))
+      if (!interfaces().some((a) => a.address === input.address))
         throw new HttpError(409, '这台电脑上没有这个局域网地址，请刷新后重选');
       return { kind: 'lan', address: input.address };
     }
@@ -96,10 +101,10 @@ export function channels(home, dir, gateway, changed) {
       if (!state.server) throw new HttpError(409, '请先部署公网服务器');
       return state.server;
     }
-    if (!(await onPath('cloudflared'))) throw new HttpError(409, '未找到 cloudflared，请先安装并加入 PATH');
+    if (!(await available('cloudflared'))) throw new HttpError(409, '未找到 cloudflared，请先安装并加入 PATH');
     const domain = hostname(input.hostname);
     const saved = state.channel?.kind === 'named' ? state.channel : undefined;
-    const result = await plan(dir, domain, saved?.hostname === domain ? saved.id : undefined);
+    const result = await providerPlan(dir, domain, saved?.hostname === domain ? saved.id : undefined);
     assertActive();
     let id = result.id;
     if (!id) {
@@ -168,7 +173,7 @@ export function channels(home, dir, gateway, changed) {
         },
       },
     ]);
-    const child = (running = startChild('cloudflared', [...args(config), 'run', channel.id], {
+    const child = (running = launchChild('cloudflared', [...args(config), 'run', channel.id], {
       cwd: dir,
       onLine: () => {},
       onStderrLine: () => true,
@@ -183,12 +188,22 @@ export function channels(home, dir, gateway, changed) {
     assertActive();
     busy = true;
     clearError();
+    const saved = { channel: state.channel, enabled: state.enabled };
     try {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       writeDocuments(home, [{ path: empty, value: {}, mode: 0o600 }]);
       // Restore from the saved channel, and its local credentials, even when a provider API is unavailable.
       const channel = input ? await select(input) : state.channel;
       if (!input && channel?.kind === 'lan') await select(channel);
+      if (channel?.kind === 'server') {
+        if (
+          !Number.isInteger(channel.remotePort) ||
+          channel.remotePort < 1024 ||
+          channel.remotePort > 65535 ||
+          server.publicHost(channel.hostname, hostname) !== channel.hostname
+        )
+          throw new HttpError(409, '请重新配置服务器');
+      }
       if (!channel) throw new HttpError(409, '没有可恢复的通道');
       assertActive();
       const target = await gateway.listen(port(), assertActive, bind(channel));
@@ -200,7 +215,8 @@ export function channels(home, dir, gateway, changed) {
     } catch (cause) {
       const failed = running;
       running = undefined;
-      state.enabled = false;
+      // Never let a failed switch resurrect a previous enabled flag on a different target.
+      if (state.channel?.kind !== 'named' || !state.channel.needsDns) Object.assign(state, saved);
       gateway.unlisten();
       await failed?.stop();
       setError(cause instanceof Error ? cause.message : '启动通道失败', diagnosticOf(cause, '启动通道失败'));
@@ -266,7 +282,7 @@ export function channels(home, dir, gateway, changed) {
   async function prepare(line, args, signal) {
     try {
       await server.probe(args, dir, signal);
-      const ip = await server.publicAddress(args, dir);
+      const ip = await server.publicAddress(args, dir, signal);
       const previous = state.server?.command === line.trim() ? state.server : undefined;
       const next = {
         kind: 'server',
@@ -305,7 +321,7 @@ export function channels(home, dir, gateway, changed) {
   async function suggest(args, signal) {
     const [found, ip] = await Promise.all([
       server.inspect(args, dir, signal),
-      server.publicAddress(args, dir).catch(() => ''),
+      server.publicAddress(args, dir, signal).catch(() => ''),
     ]);
     const address = (site) => {
       const host = site.host || ip;
@@ -326,15 +342,24 @@ export function channels(home, dir, gateway, changed) {
   async function inspect(command) {
     const args = server.sshCommand(command);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    await server.probe(args, dir);
-    const { sites, ip, spare } = await suggest(args);
-    const site = sites[0];
-    return {
-      hostname: site?.hostname ?? (ip ? server.publicHost(ip, hostname) : ''),
-      remotePort: site?.remotePort ?? spare,
-      detected: !!site,
-      sites,
-    };
+    assertActive();
+    if (inspecting || busy || deployInProgress()) throw new HttpError(409, '正在检查服务器，请稍候');
+    inspecting = true;
+    try {
+      const signal = lifetime.signal;
+      await server.probe(args, dir, signal);
+      const { sites, ip, spare } = await suggest(args, signal);
+      assertActive();
+      const site = sites[0];
+      return {
+        hostname: site?.hostname ?? (ip ? server.publicHost(ip, hostname) : ''),
+        remotePort: site?.remotePort ?? spare,
+        detected: !!site,
+        sites,
+      };
+    } finally {
+      inspecting = false;
+    }
   }
   // A server whose own reverse proxy already forwards a hostname (or public IP / custom HTTPS port) to a loopback port:
   // check login and that port, then remember it. Nothing on the server is changed. A blank address or port is filled
@@ -392,7 +417,7 @@ export function channels(home, dir, gateway, changed) {
     busy = true;
     try {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
-      if (saved.managed !== false) await server.undeploy(server.sshCommand(saved.command), dir);
+      if (saved.managed !== false) await server.undeploy(server.sshCommand(saved.command), dir, lifetime.signal);
       assertActive();
       state.server = undefined;
       if (state.channel?.kind === 'server') {
@@ -408,12 +433,19 @@ export function channels(home, dir, gateway, changed) {
   }
 
   async function stop(unload = false) {
+    let persistenceFailure;
     if (!unload) {
       if (busy) throw new HttpError(409, '正在更改通道，请稍后再试');
       state.enabled = false;
-      persist();
+      try {
+        persist();
+      } catch (error) {
+        state.enabled = true;
+        persistenceFailure = error;
+      }
     } else {
       disposed = true;
+      lifetime.abort();
       deployAbort?.abort();
     }
     busy = true;
@@ -428,6 +460,8 @@ export function channels(home, dir, gateway, changed) {
       clearError();
       if (!unload) changed();
     }
+    if (persistenceFailure)
+      throw new HttpError(500, '当前连接已断开，但未保存停用状态。请检查数据目录后再次停止，避免重启时恢复。');
   }
   return {
     start,
@@ -438,7 +472,7 @@ export function channels(home, dir, gateway, changed) {
     attach,
     inspect,
     undeploy,
-    lan: () => lanAddresses(),
+    lan: interfaces,
     restore: () => (state.enabled && !home.checkOnly ? start() : Promise.resolve()),
     status: () => ({
       channel: state.channel,
@@ -456,6 +490,7 @@ export function channels(home, dir, gateway, changed) {
     }),
     // Bounded diagnostic view for Hostlet members: never exposes SSH commands, tunnel IDs or raw process stderr.
     memberStatus: () => ({
+      restoreEnabled: state.enabled,
       channel: state.channel
         ? {
             kind: state.channel.kind,

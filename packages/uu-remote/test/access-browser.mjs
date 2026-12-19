@@ -130,6 +130,7 @@ try {
   await phone.goto(origin);
   await phone.waitForURL('**/pair');
   await phone.fill('#code', code);
+  await phone.fill('#device', '测试手机');
   await shot(phone, 'pair-phone');
   await phone.locator('button[type=submit]').click();
   await phone.getByText('手机验证', { exact: true }).waitFor();
@@ -141,9 +142,39 @@ try {
   await phone.locator('.top-sheet button.primary').click();
   await desktop.locator('[data-do=revoke-0]').waitFor();
   assert.ok(calls.some((c) => c.op === 'send' && c.payload.content === '测试输入'));
+  await desktop.getByText('测试手机', { exact: true }).waitFor();
   await click('revoke-0');
   await phone.getByText('刷新', { exact: true }).click();
   await phone.waitForURL('**/pair');
+  await click('pair');
+  await phone.fill('#code', await desktop.locator('.ca-pair code').innerText());
+  await phone.locator('button[type=submit]').click();
+  await phone.getByText('手机验证', { exact: true }).waitFor();
+  await phone.emulateMedia({ colorScheme: 'dark' });
+  await phone.setViewportSize({ width: 320, height: 660 });
+  assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const contrast = await phone
+    .locator('.quick-chip')
+    .first()
+    .evaluate((el) => {
+      const style = getComputedStyle(el);
+      const luma = (color) =>
+        color
+          .match(/\d+/g)
+          .slice(0, 3)
+          .map(Number)
+          .map((c) => c / 255)
+          .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+          .reduce((v, c, i) => v + c * [0.2126, 0.7152, 0.0722][i], 0);
+      const [a, b] = [luma(style.color), luma(style.backgroundColor)].sort((a, b) => a - b);
+      return (b + 0.05) / (a + 0.05);
+    });
+  assert.ok(contrast >= 4.5, 'Unreadable dark-mode quick action');
+  await shot(phone, 'workbench-dark');
+  phone.once('dialog', (dlg) => dlg.accept());
+  await phone.getByText('解除配对', { exact: true }).click();
+  await phone.waitForURL('**/pair');
+  assert.equal(gateway.devices.list().length, 0);
   await click('stop');
   await click('uu');
   await desktop.locator('.uu-setup-overlay').waitFor();

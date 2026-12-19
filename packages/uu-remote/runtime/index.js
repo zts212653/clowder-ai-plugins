@@ -27,6 +27,13 @@ export function createUuRemotePlugin(options = {}) {
   return {
     create() {
       let activeServer = null;
+      let activeAccess = null;
+      function accessSummary() {
+        const summary = activeAccess?.status();
+        if (!summary) return '浏览器接入不可用，请检查插件数据目录。';
+        if (summary.active) return '浏览器接入已启动，已配对设备 ' + summary.devices.length + ' 台。';
+        return summary.error ? '浏览器接入暂停：' + summary.error : '浏览器接入未开启。';
+      }
       let activeService = null;
       let pushMonitor = null;
       let sessionSettler = null;
@@ -74,7 +81,7 @@ export function createUuRemotePlugin(options = {}) {
           ok: true,
           message:
             current?.state === 'running'
-              ? `运行正常：竖屏巡检页正在监听 ${url}（仅本机 127.0.0.1 回环，适配网易 UU 远程串流）。`
+              ? `本机巡检页运行中：${url}。${accessSummary()} 打开「带猫出门」管理接入方式。`
               : `配置有效：启用插件后将在 http://127.0.0.1:${cfg.port}/remote 启动竖屏工作台。`,
         };
       };
@@ -86,7 +93,7 @@ export function createUuRemotePlugin(options = {}) {
           return {
             render: 'text',
             data: {
-              text: `运行中：${current.url}\n手机打开「网易 UU 远程」连上本机后，点「旋转屏幕」进入竖屏，并开启「触控模式」即可使用。`,
+              text: `运行中：${current.url}\n${accessSummary()}\n打开「带猫出门」选择浏览器接入、网易 UU 或微信提醒。`,
             },
           };
         }
@@ -253,10 +260,11 @@ export function createUuRemotePlugin(options = {}) {
           try {
             await bootListener();
             try {
-              access = createAccess(host,service,cssText,jsText);
+              access = createAccess(host, service, cssText, jsText);
               await access.restore();
+              activeAccess = access;
             } catch {
-              host.log('warn','远程接入数据不可用，保留本机 UU 功能');
+              host.log('warn', '远程接入数据不可用，保留本机 UU 功能');
             }
             pushMonitor = new PushMonitor({
               host,
@@ -277,6 +285,7 @@ export function createUuRemotePlugin(options = {}) {
               sessionSettler.start();
             }
           } catch (error) {
+            if (activeAccess === access) activeAccess = null;
             await Promise.allSettled([access?.close(), server.stop()]);
             pushMonitor?.stop();
             sessionSettler?.stop();
@@ -296,7 +305,7 @@ export function createUuRemotePlugin(options = {}) {
               'uu-remote.test-push': () => testPushAction(host),
               'uu-remote.panel': async (input, _native, context) => {
                 if (context?.kind !== 'owner-http-request' || context.pluginInstanceId !== host.pluginInstanceId) {
-                  throw new Error('请从 Clowder 左侧栏「UU 远程竖屏」入口访问');
+                  throw new Error('请从 Clowder 左侧栏「带猫出门」入口访问');
                 }
                 await context.assertCurrent();
                 const req = asRecord(asRecord(input).request);
@@ -322,7 +331,7 @@ export function createUuRemotePlugin(options = {}) {
                     if (typeof body.op === 'string' && body.op.startsWith('access-')) {
                       if (!access) throw new Error('接入数据不可用，请检查插件数据目录');
                       const result = await access.request(body.op, asRecord(body.payload));
-                      return jsonResponse(200, { ok:true, result:result ?? null });
+                      return jsonResponse(200, { ok: true, result: result ?? null });
                     }
                     if (typeof body.op === 'string' && body.op.startsWith('onboarding-')) {
                       const result = await onboardingRpc(body.op, asRecord(body.payload));
@@ -356,7 +365,8 @@ export function createUuRemotePlugin(options = {}) {
               sessionSettler?.stop();
               sessionSettler = null;
               try {
-                await Promise.all([server.stop(),access?.close()]);
+                if (activeAccess === access) activeAccess = null;
+                await Promise.all([server.stop(), access?.close()]);
               } finally {
                 touchKeyboard.close?.();
                 service?.dispose?.();
