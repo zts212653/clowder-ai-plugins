@@ -226,6 +226,24 @@ export class UpstreamClient {
   }
 
   /**
+   * Owner-authenticated raw HTTP forward for allowlisted host endpoints (To-do, Approval Hub,
+   * shell-copy ETag, producer reads/decisions). Preserves exact status, headers, and UTF-8 bytes
+   * without throwing on non-2xx or dropping unknown fields.
+   */
+  forward(
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+    path: string,
+    init: { body?: unknown; headers?: Record<string, string>; maxBytes?: number } = {},
+  ): Promise<RawResponse> {
+    const payload = jsonPayload(init.body);
+    return this.#authed(method, path, {
+      headers: init.headers,
+      ...(payload ? { payload } : {}),
+      ...(init.maxBytes !== undefined ? { maxBytes: init.maxBytes } : {}),
+    });
+  }
+
+  /**
    * GET with the owner session, the answer as it came (bytes and headers), for a file the gateway passes on.
    * `wantBody` decides from the status and headers whether the body is read at all; a body over `maxBytes`
    * rejects with UpstreamTooLarge.

@@ -147,6 +147,14 @@ export interface FakeState {
   proposalReadStatus?: (proposalId: string) => number | undefined;
   /** Optional hook awaited before sending a proposal GET response (lets tests delay an earlier pending read). */
   onProposalRead?: (proposalId: string) => Promise<void> | void;
+  /** To-do Batch 1 mock handler for allowlisted attention / hub / shell-copy / producer endpoints. */
+  todoRoute?: (req: {
+    method: string;
+    path: string;
+    query: URLSearchParams;
+    headers: IncomingMessage['headers'];
+    body: any;
+  }) => { status: number; body?: unknown; headers?: Record<string, string> } | undefined;
 }
 
 export interface FakeUpstream {
@@ -203,6 +211,8 @@ export interface FakeUpstream {
   readonly reviewPrepares: any[];
   /** PR2: `POST /api/tasks/:id/entrusted-work/human-terminal` calls. */
   readonly humanTerminals: any[];
+  /** To-do Batch 1: recorded allowlisted passthrough calls. */
+  readonly todoCalls: Array<{ method: string; path: string; search: string; csrf?: string; origin?: string; ifNoneMatch?: string; body?: any }>;
   /** Socket connections made so far (the first, then one per reconnect). */
   connections(): number;
   /** Stop pinging the sockets connected now, keeping them open: a host that is gone without closing. */
@@ -345,6 +355,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
   const workCommands: any[] = [];
   const reviewPrepares: any[] = [];
   const humanTerminals: any[] = [];
+  const todoCalls: Array<{ method: string; path: string; search: string; csrf?: string; origin?: string; ifNoneMatch?: string; body?: any }> = [];
   const dismissed = new Set<string>();
   const verdicts: any[] = [];
   /** His corrections, as the host keeps them: id → needsOwner. */
@@ -810,7 +821,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     }
     if (path === '/api/cats') return json(res, 200, { cats: state.cats });
     if (path === '/api/config/cat-order') return json(res, 200, { catOrder: state.catOrder ?? [] });
-    if (path.startsWith('/api/concierge/') && req.method !== 'GET') {
+    if (path.startsWith('/api/concierge/') && req.method !== 'GET' && path !== '/api/concierge/work/mentions/restore') {
       conciergeWrites.push(`${req.method} ${path}`);
       return json(res, 200, { threadId: 'thread_demo_created_by_mistake' });
     }
@@ -1020,6 +1031,40 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       if (!snapshot) return json(res, 404, { error: 'Proposal not found' });
       return json(res, 200, { proposal: snapshot });
     }
+    if (state.todoRoute) {
+      const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await read(req);
+      const answered = state.todoRoute({
+        method: req.method ?? 'GET',
+        path,
+        query: url.searchParams,
+        headers: req.headers,
+        body,
+      });
+      if (answered) {
+        todoCalls.push({
+          method: req.method ?? 'GET',
+          path,
+          search: url.search,
+          csrf: typeof req.headers['x-csrf-token'] === 'string' ? req.headers['x-csrf-token'] : undefined,
+          origin: typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
+          ifNoneMatch: typeof req.headers['if-none-match'] === 'string' ? req.headers['if-none-match'] : undefined,
+          ...(body !== undefined ? { body } : {}),
+        });
+        if (answered.status === 204 || answered.status === 304) {
+          res.writeHead(answered.status, answered.headers ?? {});
+          res.end();
+          return;
+        }
+        const payload = Buffer.from(JSON.stringify(answered.body ?? {}), 'utf8');
+        res.writeHead(answered.status, {
+          'content-type': 'application/json; charset=utf-8',
+          'content-length': String(payload.length),
+          ...(answered.headers ?? {}),
+        });
+        res.end(payload);
+        return;
+      }
+    }
     json(res, 404, { error: 'not found' });
   });
 
@@ -1070,6 +1115,7 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
     workCommands,
     reviewPrepares,
     humanTerminals,
+    todoCalls,
     connections: () => connections,
     async silenceHeartbeats() {
       // engine.io 6.6: the next ping is armed when the pong comes back; wait for none in flight, then disarm it.

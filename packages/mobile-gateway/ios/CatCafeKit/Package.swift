@@ -11,7 +11,14 @@ let package = Package(
         .library(name: "CatCafeKit", targets: ["CatCafeKit"]),
     ],
     targets: [
-        .target(name: "CatCafeKit"),
-        .testTarget(name: "CatCafeKitTests", dependencies: ["CatCafeKit"]),
+        .target(
+            name: "CatCafeKit",
+            resources: [.process("Resources")]
+        ),
+        .testTarget(
+            name: "CatCafeKitTests",
+            dependencies: ["CatCafeKit"],
+            resources: [.copy("Fixtures")]
+        ),
     ]
 )

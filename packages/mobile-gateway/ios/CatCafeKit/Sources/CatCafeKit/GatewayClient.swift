@@ -38,8 +38,8 @@ public final class GatewayClient: @unchecked Sendable {
     private let session: URLSession
     private let streamSession: URLSession
     private let preferredBase = OSAllocatedUnfairLock<URL?>(initialState: nil)
-    private let decoder = JSONDecoder()
-    private let encoder = SendLimits.makeWireEncoder()
+    let decoder = JSONDecoder()
+    let encoder = SendLimits.makeWireEncoder()
 
     public enum StreamItem: Hashable, Sendable {
         /// The gateway answered `200`; the stream is live.
@@ -283,17 +283,24 @@ public final class GatewayClient: @unchecked Sendable {
     /// `images`: 1 to 4 pictures sent with the text (the text may then be empty); a retry sends them again.
     /// `files`: generic files sent alongside text/images (combined images + files at most 5).
     /// `quote`: optional quoted message excerpt sent as a host `contextAttachments` quote.
+    /// `replyTo`: optional source message id this send replies to (e.g. To-do `@you` inline reply).
+    /// `mentions`: optional explicit target cats (mutually exclusive with `expectTo`), forwarded to host `mentions`.
     public func send(_ id: String, clientId: String, text: String, images: [OutgoingImage]? = nil,
                      files: [OutgoingFile]? = nil, quote: OutgoingQuote? = nil,
-                     draftRevision: Int? = nil, expectTo: [String]? = nil, retry: Bool = false) async throws -> SendMessageResponse {
+                     draftRevision: Int? = nil, expectTo: [String]? = nil,
+                     replyTo: String? = nil, mentions: [String]? = nil,
+                     retry: Bool = false) async throws -> SendMessageResponse {
         let pictures = images?.isEmpty == false ? images : nil
         let attachments = files?.isEmpty == false ? files : nil
+        let targetMentions = mentions?.isEmpty == false ? mentions : nil
         let body = try encoder.encode(SendMessageRequest(clientId: clientId, text: text, draftRevision: draftRevision, expectTo: expectTo,
+                                                         replyTo: replyTo, mentions: targetMentions,
                                                          retry: retry ? true : nil, images: pictures, files: attachments, quote: quote))
         // If an earlier address timed out or dropped after the request may have reached the gateway,
         // subsequent candidate addresses must treat it as a retry so the host receipt settles it.
         let retryBody: (() throws -> Data)? = retry ? nil : { [encoder] in
             try encoder.encode(SendMessageRequest(clientId: clientId, text: text, draftRevision: draftRevision, expectTo: expectTo,
+                                                  replyTo: replyTo, mentions: targetMentions,
                                                   retry: true, images: pictures, files: attachments, quote: quote))
         }
         // Pictures and files are megabytes over home Wi-Fi; the host also has to store them before it answers. Not 60: that is
@@ -533,7 +540,7 @@ public final class GatewayClient: @unchecked Sendable {
     /// `passing`: non-2xx statuses returned to the caller instead of thrown (it reads their body).
     /// `retryBody`: optional body encoded lazily when falling back to another address after an `unreachable`
     /// failure whose request may already have reached the gateway.
-    private func perform(_ method: String, path: [String], query: [URLQueryItem] = [], body: Data? = nil,
+    func perform(_ method: String, path: [String], query: [URLQueryItem] = [], body: Data? = nil,
                          headers: [String: String] = [:],
                          retryBody: (() throws -> Data)? = nil,
                          authorized: Bool = true, timeout: TimeInterval = 10, passing: Set<Int> = []) async throws -> (Data, HTTPURLResponse) {
@@ -582,11 +589,18 @@ public final class GatewayClient: @unchecked Sendable {
     }
 
     private func httpError(status: Int, body: Data) -> GatewayError {
-        let parsed = try? decoder.decode(ErrorBody.self, from: body)
-        return .http(status: status, code: parsed?.code, message: parsed?.message)
+        if let parsed = try? decoder.decode(ErrorBody.self, from: body) {
+            return .http(status: status, code: parsed.code, message: parsed.message)
+        }
+        if let raw = try? decoder.decode(JSONValue.self, from: body) {
+            let code = raw["code"]?.stringValue
+            let message = raw["message"]?.stringValue ?? raw["error"]?.stringValue
+            return .http(status: status, code: code, message: message)
+        }
+        return .http(status: status, code: nil, message: nil)
     }
 
-    private func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
+    func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
         do {
             return try decoder.decode(type, from: data)
         } catch {

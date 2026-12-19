@@ -24,6 +24,7 @@ import { createAvatarRoute, type AvatarResizer } from './avatars.js';
 import { createHomeRoutes } from './home-routes.js';
 import { serveMedia } from './media.js';
 import { createTasksRoutes } from './tasks-routes.js';
+import { createTodoRoutes } from './todo-routes.js';
 import { createWorksRoutes } from './works-routes.js';
 import {
   buildQuoteContextAttachment,
@@ -70,6 +71,10 @@ interface OwnerSend {
   text: string;
   /** The cats the phone's line showed when the owner sent it; null when it showed none. */
   expectTo: string[] | null;
+  /** Explicit target cats when overriding default thread routing (e.g. To-do plain reply to the asking cat); null when none. */
+  mentions: string[] | null;
+  /** Source message id this send replies to (e.g. To-do `@you` inline reply); null when none. */
+  replyTo: string | null;
   draftRevision: number | null;
   /** Pictures sent with the words (a multipart send); null when none. */
   images: SendImage[] | null;
@@ -267,6 +272,17 @@ export function createRoutes(s: RouteServices) {
     if (draftRevision !== null && !isRevision(draftRevision)) throw new HttpError(400, 'bad_request', 'draftRevision must be a non-negative integer');
     const expectTo = body.expectTo === undefined ? null : catIdList(body.expectTo);
     if (expectTo === undefined) throw new HttpError(400, 'bad_request', `expectTo must be 1 to ${MAX_TARGETS} distinct cat ids`);
+    const mentions = body.mentions === undefined || body.mentions === null ? null : catIdList(body.mentions);
+    if (mentions === undefined) throw new HttpError(400, 'bad_request', `mentions must be 1 to ${MAX_TARGETS} distinct cat ids`);
+    if (expectTo && mentions) throw new HttpError(400, 'bad_request', 'expectTo and mentions cannot be used together');
+    let replyTo: string | null = null;
+    if (body.replyTo !== undefined && body.replyTo !== null) {
+      const parsed = str(body.replyTo, 100)?.trim();
+      if (!parsed || /[\r\n\0]/.test(parsed)) {
+        throw new HttpError(400, 'bad_request', 'replyTo must be a non-empty message id of at most 100 characters');
+      }
+      replyTo = parsed;
+    }
     if (body.retry !== undefined && typeof body.retry !== 'boolean') throw new HttpError(400, 'bad_request', 'retry must be true or left out');
     const retry = body.retry === true;
     // A UUID compared case-insensitively: normalized once here, so the upstream idempotency key, the
@@ -280,7 +296,7 @@ export function createRoutes(s: RouteServices) {
     // of an answered one gets that answer again.
     if (!entry || (retry && entry.answered)) {
       await requireConversation(threadId);
-      const send: OwnerSend = { threadId, clientId, text, expectTo, draftRevision, images, files, quote };
+      const send: OwnerSend = { threadId, clientId, text, expectTo, mentions, replyTo, draftRevision, images, files, quote };
       const result = retry ? finishRetry(send) : firstSend(send);
       const fresh: SentEntry = { threadId, result, answered: false };
       entry = fresh;
@@ -340,10 +356,11 @@ export function createRoutes(s: RouteServices) {
   }
 
   /**
-   * Hands the message to the host, with `expectTo` pinned to those cats (without, the host reads the text's @s
-   * or the conversation's rule); returns the id it answered with. What that 202 means is the caller's to say.
+   * Hands the message to the host, with `expectTo` pinned as confirmed targets or `mentions` forwarded
+   * as explicit target cats (without either, the host reads the text's @s or the conversation's rule),
+   * and optional `replyTo` binding to the source message; returns the id it answered with.
    */
-  async function post({ threadId, clientId, text, expectTo, images, files, quote }: OwnerSend): Promise<string> {
+  async function post({ threadId, clientId, text, expectTo, mentions, replyTo, images, files, quote }: OwnerSend): Promise<string> {
     const contextAttachments = quote
       ? [buildQuoteContextAttachment(threadId, quote, s.store.rawMessageContent(threadId, quote.messageId))]
       : null;
@@ -355,7 +372,7 @@ export function createRoutes(s: RouteServices) {
             'POST',
             '/api/messages',
             await messageForm(
-              { content: text, threadId, idempotencyKey: clientId, confirmedTargetCats: expectTo, contextAttachments },
+              { content: text, threadId, idempotencyKey: clientId, confirmedTargetCats: expectTo, mentions, replyTo, contextAttachments },
               images ?? [],
               files ?? [],
             ),
@@ -365,6 +382,8 @@ export function createRoutes(s: RouteServices) {
             threadId,
             idempotencyKey: clientId,
             ...(expectTo ? { confirmedTargetCats: [...expectTo] } : {}),
+            ...(mentions ? { mentions: [...mentions] } : {}),
+            ...(replyTo ? { replyTo } : {}),
             ...(contextAttachments ? { contextAttachments } : {}),
           });
     } catch (error) {
@@ -657,6 +676,15 @@ export function createRoutes(s: RouteServices) {
   const routingPreview = createRoutingPreviewRoute(s, requireConversation);
   const works = createWorksRoutes(s, { requireNotRevoked });
   const tasks = createTasksRoutes(s, { requireNotRevoked, requireConversation });
+  const todo = createTodoRoutes(s, { requireNotRevoked });
+
+  function decodeSegment(raw: string): string {
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      throw new HttpError(400, 'bad_request', 'Malformed path segment');
+    }
+  }
 
   async function ready(): Promise<void> {
     if (!(await s.sync.whenReady(READY_WAIT_MS))) throw new HttpError(503, 'warming_up', 'The gateway is still reading Cat Café; try again shortly');
@@ -690,12 +718,80 @@ export function createRoutes(s: RouteServices) {
       return sendJson(res, 200, {});
     }
     const avatarMatch = path.match(/^\/v1\/avatars\/([^/]+)$/);
-    if (method === 'GET' && avatarMatch) return avatar(decodeURIComponent(avatarMatch[1]!), res);
+    if (method === 'GET' && avatarMatch) return avatar(decodeSegment(avatarMatch[1]!), res);
     if (method === 'GET' && path === '/v1/media') return serveMedia(s.upstream, url, res);
+    if (path === '/v1/ui/shell-copy') {
+      if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
+      return todo.shellCopy(req, res);
+    }
 
     await ready();
     if (method === 'GET' && path === '/v1/home') return sendJson(res, 200, s.sync.presenter().home());
     if (method === 'GET' && path === '/v1/cats') return sendJson(res, 200, { cats: s.sync.presenter().mentionCats() });
+    if (method === 'GET' && path === '/v1/cats/metadata') return todo.catsMetadata(res);
+    if (method === 'GET' && path === '/v1/config/thread-attention') return todo.threadAttentionConfig(res);
+
+    // Explicit allowlisted To-do / Approval Hub / Batch 1 Producer passthrough routes.
+    if (path === '/v1/todo') {
+      if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
+      return todo.ownerAttention(url, res);
+    }
+    if (path === '/v1/todo/actions') {
+      if (method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
+      return todo.ownerAttentionActions(device, req, res);
+    }
+    if (path === '/v1/todo/history/mentions') {
+      if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
+      return todo.handledMentions(url, res);
+    }
+    if (path === '/v1/todo/history/mentions/restore') {
+      if (method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
+      return todo.restoreHandledMention(device, req, res);
+    }
+    const todoItemMatch = path.match(/^\/v1\/todo\/items\/([^/]+)$/);
+    if (todoItemMatch) {
+      if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
+      return todo.ownerAttentionItem(decodeSegment(todoItemMatch[1]!), url, res);
+    }
+    if (path === '/v1/approval-hub/pending') {
+      if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
+      return todo.approvalHubPending(res);
+    }
+    if (path === '/v1/approval-hub/settled/page') {
+      if (method !== 'GET') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
+      return todo.approvalHubSettledPage(url, res);
+    }
+    if (path === '/v1/proposals/request-revision') {
+      if (method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
+      return todo.requestRoundRevision(device, req, res);
+    }
+    const threadProposalMatch = path.match(/^\/v1\/proposals\/([^/]+)(\/(approve|reject|request-revision))?$/);
+    if (threadProposalMatch) {
+      const proposalId = decodeSegment(threadProposalMatch[1]!);
+      const action = threadProposalMatch[3] as 'approve' | 'reject' | 'request-revision' | undefined;
+      if (method === 'GET' && !action) return todo.getThreadProposal(proposalId, res);
+      if (method === 'POST' && action) return todo.decideThreadProposal(proposalId, action, device, req, res);
+      throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
+    }
+    const scheduleProposalMatch = path.match(/^\/v1\/schedule-proposals\/([^/]+)(\/(approve|reject))?$/);
+    if (scheduleProposalMatch) {
+      const proposalId = decodeSegment(scheduleProposalMatch[1]!);
+      const action = scheduleProposalMatch[3] as 'approve' | 'reject' | undefined;
+      if (method === 'GET' && !action) return todo.getScheduleProposal(proposalId, res);
+      if (method === 'POST' && action) return todo.decideScheduleProposal(proposalId, action, device, req, res);
+      throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
+    }
+    const tasteProposalMatch = path.match(/^\/v1\/taste-proposals\/([^/]+)(\/(decision-preview|approve|reject))?$/);
+    if (tasteProposalMatch) {
+      const proposalId = decodeSegment(tasteProposalMatch[1]!);
+      const sub = tasteProposalMatch[3];
+      if (method === 'GET' && !sub) return todo.getTasteProposal(proposalId, false, res);
+      if (method === 'GET' && sub === 'decision-preview') return todo.getTasteProposal(proposalId, true, res);
+      if (method === 'POST' && (sub === 'approve' || sub === 'reject')) {
+        return todo.decideTasteProposal(proposalId, sub, device, req, res);
+      }
+      throw new HttpError(405, 'method_not_allowed', 'Method not allowed');
+    }
     if (method === 'GET' && path === '/v1/works') return works.listWorks(url, res);
     const workMatch = path.match(/^\/v1\/works\/([^/]+)(\/(content|annotations))?$/);
     if (workMatch) {
@@ -768,6 +864,7 @@ export function createRoutes(s: RouteServices) {
     if (method === 'PUT' && sub === 'home') return home.setHome(threadId, device, req, res);
     if (method === 'PUT' && sub === 'general') return home.setGeneral(threadId, device, req, res);
     if (method === 'PUT' && sub === 'process-view') return setProcessView(threadId, device, req, res);
+    if (method === 'GET' && sub === 'draft') return todo.conversationDraft(threadId, res);
     if (method === 'PUT' && sub === 'draft') return putDraft(threadId, device, req, res);
     if (method === 'POST' && sub === 'routing-preview') return routingPreview.forThread(threadId, req, res);
     if (method === 'GET' && sub === 'children') {

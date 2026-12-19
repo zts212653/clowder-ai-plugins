@@ -1197,6 +1197,10 @@ public struct SendMessageRequest: Codable, Hashable, Sendable {
     public var draftRevision: Int?
     /// The cats the composer showed; the gateway sends to exactly them, or answers 409 `recipients_changed`.
     public var expectTo: [String]?
+    /// Source message id this send replies to (e.g. To-do `@you` inline reply). Left out when none.
+    public var replyTo: String? = nil
+    /// Explicit target cats when overriding ordinary thread routing (mutually exclusive with `expectTo`).
+    public var mentions: [String]? = nil
     /// True when this clientId was sent before and what came of it is not known: the gateway finishes that
     /// send (to the cats it named then) and never answers "not sent" unless that is certain. Left out otherwise.
     public var retry: Bool?

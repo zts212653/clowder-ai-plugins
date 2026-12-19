@@ -357,3 +357,77 @@ test('the phone says what it showed: the owner\'s read position on the host foll
   assert.deepEqual(g.upstream.readAcks.map((a: any) => [a.threadId, a.upToMessageId]), [[ASK, '0000000000000002-000001-0000000b']], 'the host moves it to the message the phone showed');
   assert.ok(g.upstream.readAcks[0].csrf, 'with the session CSRF');
 });
+
+test('To-do inline reply forwards replyTo and mentions to host even when previous thread recipient differs', async (t) => {
+  const g = await bootAsk();
+  t.after(g.close);
+  g.upstream.state.routingPreview = () => ({ status: 200, body: { targetCats: ['opus55'], reason: { kind: 'previous_user_mentions' } } });
+  const clientId = randomUUID();
+  const res = await g.send({ clientId, text: '收到，继续', replyTo: 'm20', mentions: ['codex61-sol'] });
+  assert.equal(res.status, 202);
+  assert.deepEqual(g.upstream.posts.at(-1).body, {
+    content: '收到，继续',
+    threadId: ASK,
+    idempotencyKey: clientId,
+    replyTo: 'm20',
+    mentions: ['codex61-sol'],
+  });
+  assert.equal(g.upstream.previews.length, 0, 'mentions overrides ordinary thread routing without expectTo check');
+});
+
+test('To-do inline reply with explicit @ sends replyTo without mentions and surfaces 409 target_unavailable', async (t) => {
+  const g = await bootAsk();
+  t.after(g.close);
+  g.upstream.state.refuseSend = (body) =>
+    body.content === '@示例休息 在吗'
+      ? { status: 409, body: { code: 'ROUTING_TARGET_UNAVAILABLE', error: 'Target unavailable' } }
+      : undefined;
+  const refused = await g.send({ clientId: randomUUID(), text: '@示例休息 在吗', replyTo: 'm20' });
+  assert.deepEqual([refused.status, refused.body], [409, { code: 'target_unavailable', message: 'Target unavailable' }]);
+
+  const acceptedId = randomUUID();
+  const ok = await g.send({ clientId: acceptedId, text: '@opus55 帮我看下', replyTo: 'm20' });
+  assert.equal(ok.status, 202);
+  assert.deepEqual(g.upstream.posts.at(-1).body, {
+    content: '@opus55 帮我看下',
+    threadId: ASK,
+    idempotencyKey: acceptedId,
+    replyTo: 'm20',
+  });
+});
+
+test('To-do inline reply rejects invalid replyTo/mentions, rejects expectTo+mentions together, and preserves both on retry', async (t) => {
+  const g = await bootAsk();
+  t.after(g.close);
+  for (const bad of [
+    { replyTo: '' },
+    { replyTo: '   ' },
+    { replyTo: 'bad\nid' },
+    { replyTo: 'x'.repeat(101) },
+    { mentions: [] },
+    { mentions: ['codex61-sol', 'codex61-sol'] },
+    { expectTo: ['opus55'], mentions: ['codex61-sol'] },
+  ]) {
+    const res = await g.send({ clientId: randomUUID(), text: '收到', ...bad });
+    assert.deepEqual([res.status, (res.body as { code: string }).code], [400, 'bad_request'], JSON.stringify(bad));
+  }
+
+  g.upstream.state.refuseSend = (body) =>
+    Array.isArray(body.mentions) && body.mentions.includes('cat_demo_resting')
+      ? { status: 409, body: { code: 'ROUTING_TARGET_UNAVAILABLE', error: 'Asking cat unavailable' } }
+      : undefined;
+  const unavailable = await g.send({ clientId: randomUUID(), text: '收到', replyTo: 'm20', mentions: ['cat_demo_resting'] });
+  assert.deepEqual([unavailable.status, unavailable.body], [409, { code: 'target_unavailable', message: 'Asking cat unavailable' }]);
+
+  g.upstream.state.refuseSend = undefined;
+  const retryId = randomUUID();
+  const retry = await g.send({ clientId: retryId, text: '收到', replyTo: 'm20', mentions: ['codex61-sol'], retry: true });
+  assert.equal(retry.status, 202);
+  assert.deepEqual(g.upstream.posts.at(-1).body, {
+    content: '收到',
+    threadId: ASK,
+    idempotencyKey: retryId,
+    replyTo: 'm20',
+    mentions: ['codex61-sol'],
+  });
+});
