@@ -337,6 +337,7 @@ class State:
         self.home_removed = set()
         self.primary_cats = {}
         self.primary_portraits = {}
+        self.home_face_delay_ms = 0
         self.home_activity_mode = "empty"
         self.home_activity_started = now_ms()
         self.home_activity_stopped = set()
@@ -2082,7 +2083,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, {"requests": [r for r in STATE.requests if r["seq"] > since]})
         if parts == ["dev", "outbox"]:
             return self.phone_outbox(query.get("conversationId") or "thread_demo_main")
-        STATE.log_request("GET", url.path, None)
+        request_path = self.path if parts[:3] == ["v1", "home", "portraits"] and parts[-1] == "image" else url.path
+        STATE.log_request("GET", request_path, None)
         if not self.authorized():
             return
         if parts == ["v1", "home"]:
@@ -2110,14 +2112,25 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) == 4 and parts[2] == "portraits":
                 return self.send_json(200, {"candidates": {"items": [{
                     "record": {"name": "Example portrait.png", "indexedVersionRef": home_activity.PORTRAIT},
+                }, {
+                    "record": {"name": "Second example portrait.png", "indexedVersionRef": home_activity.OTHER_PORTRAIT},
                 }]}})
             if len(parts) == 5 and parts[2] == "portraits" and parts[4] == "image":
-                return self.avatar(parts[3])
+                colors = {
+                    home_activity.PORTRAIT: ((255, 220, 160), (190, 105, 48)),
+                    home_activity.OTHER_PORTRAIT: ((184, 221, 250), (62, 104, 175)),
+                }.get(query.get("ref"))
+                if colors is None:
+                    return self.error(404, "avatar_not_found", "Unknown fixture portrait")
+                data = demo_png(64, 64, *colors)
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if parts[2:] == ["sessions", "example-session", "invocations", home_activity.CHILD]:
-                subject = {"invocationId": home_activity.CHILD, "threadId": home_activity.THREAD,
-                           "sessionId": "example-session"}
-                return self.send_json(200, {"invocationId": home_activity.CHILD, "summary": subject,
-                                            "events": [{**subject, "event": {"type": "text", "content": "Example progress"}}]})
+                return self.send_json(200, home_activity.trajectory())
         if parts == ["v1", "conversations", home_activity.THREAD, "trajectory", home_activity.CHILD]:
             return self.send_json(200, {"threadId": home_activity.THREAD, "invocationId": home_activity.CHILD,
                                         "sessionId": "example-session"})
@@ -2192,9 +2205,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {"items": settled, "count": total, "manifest": manifest, "page": {"limit": limit, "nextCursor": "c1" if has_more else None, "hasMore": has_more}})
         if parts == ["v1", "config", "thread-attention"]:
             with STATE.lock:
-                return self.send_json(200, {"groups": copy.deepcopy(STATE.todo_attention_groups),
-                                            "primaryCats": dict(STATE.primary_cats),
-                                            "primaryAvatarRefs": dict(STATE.primary_portraits)})
+                snapshot = {"groups": copy.deepcopy(STATE.todo_attention_groups),
+                            "primaryCats": dict(STATE.primary_cats), "primaryAvatarRefs": dict(STATE.primary_portraits)}
+                delay, STATE.home_face_delay_ms = STATE.home_face_delay_ms, 0
+            if delay:
+                time.sleep(delay / 1000)
+            return self.send_json(200, snapshot)
         if parts == ["v1", "cats", "metadata"]:
             return self.send_json(200, {"cats": copy.deepcopy(STATE.todo_cats_meta)})
         if len(parts) == 3 and parts[:2] == ["v1", "proposals"]:
@@ -2384,6 +2400,19 @@ class Handler(BaseHTTPRequestHandler):
                 STATE.home_activity_stopped.clear()
                 STATE.home_activity_started = now_ms() - 60_000
             return self.send_json(200, {"mode": mode})
+        if parts == ["dev", "home-face"]:
+            cid = home_activity.THREAD
+            portrait = body.get("portrait")
+            with STATE.lock:
+                STATE.primary_cats[cid] = "opus55"
+                if portrait is None:
+                    STATE.primary_portraits.pop(cid, None)
+                else:
+                    STATE.primary_portraits[cid] = portrait
+                STATE.home_face_delay_ms = int(body.get("delayMs", 0))
+            if body.get("notify", True):
+                STATE.emit("thread_attention_changed", {})
+            return self.send_json(200, {"accepted": True})
         if not self.authorized():
             return
         if parts == ["v1", "conversations", home_activity.THREAD, "executions", home_activity.LIVE, "cancel"]:

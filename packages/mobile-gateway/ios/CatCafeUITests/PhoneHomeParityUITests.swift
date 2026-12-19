@@ -24,6 +24,16 @@ final class PhoneHomeParityUITests: XCTestCase {
         let detail = app.buttons["homeActivityDetail-example-live"]
         detail.tap()
         XCTAssertTrue(app.staticTexts["Example progress"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Trigger input"].exists)
+        XCTAssertTrue(app.staticTexts["Check the example."].exists)
+        XCTAssertTrue(app.staticTexts["Original message missing"].exists)
+        let details = element(app, "homeToolDetails-1")
+        scroll(app, to: details)
+        details.tap()
+        let result = app.staticTexts["Example tool output"]
+        scroll(app, to: result)
+        XCTAssertTrue(result.exists)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "example fixture")).firstMatch.exists)
         app.buttons["Collapse"].tap()
         let beforeStop = mock.lastSeq()
         app.buttons["homeActivityStop-example-live"].tap()
@@ -107,6 +117,83 @@ final class PhoneHomeParityUITests: XCTestCase {
                 connect.tap()
             }
         }
+    }
+
+    func testDesktopPortraitChangeRefreshesHomeAndTheOpenPicker() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let link = env["CATCAFE_PAIR_LINK"], let url = URL(string: link), let mock = MockGateway(link: link) else {
+            throw XCTSkip("Start the synthetic gateway and pass TEST_RUNNER_CATCAFE_PAIR_LINK.")
+        }
+        continueAfterFailure = false
+        let first = "asset:sha256:" + String(repeating: "a", count: 64)
+        let second = "asset:sha256:" + String(repeating: "b", count: 64)
+        XCTAssertNotNil(mock.call("POST", "dev/home-activity", body: ["mode": "empty"]))
+        XCTAssertNotNil(mock.call("POST", "dev/home-face", body: ["portrait": first, "notify": false]))
+        let app = XCUIApplication()
+        launch(app, language: "en", pairURL: url, link: link)
+        let action = app.buttons["homeActions-thread_demo_main"]
+        scroll(app, to: action)
+        XCTAssertTrue(action.waitForExistence(timeout: 8))
+        XCTAssertTrue(waitUntil { self.requestedPortrait(first, mock: mock) })
+
+        let beforeChange = mock.lastSeq()
+        XCTAssertNotNil(mock.call("POST", "dev/home-face", body: ["portrait": second]))
+        // The image request here comes from Home, before the portrait picker exists.
+        XCTAssertTrue(waitUntil { self.requestedPortrait(second, mock: mock, since: beforeChange) })
+
+        openOpusPortraits(app, action: action)
+        let firstOption = app.buttons["homePortrait-\(first)"]
+        let secondOption = app.buttons["homePortrait-\(second)"]
+        let follow = app.buttons["homePortraitFollow"]
+        XCTAssertTrue(secondOption.waitForExistence(timeout: 8))
+        XCTAssertTrue(secondOption.isSelected)
+        XCTAssertNotNil(mock.call("POST", "dev/home-face", body: [:]))
+        XCTAssertTrue(waitUntil { follow.isSelected && !secondOption.isSelected })
+
+        XCUIDevice.shared.press(.home)
+        XCTAssertNotNil(mock.call("POST", "dev/home-face", body: ["portrait": first, "notify": false]))
+        app.activate()
+        XCTAssertTrue(waitUntil { firstOption.isSelected && !follow.isSelected })
+
+        let beforeDelayedRead = mock.lastSeq()
+        XCTAssertNotNil(mock.call("POST", "dev/home-face", body: ["portrait": first, "delayMs": 6000]))
+        XCTAssertTrue(waitUntil {
+            mock.requests(since: beforeDelayedRead).contains { $0.path == "/v1/config/thread-attention" }
+        })
+        secondOption.tap()
+        XCTAssertTrue(action.waitForExistence(timeout: 8))
+        openOpusPortraits(app, action: action)
+        XCTAssertTrue(secondOption.waitForExistence(timeout: 8))
+        XCTAssertTrue(waitUntil { secondOption.isSelected && !firstOption.isSelected })
+        let staleSelection = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in firstOption.exists && firstOption.isSelected }, object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [staleSelection], timeout: 6.5), .timedOut)
+        XCTAssertTrue(secondOption.isSelected)
+    }
+
+    private func openOpusPortraits(_ app: XCUIApplication, action: XCUIElement) {
+        action.tap()
+        app.buttons["Cat shown on Home"].tap()
+        app.buttons["More cats & portraits…"].tap()
+        let cat = app.buttons["homePickCat-opus55"]
+        XCTAssertTrue(cat.waitForExistence(timeout: 8))
+        scroll(app, to: cat)
+        cat.tap()
+    }
+
+    private func requestedPortrait(_ ref: String, mock: MockGateway, since: Int = 0) -> Bool {
+        mock.requests(since: since).contains { request in
+            guard let url = URLComponents(string: request.path), url.path == "/v1/home/portraits/opus55/image" else {
+                return false
+            }
+            return url.queryItems?.first(where: { $0.name == "ref" })?.value == ref
+        }
+    }
+
+    private func waitUntil(_ condition: @escaping () -> Bool) -> Bool {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
+        return XCTWaiter.wait(for: [expectation], timeout: 8) == .completed
     }
 
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {

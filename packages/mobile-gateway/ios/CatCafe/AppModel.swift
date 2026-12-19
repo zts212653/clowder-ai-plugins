@@ -59,6 +59,7 @@ final class AppModel {
     private(set) var paired: PairedGateway?
     private(set) var client: GatewayClient?
     private(set) var home: HomeResponse?
+    private(set) var homeFaceRevision = 0
     /// serverTime − local clock at the last home, so "跑了多久" is not off by the phone's clock.
     private(set) var serverSkewMs: EpochMs = 0
     private(set) var homeError: String?
@@ -1211,6 +1212,7 @@ final class AppModel {
     }
 
     private func refreshAfterReconnect() async {
+        homeFaceRevision += 1
         await refreshHome()
         await refreshCats()
         await todo.refresh(client: client, fresh: false)
@@ -1232,6 +1234,8 @@ final class AppModel {
             stores[m.conversationId]?.apply(message: m)
         case .attention(let ev):
             todo.handleAttentionEvent(ev, client: client)
+        case .threadAttentionChanged:
+            homeFaceRevision += 1
         case .reset:
             // The gateway lost track (or started again): read everything again. Homes carry the
             // gateway's run, so the ledger needs no telling which ones came later.

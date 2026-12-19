@@ -23384,6 +23384,138 @@
           }
         ]
       }
+    },
+    "trajectoryCopy.deletedMessage": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "原消息已删除"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Original message deleted"
+      }
+    },
+    "trajectoryCopy.done": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "完成"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Done"
+      }
+    },
+    "trajectoryCopy.error": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "出错"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Error"
+      }
+    },
+    "trajectoryCopy.invisibleMessage": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "原消息不可见"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Original message not visible"
+      }
+    },
+    "trajectoryCopy.missingMessage": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "原消息缺失"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Original message missing"
+      }
+    },
+    "trajectoryCopy.returnMessage": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "回到原消息"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Return to original message"
+      }
+    },
+    "trajectoryCopy.running": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "运行中"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Running"
+      }
+    },
+    "trajectoryCopy.tool": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "工具"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Tool"
+      }
+    },
+    "trajectoryCopy.toolDetails": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "查看输入与结果"
+      },
+      "en": {
+        "op": "literal",
+        "value": "View input and result"
+      }
+    },
+    "trajectoryCopy.triggerInput": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "触发输入"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Trigger input"
+      }
+    },
+    "trajectoryCopy.triggerUnavailable": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "触发消息记录不可用"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Trigger-message records unavailable"
+      }
+    },
+    "trajectoryCopy.unknownResult": {
+      "parameters": [],
+      "zh": {
+        "op": "literal",
+        "value": "结果未知"
+      },
+      "en": {
+        "op": "literal",
+        "value": "Result unknown"
+      }
     }
   }
 }

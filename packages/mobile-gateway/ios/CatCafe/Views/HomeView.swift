@@ -26,6 +26,12 @@ struct HomeView: View {
     /// How far past the top the list must be pulled, then let go, to open the sky.
     private static let pullToSky: CGFloat = 110
 
+    private struct FaceRefreshKey: Equatable {
+        let client: ObjectIdentifier?
+        let active: Bool
+        let revision: Int
+    }
+
     var body: some View {
         ZStack {
             list
@@ -85,11 +91,16 @@ struct HomeView: View {
             case .name(let star):
                 HomeRenameSheet(star: star)
             case .face(let star):
-                HomeFaceSheet(star: star, faces: lineControls.faces) { lineControls.faces = $0 }
+                HomeFaceSheet(star: star, controls: lineControls)
             }
         }
-        .task(id: app.client.map(ObjectIdentifier.init)) {
-            await lineControls.reload(on: app.client, app: app)
+        .task(id: FaceRefreshKey(client: app.client.map(ObjectIdentifier.init), active: scenePhase == .active,
+                                 revision: app.homeFaceRevision)) {
+            guard !Task.isCancelled else { return }
+            let client = app.client
+            lineControls.useClient(client)
+            guard scenePhase == .active, let client else { return }
+            await lineControls.refresh(on: client, app: app)
         }
         .toast(Bindable(app).toast)
     }

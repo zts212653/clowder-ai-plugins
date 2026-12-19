@@ -10,7 +10,7 @@ import test from 'node:test';
 import { createMobileGatewayPlugin } from '../src/index.ts';
 import { DeviceRegistry } from '../src/pairing/devices.ts';
 import { hostSampleAt, hostStar, SNOOZE_MS, startFakeUpstream, type FakeState } from './fake-upstream.ts';
-import { assertSameShape, fixture, memoryStorage } from './helpers.ts';
+import { assertSameShape, fixture, HOME_STAR_OPTIONAL_FIELDS, memoryStorage } from './helpers.ts';
 import { call, events, until } from './https-client.ts';
 
 const MIN = 60_000;
@@ -559,7 +559,11 @@ test('the host\'s own contract sample comes through whole, in the protocol shape
   assert.equal(header.key, 'replied');
   const expected = fixture('home.json');
   const optional = new Set(['executionId', 'invocationId', 'key', 'model', 'after', 'ask', 'judgement']);
-  for (const star of home.stars) assertSameShape({ ...star, why: [] }, { ...expected.stars[0], why: [] }, '$.stars', optional);
+  const starOptional = new Set([...optional, ...HOME_STAR_OPTIONAL_FIELDS]);
+  for (const star of home.stars) {
+    assertSameShape({ ...star, why: [] }, { ...expected.stars[0], why: [] }, '$.stars', starOptional);
+    assert.deepEqual(star.homeFields, { nameSource: stars.find((entry) => entry.threadId === star.id).nameSource });
+  }
   for (const w of home.waiting) assertSameShape(w, expected.waiting[0], '$.waiting', optional);
 });
 

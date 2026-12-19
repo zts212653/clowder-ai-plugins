@@ -7,6 +7,28 @@ JOB = "example-job"
 HOLD = "example-hold"
 CAT = "example-cat"
 PORTRAIT = "asset:sha256:" + "a" * 64
+OTHER_PORTRAIT = "asset:sha256:" + "b" * 64
+
+
+def trajectory():
+    subject = {"invocationId": CHILD, "threadId": THREAD, "sessionId": "example-session"}
+    events = [
+        {"type": "text", "content": "Example progress"},
+        {"type": "tool_use", "toolName": "check_example", "toolUseId": "example-call",
+         "toolInput": {"target": "example fixture"}},
+        {"type": "tool_result", "toolUseId": "example-call", "toolResultStatus": "ok",
+         "content": [{"type": "text", "text": "Example tool output"}]},
+    ]
+    return {
+        "invocationId": CHILD, "summary": subject,
+        "promptInput": {"status": "available", "messages": [
+            {"messageId": "msg_demo_main_0", "status": "available", "author": "user",
+             "excerpt": "Check the example."},
+            {"messageId": "msg_demo_missing", "status": "missing"},
+        ]},
+        "events": [{**subject, "catId": CAT, "eventNo": index, "event": event}
+                   for index, event in enumerate(events)],
+    }
 
 
 def projection(now, configured, stopped, started):

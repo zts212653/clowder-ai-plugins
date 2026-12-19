@@ -86,6 +86,7 @@ export interface FakeState {
   verdictClock?: () => number;
   /** Answer a verdict with this body instead of `{id, needsOwner, at}` (one without `at` is of an unknown shape). */
   verdictAnswer?: (body: any) => unknown;
+  threadAttention?: { primaryCats: Record<string, string>; primaryAvatarRefs: Record<string, string> };
   /** The owner's thread labels `{id, name, color, sortOrder, createdBy, createdAt}`; threads carry `labels: string[]`. */
   labels?: any[];
   /** Owner composer drafts by thread: `{revision, text, contentBlocks?, replyTo?, updatedAt}` (a cleared one keeps its revision). */
@@ -831,7 +832,9 @@ export async function startFakeUpstream(state: FakeState): Promise<FakeUpstream>
       executionReads++;
       return json(res, 200, { scope: 'all', executions: state.executions, waits: [] });
     }
-    if (req.method === 'GET' && path === '/api/config/thread-attention') return json(res, 200, { groups: state.groups, aliases: {}, open: {} });
+    if (req.method === 'GET' && path === '/api/config/thread-attention') {
+      return json(res, 200, { groups: state.groups, aliases: {}, open: {}, ...state.threadAttention });
+    }
     if (req.method === 'GET' && path === '/api/home/owner-times') {
       ownerTimesReads.push(url.search);
       if (!state.ownerTimes) return json(res, 404, { error: 'Not Found' });

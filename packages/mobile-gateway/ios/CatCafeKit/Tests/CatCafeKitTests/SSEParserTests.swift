@@ -3,6 +3,11 @@ import XCTest
 @testable import CatCafeKit
 
 final class SSEParserTests: XCTestCase {
+    func testDesktopThreadAttentionChangeInvalidatesHomePreferences() throws {
+        let event = SSEEvent(id: "42", event: "thread_attention_changed", data: "{}")
+        XCTAssertEqual(try GatewayEvent(event), .threadAttentionChanged)
+    }
+
     func testFixtureStreamParsesIntoTypedEvents() throws {
         let text = String(decoding: try Fixtures.data("events.sse"), as: UTF8.self)
         let outputs = SSEParser.parse(text)

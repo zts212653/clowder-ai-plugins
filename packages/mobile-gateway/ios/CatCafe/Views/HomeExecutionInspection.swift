@@ -4,21 +4,28 @@ import SwiftUI
 struct HomeExecutionInspection: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
-    @State private var output: JSONValue?
+    @State private var output: Output?
     @State private var failed = false
     @State private var attempt = 0
     let execution: HomeLiveExecution
+
+    private enum Output {
+        case job(JSONValue)
+        case trajectory(HomeTrajectory)
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     if let output {
-                        if execution.kind == "managed_command" {
-                            job(output)
-                        } else {
-                            trajectory(output)
+                        switch output {
+                        case .job(let envelope):
+                            job(envelope)
+                        case .trajectory(let timeline):
+                            HomeTrajectoryTimeline(timeline: timeline, onOpenMessage: openMessage)
                         }
+                        refresh
                     } else if failed {
                         Text(app.todo.t("executionDetailCopy.unavailable"))
                         Button(app.todo.t("executionDetailCopy.retry")) { attempt += 1 }
@@ -47,12 +54,13 @@ struct HomeExecutionInspection: View {
         output = nil
         failed = false
         do {
-            let result: JSONValue
+            let result: Output
             if execution.kind == "managed_command" {
-                result = try await client.readHomeJob(execution.executionId)
-                guard isMatchingJob(result) else { throw GatewayError.decoding("Job identity did not match") }
+                let envelope = try await client.readHomeJob(execution.executionId)
+                guard isMatchingJob(envelope) else { throw GatewayError.decoding("Job identity did not match") }
+                result = .job(envelope)
             } else {
-                result = try await client.readHomeTrajectory(execution)
+                result = .trajectory(HomeTrajectory(try await client.readHomeTrajectory(execution)))
             }
             guard app.isCurrent(client), !Task.isCancelled else { return }
             output = result
@@ -101,20 +109,11 @@ struct HomeExecutionInspection: View {
                 }
             }
         }
-        refresh
     }
 
-    @ViewBuilder private func trajectory(_ envelope: JSONValue) -> some View {
-        let events = envelope["events"]?.arrayValue ?? []
-        let words = events.compactMap(eventText)
-        if words.isEmpty {
-            Text(app.todo.t("managedJobCopy.noOutput")).font(.footnote).foregroundStyle(Palette.muted)
-        } else {
-            ForEach(words.indices, id: \.self) { index in
-                Text(verbatim: words[index]).font(.footnote).textSelection(.enabled)
-            }
-        }
-        refresh
+    private func openMessage(_ id: String) {
+        dismiss()
+        app.open(conversationId: execution.threadId, title: execution.threadTitle ?? "", focusMessageId: id)
     }
 
     private var refresh: some View {
@@ -126,23 +125,5 @@ struct HomeExecutionInspection: View {
     private func jobState(_ state: String) -> String? {
         let states = ["queued", "running", "cancelling", "succeeded", "failed", "cancelled", "timed_out", "lost"]
         return states.contains(state) ? app.todo.t("managedJobCopy.state.\(state)") : nil
-    }
-
-    private func eventText(_ record: JSONValue) -> String? {
-        guard let payload = record["event"] else { return nil }
-        switch payload["type"]?.stringValue {
-        case "assistant", "text", "assistant_text", "user", "context", "system", "tool_result":
-            if let content = payload["content"]?.stringValue { return content }
-            let chunks = payload["content"]?.arrayValue ?? payload["message"]?["content"]?.arrayValue ?? []
-            let text = chunks.compactMap { $0["type"]?.stringValue == "text" ? $0["text"]?.stringValue : nil }
-                .joined(separator: "\n")
-            return text.isEmpty ? payload["text"]?.stringValue : text
-        case "error":
-            return payload["error"]?.stringValue ?? payload["message"]?.stringValue
-        case "tool_use", "tool_start":
-            return payload["toolName"]?.stringValue ?? payload["name"]?.stringValue
-        default:
-            return nil
-        }
     }
 }

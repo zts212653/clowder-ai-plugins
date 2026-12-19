@@ -1,10 +1,45 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DeviceRegistry } from '../src/pairing/devices.ts';
-import { call } from './https-client.ts';
+import { call, events, until } from './https-client.ts';
 import { boot, MAIN, state } from './integration-world.ts';
 
 const portrait = 'asset:sha256:' + 'a'.repeat(64);
+
+test('a desktop portrait change invalidates paired phones even when the Home ranking is unchanged', async (t) => {
+  const fixture = state();
+  const otherPortrait = 'asset:sha256:' + 'b'.repeat(64);
+  const preferences = { primaryCats: { [MAIN]: 'opus55' }, primaryAvatarRefs: { [MAIN]: portrait } };
+  fixture.threadAttention = preferences;
+  const gateway = await boot(fixture);
+  t.after(gateway.close);
+  const { code } = await new DeviceRegistry(gateway.storage).createPairCode();
+  const paired = await call(gateway.port, 'POST', '/v1/pair', { body: { code, deviceName: 'Example Phone', platform: 'ios' } });
+  const key = paired.body.deviceKey;
+  const stream = events(gateway.port, key, '1');
+  try {
+    await stream.waitFor((event) => event.event === 'reset');
+    await until(() => gateway.upstream.connections() > 0);
+    const read = async () => {
+      const result = await call(gateway.port, 'GET', '/v1/config/thread-attention', { key });
+      assert.equal(result.status, 200);
+      return { primaryCats: result.body.primaryCats, primaryAvatarRefs: result.body.primaryAvatarRefs };
+    };
+    assert.deepEqual(await read(), preferences);
+
+    let lastEventId: string | undefined;
+    for (const ref of [otherPortrait, null]) {
+      fixture.threadAttention = { ...preferences, primaryAvatarRefs: ref ? { [MAIN]: ref } : {} };
+      gateway.upstream.io.emit('thread_attention_changed', {});
+      const event = await stream.waitFor((entry) => entry.event === 'thread_attention_changed' && entry.id !== lastEventId);
+      assert.deepEqual(event.data, {});
+      lastEventId = event.id;
+      assert.deepEqual(await read(), fixture.threadAttention);
+    }
+  } finally {
+    stream.close();
+  }
+});
 
 test('Home settings forward the desktop writes and their receipts with paired-device authority', async () => {
   const fixture = state();

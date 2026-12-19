@@ -88,10 +88,9 @@ struct HomeFaceSheet: View {
     @State private var failed = false
     @State private var catalog: [HostCatMetadata] = []
     let star: HomeStar
-    let faces: HomeFaces?
-    var onSave: (HomeFaces) -> Void
+    let controls: HomeLineControls
 
-    private var selected: String? { faces?.primaryCats?[star.id] }
+    private var selected: String? { controls.faces?.primaryCats?[star.id] }
 
     var body: some View {
         NavigationStack {
@@ -109,8 +108,7 @@ struct HomeFaceSheet: View {
                 NavigationLink(app.todo.t("homeConstellationCopy.pickCatMore")) {
                     List(allCats, id: \.id) { cat in
                         NavigationLink {
-                            HomePortraitSheet(cat: cat, selected: selected == cat.id,
-                                              selectedPortrait: faces?.primaryAvatarRefs?[star.id],
+                            HomePortraitSheet(cat: cat, threadId: star.id, controls: controls,
                                               saving: saving, failed: failed) { ref in
                                 await save(catId: cat.id, portrait: ref)
                             }
@@ -187,9 +185,11 @@ struct HomeFaceSheet: View {
         do {
             let updated = try await client.setHomeFace(star.id, catId: catId, portrait: portrait)
             guard app.isCurrent(client) else { return }
-            onSave(updated)
+            controls.applyFaceReceipt(updated)
+            async let readAfterSave: Void = controls.refresh(on: client, app: app)
             await app.refreshHome()
-            dismiss()
+            if app.isCurrent(client) { dismiss() }
+            await readAfterSave
         } catch {
             guard app.isCurrent(client) else { return }
             app.handle(error)
@@ -203,8 +203,8 @@ private struct HomePortraitSheet: View {
     @State private var portraits: [HomePortrait]?
     @State private var loadFailed = false
     let cat: CatRef
-    let selected: Bool
-    let selectedPortrait: String?
+    let threadId: String
+    let controls: HomeLineControls
     let saving: Bool
     let failed: Bool
     var onPick: (String?) async -> Void
@@ -212,6 +212,7 @@ private struct HomePortraitSheet: View {
     var body: some View {
         List {
             option(cat, title: app.todo.t("identityCopy.follow"), ref: nil)
+                .accessibilityIdentifier("homePortraitFollow")
             if loadFailed {
                 Button(app.todo.t("identityCopy.retryPortraits")) { Task { await load() } }
             } else if let portraits {
@@ -237,7 +238,8 @@ private struct HomePortraitSheet: View {
     }
 
     private func option(_ image: CatRef, title: String, ref: String?) -> some View {
-        let active = selected && selectedPortrait == ref
+        let faces = controls.faces
+        let active = faces?.primaryCats?[threadId] == cat.id && faces?.primaryAvatarRefs?[threadId] == ref
         return Button {
             Task { await onPick(ref) }
         } label: {

@@ -457,6 +457,7 @@ is sent every 15 seconds.
 | `message` | `{"conversationId", "message", "replacesStreamId", "phoneFocused"}` | A message became final: for the focused conversation and the home rows (stars not folded); `phoneFocused` is true when a paired iPhone has this conversation open in the foreground (the watch uses it to avoid duplicate reply haptics). The owner's own sends always echo, except one with pictures, which comes once with them when the host has it (see the send's **Pictures**) |
 | `home` | the same body as `GET /v1/home` | Anything in `GET /v1/home` changed |
 | `attention` | `{"snapshotVersion"?, "generatedAt"}` | Forwarded from host `owner_attention_changed`; clients refetch `GET /v1/todo` when `snapshotVersion` advances |
+| `thread_attention_changed` | `{}` | Forwarded from the host after preferences change. The phone rereads `GET /v1/config/thread-attention`, including when only the portrait version changes. |
 | `reset` | `{}` | The gateway lost track (for example the API restarted); refetch home and the open conversation |
 
 ---
@@ -543,7 +544,9 @@ loopback Origin for writes, and returns the host status and body.
   optional `primaryAvatarRef` to `PUT /api/config/thread-attention`, with the
   conversation ID from the path. `GET /v1/config/thread-attention` reads the
   original preferences. After a write receipt, the gateway fences older Home
-  reads and fetches the new ranking.
+  reads and fetches the new ranking. A star's optional `homeFields` carries
+  the host's name and lead-cat sources, appeared cats, last other-speaker time,
+  and own-execution count when available.
 - `GET /v1/home/portraits/:catId` accepts only the optional `after` page offset
   and uses the host's `canon-avatar?view=sidebar` list. A portrait image is at
   `GET /v1/home/portraits/:catId/image?ref=…`, which uses the host cat avatar

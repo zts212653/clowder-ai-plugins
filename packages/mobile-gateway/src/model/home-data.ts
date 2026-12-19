@@ -19,7 +19,7 @@
  *
  * The response is checked here, at the boundary: an entry that does not have the contract's shape is
  * left out, and a body that is not v1 is not used at all. The gateway keeps only the fields it shows;
- * the host's `score`, `nameSource`, `pinned` and `runningCount` are known better live (labels, runs).
+ * the host's ranking score stays upstream, while the gateway presents pin and run signals from its live view.
  */
 
 import { DAY_MS, HOME_ROWS } from '../constants.js';

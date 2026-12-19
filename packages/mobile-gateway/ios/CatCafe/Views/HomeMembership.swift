@@ -22,17 +22,38 @@ final class HomeLineControls {
     }
 
     var editor: Editor?
-    var faces: HomeFaces?
+    private(set) var faces: HomeFaces?
     var removal: Removal?
     private(set) var editingMembership = false
+    @ObservationIgnored private var clientIdentity: ObjectIdentifier?
+    @ObservationIgnored private var readSequence = 0
 
-    func reload(on client: GatewayClient?, app: AppModel) async {
+    func useClient(_ client: GatewayClient?) {
+        let identity = client.map(ObjectIdentifier.init)
+        guard clientIdentity != identity else { return }
+        clientIdentity = identity
+        readSequence += 1
         editor = nil
         removal = nil
         faces = nil
-        guard let client, let fresh = try? await client.readHomeFaces(),
-              app.isCurrent(client), !Task.isCancelled else { return }
-        if faces == nil { faces = fresh }
+    }
+
+    func refresh(on client: GatewayClient, app: AppModel) async {
+        readSequence += 1
+        let request = readSequence
+        do {
+            let fresh = try await client.readHomeFaces()
+            guard request == readSequence, app.isCurrent(client), !Task.isCancelled else { return }
+            faces = fresh
+        } catch {
+            guard request == readSequence, app.isCurrent(client), !Task.isCancelled else { return }
+            app.handle(error)
+        }
+    }
+
+    func applyFaceReceipt(_ receipt: HomeFaces) {
+        readSequence += 1
+        faces = receipt
     }
 
     func display(_ home: HomeResponse) -> HomeResponse {
