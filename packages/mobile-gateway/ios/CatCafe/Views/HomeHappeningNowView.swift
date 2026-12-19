@@ -225,7 +225,7 @@ struct HomeHappeningNowView: View {
 
     private func group<Content: View>(
         _ key: Group, count: Int, summary: String? = nil, cats: [HomeHappeningNow.Model.WorkingCat] = [],
-        initiallyOpen: Bool = false, @ViewBuilder content: () -> Content
+        initiallyOpen: Bool = false, @ViewBuilder content: @escaping () -> Content
     ) -> some View {
         DisclosureGroup(isExpanded: Binding(
             get: { opened[key] ?? initiallyOpen }, set: { opened[key] = $0 }
