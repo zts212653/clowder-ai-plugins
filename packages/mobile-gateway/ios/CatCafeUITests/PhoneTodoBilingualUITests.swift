@@ -415,6 +415,7 @@ final class PhoneTodoBilingualUITests: XCTestCase {
         XCTAssertEqual(app.buttons["worksFilter-placed"].label, "在首页显示")
         XCTAssertEqual(app.buttons["worksFilter-html"].label, "页面")
         shot("original-01-zh-works")
+        checkVideoMetadata("视频 · 第 1 版")
         app.buttons["tabHome"].tap()
         app.buttons["openTodoButton"].tap()
         for id in ["example-f225", "example-f231"] {
@@ -523,6 +524,7 @@ final class PhoneTodoBilingualUITests: XCTestCase {
         XCTAssertEqual(app.buttons["worksFilter-recent"].label, "All")
         XCTAssertEqual(app.buttons["worksFilter-placed"].label, "Show on Home")
         XCTAssertEqual(app.buttons["worksFilter-html"].label, "Pages")
+        checkVideoMetadata("Videos · Version 1")
         app.buttons["worksSearchButton"].tap()
         let search = element("worksSearchField")
         must(search, 5)
@@ -582,6 +584,16 @@ final class PhoneTodoBilingualUITests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    private func checkVideoMetadata(_ expected: String) {
+        let video = element("workRow-work:" + String(repeating: "cc33", count: 16))
+        must(video, 8)
+        video.tap()
+        must(app.staticTexts["workViewerMetadata"], 8)
+        XCTAssertEqual(app.staticTexts["workViewerMetadata"].label, expected)
+        app.buttons["workViewerClose"].tap()
+        must(element("worksTab"), 8)
+    }
 
     private func scrollHandledTo(_ target: XCUIElement, maxSwipes: Int) {
         let scroll = app.scrollViews["todoHandledScroll"]

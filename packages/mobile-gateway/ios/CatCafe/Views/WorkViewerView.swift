@@ -42,6 +42,9 @@ struct WorkViewerScreen: View {
 
     private var effectiveTitle: String { detail?.title ?? work.title }
     private var effectiveKind: WorkMediaKind { detail?.kind ?? work.kind }
+    private func revisionTitle(_ revision: Int) -> String {
+        app.todo.t("worksPanelCopy.version", args: [.int(revision)])
+    }
     private var effectiveMime: String { detail?.mime ?? work.mime ?? "application/octet-stream" }
     private var effectiveCoverSrc: String? { detail?.coverSrc ?? work.coverSrc }
     private var effectiveThreadId: String? { detail?.threadId ?? work.threadId }
@@ -151,7 +154,7 @@ struct WorkViewerScreen: View {
                     .overlay(Circle().strokeBorder(Palette.hairline))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("关闭作品")
+            .accessibilityLabel(app.todo.t("worksPanelCopy.close"))
             .accessibilityIdentifier("workViewerClose")
 
             Spacer(minLength: 4)
@@ -171,15 +174,16 @@ struct WorkViewerScreen: View {
                                 activeRevision = rev
                             } label: {
                                 if rev == activeRevision {
-                                    Label("第 \(rev) 版（当前）", systemImage: "checkmark")
+                                    Label(revisionTitle(rev), systemImage: "checkmark")
                                 } else {
-                                    Text("第 \(rev) 版")
+                                    Text(revisionTitle(rev))
                                 }
                             }
+                            .accessibilityAddTraits(rev == activeRevision ? .isSelected : [])
                         }
                     } label: {
                         HStack(spacing: 3) {
-                            Text("第 \(activeRevision) 版")
+                            Text(revisionTitle(activeRevision))
                                 .font(.system(size: 12, weight: .medium))
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 9.5, weight: .semibold))
@@ -191,9 +195,10 @@ struct WorkViewerScreen: View {
                     }
                     .accessibilityIdentifier("workRevisionMenu")
                 } else {
-                    Text("\(effectiveKind.label) · 第 \(activeRevision) 版")
+                    Text(verbatim: "\(app.todo.t(effectiveKind.copyKey)) · \(revisionTitle(activeRevision))")
                         .font(.system(size: 12))
                         .foregroundStyle(Palette.muted)
+                        .accessibilityIdentifier("workViewerMetadata")
                 }
             }
             .frame(maxWidth: 230)
