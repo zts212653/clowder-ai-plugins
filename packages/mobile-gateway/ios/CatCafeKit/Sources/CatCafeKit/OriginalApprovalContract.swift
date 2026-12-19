@@ -82,7 +82,7 @@ public enum OriginalApprovalProducer: String, Sendable, CaseIterable {
                 content["bodyCopyKey"] = .string("originalApprovalCopy.handoffReason")
             }
         case .profile:
-            if title == "提议更新共享事实档案（corpus）"
+            if Self.defaultProfileTitles.contains(title)
                 || title.range(of: #"^提议更新 .+ 的关系档案（primer）$"#, options: .regularExpression) != nil {
                 content["titleKey"] = .string("originalApprovalCopy.profileTitle")
             }
@@ -109,6 +109,13 @@ public enum OriginalApprovalProducer: String, Sendable, CaseIterable {
             receiptKeys: settled.map { [$0] } ?? [], isVersionFallback: false
         )
     }
+
+    // Only the publisher's templates use shared copy. An author's title stays verbatim in every state.
+    private static let defaultProfileTitles: Set<String> = [
+        "提议更新开场简介",
+        "提议更新共享事实档案（corpus）",
+        "守望猫提议更新关系档案（primer）",
+    ]
 
     private static let segmentCharacters = CharacterSet(
         charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.!~*'()"

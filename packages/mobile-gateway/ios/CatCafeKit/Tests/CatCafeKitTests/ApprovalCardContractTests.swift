@@ -67,7 +67,7 @@ final class ApprovalCardContractTests: XCTestCase {
 
     func testHandoffAndProfileFixturesMatchHostExactly() throws {
         try verifyFixture("F225.v2", expectedCases: 12, expectedRounds: 0)
-        try verifyFixture("F231.v2", expectedCases: 10, expectedRounds: 0)
+        try verifyFixture("F231.v2", expectedCases: 30, expectedRounds: 0)
     }
 
     func testF221ContractFixturesMatchHostExactly() throws {
