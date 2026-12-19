@@ -456,6 +456,7 @@ is sent every 15 seconds.
 | `delta` | `{"conversationId", "streamId", "catId", "text", "mode": "append" \| "replace"}` | Words of a reply as they arrive; only for the focused conversation |
 | `message` | `{"conversationId", "message", "replacesStreamId", "phoneFocused"}` | A message became final: for the focused conversation and the home rows (stars not folded); `phoneFocused` is true when a paired iPhone has this conversation open in the foreground (the watch uses it to avoid duplicate reply haptics). The owner's own sends always echo, except one with pictures, which comes once with them when the host has it (see the send's **Pictures**) |
 | `home` | the same body as `GET /v1/home` | Anything in `GET /v1/home` changed |
+| `attention` | `{"snapshotVersion"?, "generatedAt"}` | Forwarded from host `owner_attention_changed`; clients refetch `GET /v1/todo` when `snapshotVersion` advances |
 | `reset` | `{}` | The gateway lost track (for example the API restarted); refetch home and the open conversation |
 
 ---
@@ -506,3 +507,23 @@ Body `{ "title": string }` (1–200 non-blank characters). Renames the conversat
 - `PATCH /v1/tasks/:taskId`: renames a task (`{ "title" }`).
 - `POST /v1/tasks/:taskId/accept`: marks the task accepted («收下»). Entrusted tasks require `{ "expectedRevision", "decisionId"? }` bound to the version the human viewed and forward them to `human-terminal` (`satisfied`), returning `409 revision_conflict | task_running | already_closed` when stale or running. Plain tasks patch `status: "done"`.
 - `POST /v1/tasks/:taskId/stop`: cancels entrusted work via `human-terminal` (`cancelled`, bound to `{ "reason"?, "expectedRevision", "decisionId"? }`, returning `stopOutcome` with real `executionStopState`), or cancels an active wait on an ordinary task via `POST /api/tasks/:id/cancel-wait` (never marking an ordinary task `done`; returns `409 task_not_stoppable` when no wait is active).
+
+---
+
+## To-do, Approval Hub, Runtime Shell Copy, and Producer Passthrough (Batch 1)
+
+All routes below are explicitly allowlisted (never a generic reverse proxy), require a paired, non-revoked device key, forward with the owner's loopback Hub session cookie (plus CSRF token and loopback `Origin` on writes), and preserve upstream JSON bodies and status codes (including `304`, `409`, and `503 APPROVAL_HISTORY_PREPARING`) without dropping fields.
+
+- `GET /v1/ui/shell-copy`: forwards `If-None-Match` → `GET /api/ui/shell-copy`; returns `ETag` and `Cache-Control` (`304` when unchanged; `404` on older hosts so native clients use their bundled fallback table).
+- `GET /v1/todo` (`?fresh=1` optional) → `GET /api/owner-attention` (full `OwnerAttentionSnapshotV1`).
+- `GET /v1/todo/items/:id` (allowlisted attempt params: `intent`, `decisionId`, `selectedDraftIds`, `decisionDigest`, `operationId`) → `GET /api/owner-attention/items/:id`.
+- `POST /v1/todo/actions` → `POST /api/owner-attention/actions` (`mark_seen`, `mark_done`, `not_now`, `ignore`, `undo_ignore`, `set_verdict`, `ignore_decision`, `restore_decision`, `discard_draft`).
+- `GET /v1/approval-hub/pending` → `GET /api/approval-hub/pending` (preserves `manifest` carrying per-producer `cardContractVersion`).
+- `GET /v1/approval-hub/settled/page` (`limit`, `cursor`, `producer`, `resolution`) → `GET /api/approval-hub/settled/page`.
+- `GET /v1/todo/history/mentions` (`personalView`, `mentionPeriod`, `offset`, `limit`) → read-only `GET /api/concierge/work/decisions?view=unified&includeUserMentions=true&...`.
+- `GET /v1/config/thread-attention` → `GET /api/config/thread-attention` (attention groups for F128 group picker).
+- `GET /v1/cats/metadata` → `GET /api/cats` (full cat metadata for F128 effort & provider options).
+- `GET /v1/conversations/:id/draft` → `GET /api/threads/:id/composer-draft` (full draft text for the To-do Drafts group).
+- **F128 Thread Proposals**: `GET /v1/proposals/:id`, `POST /v1/proposals/:id/approve`, `POST /v1/proposals/:id/reject`, `POST /v1/proposals/:id/request-revision`, `POST /v1/proposals/request-revision`.
+- **F139 Schedule Mutation Proposals**: `GET /v1/schedule-proposals/:id`, `POST /v1/schedule-proposals/:id/approve`, `POST /v1/schedule-proposals/:id/reject`.
+- **F221 Taste Proposals**: `GET /v1/taste-proposals/:id`, `GET /v1/taste-proposals/:id/decision-preview`, `POST /v1/taste-proposals/:id/approve`, `POST /v1/taste-proposals/:id/reject`.

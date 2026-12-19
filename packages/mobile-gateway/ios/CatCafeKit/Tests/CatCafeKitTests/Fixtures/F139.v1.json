@@ -1,0 +1,2791 @@
+{
+  "v": 1,
+  "producerId": "F139",
+  "cardContractVersion": 1,
+  "cases": [
+    {
+      "input": {
+        "name": "create-pending",
+        "item": {
+          "proposalId": "example-schedule-create",
+          "sourceFeatureId": "F139",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "inlineApprovable": true,
+          "summary": "Example create schedule",
+          "detail": {
+            "mutationKind": "create",
+            "taskId": "example-task",
+            "trigger": {
+              "type": "once",
+              "fireAt": 1700000060000
+            },
+            "deliveryThreadId": "example-destination",
+            "templateId": "example-template"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "origin-example-schedule-create"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "card-example-schedule-create"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-schedule-create",
+          "ownerUserId": "example-owner",
+          "requesterCatId": "example-cat",
+          "createdAt": 1700000000000,
+          "status": "pending",
+          "publication": {
+            "state": "anchored",
+            "envelope": {
+              "canonicalProposalId": "example-schedule-create",
+              "sourceFeatureId": "F139",
+              "ownerUserId": "example-owner",
+              "requesterCatId": "example-cat",
+              "createdAt": 1700000000000,
+              "originRef": {
+                "kind": "message",
+                "threadId": "example-origin",
+                "messageId": "origin-example-schedule-create"
+              },
+              "approvalCardRef": {
+                "threadId": "example-origin",
+                "messageId": "card-example-schedule-create"
+              }
+            }
+          },
+          "mutation": {
+            "kind": "create",
+            "task": {
+              "id": "example-task",
+              "templateId": "example-template",
+              "enabled": true,
+              "createdBy": "example-cat",
+              "createdAt": "2023-11-14T00:00:00Z",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "deliveryThreadId": "example-destination",
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              },
+              "display": {
+                "label": "Example reminder",
+                "description": "An example, with no real user data",
+                "category": "thread"
+              }
+            },
+            "relativeOnceDelayMs": 60000
+          }
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        }
+      },
+      "expected": {
+        "producerId": "F139",
+        "cardContractVersion": 1,
+        "proposalId": "example-schedule-create",
+        "title": "Example create schedule",
+        "mode": "native",
+        "read": "/api/schedule-proposals/example-schedule-create",
+        "fields": [
+          {
+            "copyKey": "scheduleApprovalCopy.create",
+            "value": "Example reminder"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.time",
+            "value": {
+              "kind": "relative",
+              "duration": {
+                "count": 1,
+                "unitKey": "minutes"
+              }
+            }
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.destination",
+            "value": "example-destination"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.template",
+            "value": "example-template"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.state",
+            "value": true
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.details",
+            "value": {
+              "description": "An example, with no real user data",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              }
+            }
+          }
+        ],
+        "changes": [],
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": true,
+            "copyKey": "scheduleApprovalCopy.approveCreate",
+            "request": {
+              "method": "POST",
+              "path": "/api/schedule-proposals/example-schedule-create/approve",
+              "body": {}
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": true,
+            "copyKey": "scheduleApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/schedule-proposals/example-schedule-create/reject",
+              "body": {}
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "create-applying",
+        "item": {
+          "proposalId": "example-schedule-create",
+          "sourceFeatureId": "F139",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "inlineApprovable": false,
+          "summary": "Example create schedule",
+          "detail": {
+            "mutationKind": "create",
+            "taskId": "example-task",
+            "trigger": {
+              "type": "once",
+              "fireAt": 1700000060000
+            },
+            "deliveryThreadId": "example-destination",
+            "templateId": "example-template"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "origin-example-schedule-create"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "card-example-schedule-create"
+            }
+          },
+          "resolution": "accepted",
+          "materialization": {
+            "state": "outcome_unknown"
+          }
+        },
+        "original": {
+          "proposalId": "example-schedule-create",
+          "ownerUserId": "example-owner",
+          "requesterCatId": "example-cat",
+          "createdAt": 1700000000000,
+          "status": "applying",
+          "publication": {
+            "state": "anchored",
+            "envelope": {
+              "canonicalProposalId": "example-schedule-create",
+              "sourceFeatureId": "F139",
+              "ownerUserId": "example-owner",
+              "requesterCatId": "example-cat",
+              "createdAt": 1700000000000,
+              "originRef": {
+                "kind": "message",
+                "threadId": "example-origin",
+                "messageId": "origin-example-schedule-create"
+              },
+              "approvalCardRef": {
+                "threadId": "example-origin",
+                "messageId": "card-example-schedule-create"
+              }
+            }
+          },
+          "mutation": {
+            "kind": "create",
+            "task": {
+              "id": "example-task",
+              "templateId": "example-template",
+              "enabled": true,
+              "createdBy": "example-cat",
+              "createdAt": "2023-11-14T00:00:00Z",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "deliveryThreadId": "example-destination",
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              },
+              "display": {
+                "label": "Example reminder",
+                "description": "An example, with no real user data",
+                "category": "thread"
+              }
+            },
+            "relativeOnceDelayMs": 60000
+          }
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        }
+      },
+      "expected": {
+        "producerId": "F139",
+        "cardContractVersion": 1,
+        "proposalId": "example-schedule-create",
+        "title": "Example create schedule",
+        "mode": "native",
+        "read": "/api/schedule-proposals/example-schedule-create",
+        "fields": [
+          {
+            "copyKey": "scheduleApprovalCopy.create",
+            "value": "Example reminder"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.time",
+            "value": {
+              "kind": "relative",
+              "duration": {
+                "count": 1,
+                "unitKey": "minutes"
+              }
+            }
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.destination",
+            "value": "example-destination"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.template",
+            "value": "example-template"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.state",
+            "value": true
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.details",
+            "value": {
+              "description": "An example, with no real user data",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              }
+            }
+          }
+        ],
+        "changes": [],
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": true,
+            "copyKey": "scheduleApprovalCopy.resume",
+            "request": {
+              "method": "POST",
+              "path": "/api/schedule-proposals/example-schedule-create/approve",
+              "body": {}
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "create-approved",
+        "item": {
+          "proposalId": "example-schedule-create",
+          "sourceFeatureId": "F139",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "inlineApprovable": false,
+          "summary": "Example create schedule",
+          "detail": {
+            "mutationKind": "create",
+            "taskId": "example-task",
+            "trigger": {
+              "type": "once",
+              "fireAt": 1700000060000
+            },
+            "deliveryThreadId": "example-destination",
+            "templateId": "example-template"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "origin-example-schedule-create"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "card-example-schedule-create"
+            }
+          },
+          "resolution": "accepted",
+          "materialization": {
+            "state": "succeeded",
+            "effectProofRef": "schedule:example-schedule-create"
+          }
+        },
+        "original": {
+          "proposalId": "example-schedule-create",
+          "ownerUserId": "example-owner",
+          "requesterCatId": "example-cat",
+          "createdAt": 1700000000000,
+          "status": "approved",
+          "publication": {
+            "state": "anchored",
+            "envelope": {
+              "canonicalProposalId": "example-schedule-create",
+              "sourceFeatureId": "F139",
+              "ownerUserId": "example-owner",
+              "requesterCatId": "example-cat",
+              "createdAt": 1700000000000,
+              "originRef": {
+                "kind": "message",
+                "threadId": "example-origin",
+                "messageId": "origin-example-schedule-create"
+              },
+              "approvalCardRef": {
+                "threadId": "example-origin",
+                "messageId": "card-example-schedule-create"
+              }
+            }
+          },
+          "mutation": {
+            "kind": "create",
+            "task": {
+              "id": "example-task",
+              "templateId": "example-template",
+              "enabled": true,
+              "createdBy": "example-cat",
+              "createdAt": "2023-11-14T00:00:00Z",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "deliveryThreadId": "example-destination",
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              },
+              "display": {
+                "label": "Example reminder",
+                "description": "An example, with no real user data",
+                "category": "thread"
+              }
+            },
+            "relativeOnceDelayMs": 60000
+          },
+          "approvedAt": 1700000000001,
+          "approvedBy": "example-owner",
+          "effectCheckpoint": {
+            "kind": "create",
+            "taskId": "example-task",
+            "appliedAt": 1700000000001
+          }
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        }
+      },
+      "expected": {
+        "producerId": "F139",
+        "cardContractVersion": 1,
+        "proposalId": "example-schedule-create",
+        "title": "Example create schedule",
+        "mode": "native",
+        "read": "/api/schedule-proposals/example-schedule-create",
+        "fields": [
+          {
+            "copyKey": "scheduleApprovalCopy.create",
+            "value": "Example reminder"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.time",
+            "value": {
+              "kind": "relative",
+              "duration": {
+                "count": 1,
+                "unitKey": "minutes"
+              }
+            }
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.destination",
+            "value": "example-destination"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.template",
+            "value": "example-template"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.state",
+            "value": true
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.details",
+            "value": {
+              "description": "An example, with no real user data",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              }
+            }
+          }
+        ],
+        "changes": [],
+        "actions": [],
+        "receiptKeys": ["approvalResultLineCopy.resolutions.accepted", "approvalEffectCopy.effects.schedule-created"]
+      }
+    },
+    {
+      "input": {
+        "name": "create-rejected",
+        "item": {
+          "proposalId": "example-schedule-create",
+          "sourceFeatureId": "F139",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "inlineApprovable": false,
+          "summary": "Example create schedule",
+          "detail": {
+            "mutationKind": "create",
+            "taskId": "example-task",
+            "trigger": {
+              "type": "once",
+              "fireAt": 1700000060000
+            },
+            "deliveryThreadId": "example-destination",
+            "templateId": "example-template"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "origin-example-schedule-create"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "card-example-schedule-create"
+            }
+          },
+          "resolution": "rejected",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-schedule-create",
+          "ownerUserId": "example-owner",
+          "requesterCatId": "example-cat",
+          "createdAt": 1700000000000,
+          "status": "rejected",
+          "publication": {
+            "state": "anchored",
+            "envelope": {
+              "canonicalProposalId": "example-schedule-create",
+              "sourceFeatureId": "F139",
+              "ownerUserId": "example-owner",
+              "requesterCatId": "example-cat",
+              "createdAt": 1700000000000,
+              "originRef": {
+                "kind": "message",
+                "threadId": "example-origin",
+                "messageId": "origin-example-schedule-create"
+              },
+              "approvalCardRef": {
+                "threadId": "example-origin",
+                "messageId": "card-example-schedule-create"
+              }
+            }
+          },
+          "mutation": {
+            "kind": "create",
+            "task": {
+              "id": "example-task",
+              "templateId": "example-template",
+              "enabled": true,
+              "createdBy": "example-cat",
+              "createdAt": "2023-11-14T00:00:00Z",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "deliveryThreadId": "example-destination",
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              },
+              "display": {
+                "label": "Example reminder",
+                "description": "An example, with no real user data",
+                "category": "thread"
+              }
+            },
+            "relativeOnceDelayMs": 60000
+          }
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        }
+      },
+      "expected": {
+        "producerId": "F139",
+        "cardContractVersion": 1,
+        "proposalId": "example-schedule-create",
+        "title": "Example create schedule",
+        "mode": "native",
+        "read": "/api/schedule-proposals/example-schedule-create",
+        "fields": [
+          {
+            "copyKey": "scheduleApprovalCopy.create",
+            "value": "Example reminder"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.time",
+            "value": {
+              "kind": "relative",
+              "duration": {
+                "count": 1,
+                "unitKey": "minutes"
+              }
+            }
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.destination",
+            "value": "example-destination"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.template",
+            "value": "example-template"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.state",
+            "value": true
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.details",
+            "value": {
+              "description": "An example, with no real user data",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              }
+            }
+          }
+        ],
+        "changes": [],
+        "actions": [],
+        "receiptKeys": ["approvalResultLineCopy.resolutions.rejected"]
+      }
+    },
+    {
+      "input": {
+        "name": "update-pending",
+        "item": {
+          "proposalId": "example-schedule-update",
+          "sourceFeatureId": "F139",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "inlineApprovable": true,
+          "summary": "Example update schedule",
+          "detail": {
+            "mutationKind": "update",
+            "taskId": "example-task",
+            "trigger": {
+              "type": "once",
+              "fireAt": 1700000060000
+            },
+            "deliveryThreadId": "example-destination",
+            "expectedFingerprint": "example-before",
+            "previousParams": {
+              "text": "Read all original words",
+              "count": 1
+            },
+            "params": {
+              "text": "Changed original words",
+              "count": 1
+            }
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "origin-example-schedule-update"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "card-example-schedule-update"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-schedule-update",
+          "ownerUserId": "example-owner",
+          "requesterCatId": "example-cat",
+          "createdAt": 1700000000000,
+          "status": "pending",
+          "publication": {
+            "state": "anchored",
+            "envelope": {
+              "canonicalProposalId": "example-schedule-update",
+              "sourceFeatureId": "F139",
+              "ownerUserId": "example-owner",
+              "requesterCatId": "example-cat",
+              "createdAt": 1700000000000,
+              "originRef": {
+                "kind": "message",
+                "threadId": "example-origin",
+                "messageId": "origin-example-schedule-update"
+              },
+              "approvalCardRef": {
+                "threadId": "example-origin",
+                "messageId": "card-example-schedule-update"
+              }
+            }
+          },
+          "mutation": {
+            "kind": "update",
+            "taskId": "example-task",
+            "taskSnapshot": {
+              "id": "example-task",
+              "templateId": "example-template",
+              "enabled": true,
+              "createdBy": "example-cat",
+              "createdAt": "2023-11-14T00:00:00Z",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "deliveryThreadId": "example-destination",
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              },
+              "display": {
+                "label": "Example reminder",
+                "description": "An example, with no real user data",
+                "category": "thread"
+              }
+            },
+            "expectedFingerprint": "example-before",
+            "params": {
+              "text": "Changed original words",
+              "count": 1
+            }
+          }
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        }
+      },
+      "expected": {
+        "producerId": "F139",
+        "cardContractVersion": 1,
+        "proposalId": "example-schedule-update",
+        "title": "Example update schedule",
+        "mode": "native",
+        "read": "/api/schedule-proposals/example-schedule-update",
+        "fields": [
+          {
+            "copyKey": "scheduleApprovalCopy.update",
+            "value": "Example reminder"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.time",
+            "value": {
+              "kind": "once",
+              "fireAt": 1700000060000
+            }
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.destination",
+            "value": "example-destination"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.template",
+            "value": "example-template"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.details",
+            "value": {
+              "description": "An example, with no real user data",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              }
+            }
+          }
+        ],
+        "changes": [
+          {
+            "name": "text",
+            "before": "Read all original words",
+            "after": "Changed original words"
+          }
+        ],
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": true,
+            "copyKey": "scheduleApprovalCopy.approveUpdate",
+            "request": {
+              "method": "POST",
+              "path": "/api/schedule-proposals/example-schedule-update/approve",
+              "body": {}
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": true,
+            "copyKey": "scheduleApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/schedule-proposals/example-schedule-update/reject",
+              "body": {}
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "update-applying",
+        "item": {
+          "proposalId": "example-schedule-update",
+          "sourceFeatureId": "F139",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "inlineApprovable": false,
+          "summary": "Example update schedule",
+          "detail": {
+            "mutationKind": "update",
+            "taskId": "example-task",
+            "trigger": {
+              "type": "once",
+              "fireAt": 1700000060000
+            },
+            "deliveryThreadId": "example-destination",
+            "expectedFingerprint": "example-before",
+            "previousParams": {
+              "text": "Read all original words",
+              "count": 1
+            },
+            "params": {
+              "text": "Changed original words",
+              "count": 1
+            }
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "origin-example-schedule-update"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "card-example-schedule-update"
+            }
+          },
+          "resolution": "accepted",
+          "materialization": {
+            "state": "outcome_unknown"
+          }
+        },
+        "original": {
+          "proposalId": "example-schedule-update",
+          "ownerUserId": "example-owner",
+          "requesterCatId": "example-cat",
+          "createdAt": 1700000000000,
+          "status": "applying",
+          "publication": {
+            "state": "anchored",
+            "envelope": {
+              "canonicalProposalId": "example-schedule-update",
+              "sourceFeatureId": "F139",
+              "ownerUserId": "example-owner",
+              "requesterCatId": "example-cat",
+              "createdAt": 1700000000000,
+              "originRef": {
+                "kind": "message",
+                "threadId": "example-origin",
+                "messageId": "origin-example-schedule-update"
+              },
+              "approvalCardRef": {
+                "threadId": "example-origin",
+                "messageId": "card-example-schedule-update"
+              }
+            }
+          },
+          "mutation": {
+            "kind": "update",
+            "taskId": "example-task",
+            "taskSnapshot": {
+              "id": "example-task",
+              "templateId": "example-template",
+              "enabled": true,
+              "createdBy": "example-cat",
+              "createdAt": "2023-11-14T00:00:00Z",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "deliveryThreadId": "example-destination",
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              },
+              "display": {
+                "label": "Example reminder",
+                "description": "An example, with no real user data",
+                "category": "thread"
+              }
+            },
+            "expectedFingerprint": "example-before",
+            "params": {
+              "text": "Changed original words",
+              "count": 1
+            }
+          }
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        }
+      },
+      "expected": {
+        "producerId": "F139",
+        "cardContractVersion": 1,
+        "proposalId": "example-schedule-update",
+        "title": "Example update schedule",
+        "mode": "native",
+        "read": "/api/schedule-proposals/example-schedule-update",
+        "fields": [
+          {
+            "copyKey": "scheduleApprovalCopy.update",
+            "value": "Example reminder"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.time",
+            "value": {
+              "kind": "once",
+              "fireAt": 1700000060000
+            }
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.destination",
+            "value": "example-destination"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.template",
+            "value": "example-template"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.details",
+            "value": {
+              "description": "An example, with no real user data",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              }
+            }
+          }
+        ],
+        "changes": [
+          {
+            "name": "text",
+            "before": "Read all original words",
+            "after": "Changed original words"
+          }
+        ],
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": true,
+            "copyKey": "scheduleApprovalCopy.resume",
+            "request": {
+              "method": "POST",
+              "path": "/api/schedule-proposals/example-schedule-update/approve",
+              "body": {}
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "update-approved",
+        "item": {
+          "proposalId": "example-schedule-update",
+          "sourceFeatureId": "F139",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "inlineApprovable": false,
+          "summary": "Example update schedule",
+          "detail": {
+            "mutationKind": "update",
+            "taskId": "example-task",
+            "trigger": {
+              "type": "once",
+              "fireAt": 1700000060000
+            },
+            "deliveryThreadId": "example-destination",
+            "expectedFingerprint": "example-before",
+            "previousParams": {
+              "text": "Read all original words",
+              "count": 1
+            },
+            "params": {
+              "text": "Changed original words",
+              "count": 1
+            }
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "origin-example-schedule-update"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "card-example-schedule-update"
+            }
+          },
+          "resolution": "accepted",
+          "materialization": {
+            "state": "succeeded",
+            "effectProofRef": "schedule:example-schedule-update"
+          }
+        },
+        "original": {
+          "proposalId": "example-schedule-update",
+          "ownerUserId": "example-owner",
+          "requesterCatId": "example-cat",
+          "createdAt": 1700000000000,
+          "status": "approved",
+          "publication": {
+            "state": "anchored",
+            "envelope": {
+              "canonicalProposalId": "example-schedule-update",
+              "sourceFeatureId": "F139",
+              "ownerUserId": "example-owner",
+              "requesterCatId": "example-cat",
+              "createdAt": 1700000000000,
+              "originRef": {
+                "kind": "message",
+                "threadId": "example-origin",
+                "messageId": "origin-example-schedule-update"
+              },
+              "approvalCardRef": {
+                "threadId": "example-origin",
+                "messageId": "card-example-schedule-update"
+              }
+            }
+          },
+          "mutation": {
+            "kind": "update",
+            "taskId": "example-task",
+            "taskSnapshot": {
+              "id": "example-task",
+              "templateId": "example-template",
+              "enabled": true,
+              "createdBy": "example-cat",
+              "createdAt": "2023-11-14T00:00:00Z",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "deliveryThreadId": "example-destination",
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              },
+              "display": {
+                "label": "Example reminder",
+                "description": "An example, with no real user data",
+                "category": "thread"
+              }
+            },
+            "expectedFingerprint": "example-before",
+            "params": {
+              "text": "Changed original words",
+              "count": 1
+            }
+          },
+          "approvedAt": 1700000000001,
+          "approvedBy": "example-owner",
+          "effectCheckpoint": {
+            "kind": "update",
+            "taskId": "example-task",
+            "appliedAt": 1700000000001,
+            "expectedFingerprint": "example-before",
+            "resultingFingerprint": "example-after"
+          }
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        }
+      },
+      "expected": {
+        "producerId": "F139",
+        "cardContractVersion": 1,
+        "proposalId": "example-schedule-update",
+        "title": "Example update schedule",
+        "mode": "native",
+        "read": "/api/schedule-proposals/example-schedule-update",
+        "fields": [
+          {
+            "copyKey": "scheduleApprovalCopy.update",
+            "value": "Example reminder"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.time",
+            "value": {
+              "kind": "once",
+              "fireAt": 1700000060000
+            }
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.destination",
+            "value": "example-destination"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.template",
+            "value": "example-template"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.details",
+            "value": {
+              "description": "An example, with no real user data",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              }
+            }
+          }
+        ],
+        "changes": [
+          {
+            "name": "text",
+            "before": "Read all original words",
+            "after": "Changed original words"
+          }
+        ],
+        "actions": [],
+        "receiptKeys": ["approvalResultLineCopy.resolutions.accepted", "approvalEffectCopy.effects.schedule-updated"]
+      }
+    },
+    {
+      "input": {
+        "name": "update-rejected",
+        "item": {
+          "proposalId": "example-schedule-update",
+          "sourceFeatureId": "F139",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "inlineApprovable": false,
+          "summary": "Example update schedule",
+          "detail": {
+            "mutationKind": "update",
+            "taskId": "example-task",
+            "trigger": {
+              "type": "once",
+              "fireAt": 1700000060000
+            },
+            "deliveryThreadId": "example-destination",
+            "expectedFingerprint": "example-before",
+            "previousParams": {
+              "text": "Read all original words",
+              "count": 1
+            },
+            "params": {
+              "text": "Changed original words",
+              "count": 1
+            }
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "origin-example-schedule-update"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "card-example-schedule-update"
+            }
+          },
+          "resolution": "rejected",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-schedule-update",
+          "ownerUserId": "example-owner",
+          "requesterCatId": "example-cat",
+          "createdAt": 1700000000000,
+          "status": "rejected",
+          "publication": {
+            "state": "anchored",
+            "envelope": {
+              "canonicalProposalId": "example-schedule-update",
+              "sourceFeatureId": "F139",
+              "ownerUserId": "example-owner",
+              "requesterCatId": "example-cat",
+              "createdAt": 1700000000000,
+              "originRef": {
+                "kind": "message",
+                "threadId": "example-origin",
+                "messageId": "origin-example-schedule-update"
+              },
+              "approvalCardRef": {
+                "threadId": "example-origin",
+                "messageId": "card-example-schedule-update"
+              }
+            }
+          },
+          "mutation": {
+            "kind": "update",
+            "taskId": "example-task",
+            "taskSnapshot": {
+              "id": "example-task",
+              "templateId": "example-template",
+              "enabled": true,
+              "createdBy": "example-cat",
+              "createdAt": "2023-11-14T00:00:00Z",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "deliveryThreadId": "example-destination",
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              },
+              "display": {
+                "label": "Example reminder",
+                "description": "An example, with no real user data",
+                "category": "thread"
+              }
+            },
+            "expectedFingerprint": "example-before",
+            "params": {
+              "text": "Changed original words",
+              "count": 1
+            }
+          }
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        }
+      },
+      "expected": {
+        "producerId": "F139",
+        "cardContractVersion": 1,
+        "proposalId": "example-schedule-update",
+        "title": "Example update schedule",
+        "mode": "native",
+        "read": "/api/schedule-proposals/example-schedule-update",
+        "fields": [
+          {
+            "copyKey": "scheduleApprovalCopy.update",
+            "value": "Example reminder"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.time",
+            "value": {
+              "kind": "once",
+              "fireAt": 1700000060000
+            }
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.destination",
+            "value": "example-destination"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.template",
+            "value": "example-template"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.details",
+            "value": {
+              "description": "An example, with no real user data",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              }
+            }
+          }
+        ],
+        "changes": [
+          {
+            "name": "text",
+            "before": "Read all original words",
+            "after": "Changed original words"
+          }
+        ],
+        "actions": [],
+        "receiptKeys": ["approvalResultLineCopy.resolutions.rejected"]
+      }
+    },
+    {
+      "input": {
+        "name": "delete-pending",
+        "item": {
+          "proposalId": "example-schedule-delete",
+          "sourceFeatureId": "F139",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "inlineApprovable": true,
+          "summary": "Example delete schedule",
+          "detail": {
+            "mutationKind": "delete",
+            "taskId": "example-task",
+            "trigger": {
+              "type": "once",
+              "fireAt": 1700000060000
+            },
+            "deliveryThreadId": "example-destination",
+            "expectedFingerprint": "example-before"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "origin-example-schedule-delete"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "card-example-schedule-delete"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-schedule-delete",
+          "ownerUserId": "example-owner",
+          "requesterCatId": "example-cat",
+          "createdAt": 1700000000000,
+          "status": "pending",
+          "publication": {
+            "state": "anchored",
+            "envelope": {
+              "canonicalProposalId": "example-schedule-delete",
+              "sourceFeatureId": "F139",
+              "ownerUserId": "example-owner",
+              "requesterCatId": "example-cat",
+              "createdAt": 1700000000000,
+              "originRef": {
+                "kind": "message",
+                "threadId": "example-origin",
+                "messageId": "origin-example-schedule-delete"
+              },
+              "approvalCardRef": {
+                "threadId": "example-origin",
+                "messageId": "card-example-schedule-delete"
+              }
+            }
+          },
+          "mutation": {
+            "kind": "delete",
+            "taskId": "example-task",
+            "taskSnapshot": {
+              "id": "example-task",
+              "templateId": "example-template",
+              "enabled": true,
+              "createdBy": "example-cat",
+              "createdAt": "2023-11-14T00:00:00Z",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "deliveryThreadId": "example-destination",
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              },
+              "display": {
+                "label": "Example reminder",
+                "description": "An example, with no real user data",
+                "category": "thread"
+              }
+            },
+            "expectedFingerprint": "example-before"
+          }
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        }
+      },
+      "expected": {
+        "producerId": "F139",
+        "cardContractVersion": 1,
+        "proposalId": "example-schedule-delete",
+        "title": "Example delete schedule",
+        "mode": "native",
+        "read": "/api/schedule-proposals/example-schedule-delete",
+        "fields": [
+          {
+            "copyKey": "scheduleApprovalCopy.delete",
+            "value": "Example reminder"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.time",
+            "value": {
+              "kind": "once",
+              "fireAt": 1700000060000
+            }
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.destination",
+            "value": "example-destination"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.template",
+            "value": "example-template"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.details",
+            "value": {
+              "description": "An example, with no real user data",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              }
+            }
+          }
+        ],
+        "changes": [],
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": true,
+            "copyKey": "scheduleApprovalCopy.approveDelete",
+            "request": {
+              "method": "POST",
+              "path": "/api/schedule-proposals/example-schedule-delete/approve",
+              "body": {}
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": true,
+            "copyKey": "scheduleApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/schedule-proposals/example-schedule-delete/reject",
+              "body": {}
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "delete-applying",
+        "item": {
+          "proposalId": "example-schedule-delete",
+          "sourceFeatureId": "F139",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "inlineApprovable": false,
+          "summary": "Example delete schedule",
+          "detail": {
+            "mutationKind": "delete",
+            "taskId": "example-task",
+            "trigger": {
+              "type": "once",
+              "fireAt": 1700000060000
+            },
+            "deliveryThreadId": "example-destination",
+            "expectedFingerprint": "example-before"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "origin-example-schedule-delete"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "card-example-schedule-delete"
+            }
+          },
+          "resolution": "accepted",
+          "materialization": {
+            "state": "outcome_unknown"
+          }
+        },
+        "original": {
+          "proposalId": "example-schedule-delete",
+          "ownerUserId": "example-owner",
+          "requesterCatId": "example-cat",
+          "createdAt": 1700000000000,
+          "status": "applying",
+          "publication": {
+            "state": "anchored",
+            "envelope": {
+              "canonicalProposalId": "example-schedule-delete",
+              "sourceFeatureId": "F139",
+              "ownerUserId": "example-owner",
+              "requesterCatId": "example-cat",
+              "createdAt": 1700000000000,
+              "originRef": {
+                "kind": "message",
+                "threadId": "example-origin",
+                "messageId": "origin-example-schedule-delete"
+              },
+              "approvalCardRef": {
+                "threadId": "example-origin",
+                "messageId": "card-example-schedule-delete"
+              }
+            }
+          },
+          "mutation": {
+            "kind": "delete",
+            "taskId": "example-task",
+            "taskSnapshot": {
+              "id": "example-task",
+              "templateId": "example-template",
+              "enabled": true,
+              "createdBy": "example-cat",
+              "createdAt": "2023-11-14T00:00:00Z",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "deliveryThreadId": "example-destination",
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              },
+              "display": {
+                "label": "Example reminder",
+                "description": "An example, with no real user data",
+                "category": "thread"
+              }
+            },
+            "expectedFingerprint": "example-before"
+          }
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        }
+      },
+      "expected": {
+        "producerId": "F139",
+        "cardContractVersion": 1,
+        "proposalId": "example-schedule-delete",
+        "title": "Example delete schedule",
+        "mode": "native",
+        "read": "/api/schedule-proposals/example-schedule-delete",
+        "fields": [
+          {
+            "copyKey": "scheduleApprovalCopy.delete",
+            "value": "Example reminder"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.time",
+            "value": {
+              "kind": "once",
+              "fireAt": 1700000060000
+            }
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.destination",
+            "value": "example-destination"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.template",
+            "value": "example-template"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.details",
+            "value": {
+              "description": "An example, with no real user data",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              }
+            }
+          }
+        ],
+        "changes": [],
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": true,
+            "copyKey": "scheduleApprovalCopy.resume",
+            "request": {
+              "method": "POST",
+              "path": "/api/schedule-proposals/example-schedule-delete/approve",
+              "body": {}
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "delete-approved",
+        "item": {
+          "proposalId": "example-schedule-delete",
+          "sourceFeatureId": "F139",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "inlineApprovable": false,
+          "summary": "Example delete schedule",
+          "detail": {
+            "mutationKind": "delete",
+            "taskId": "example-task",
+            "trigger": {
+              "type": "once",
+              "fireAt": 1700000060000
+            },
+            "deliveryThreadId": "example-destination",
+            "expectedFingerprint": "example-before"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "origin-example-schedule-delete"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "card-example-schedule-delete"
+            }
+          },
+          "resolution": "accepted",
+          "materialization": {
+            "state": "succeeded",
+            "effectProofRef": "schedule:example-schedule-delete"
+          }
+        },
+        "original": {
+          "proposalId": "example-schedule-delete",
+          "ownerUserId": "example-owner",
+          "requesterCatId": "example-cat",
+          "createdAt": 1700000000000,
+          "status": "approved",
+          "publication": {
+            "state": "anchored",
+            "envelope": {
+              "canonicalProposalId": "example-schedule-delete",
+              "sourceFeatureId": "F139",
+              "ownerUserId": "example-owner",
+              "requesterCatId": "example-cat",
+              "createdAt": 1700000000000,
+              "originRef": {
+                "kind": "message",
+                "threadId": "example-origin",
+                "messageId": "origin-example-schedule-delete"
+              },
+              "approvalCardRef": {
+                "threadId": "example-origin",
+                "messageId": "card-example-schedule-delete"
+              }
+            }
+          },
+          "mutation": {
+            "kind": "delete",
+            "taskId": "example-task",
+            "taskSnapshot": {
+              "id": "example-task",
+              "templateId": "example-template",
+              "enabled": true,
+              "createdBy": "example-cat",
+              "createdAt": "2023-11-14T00:00:00Z",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "deliveryThreadId": "example-destination",
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              },
+              "display": {
+                "label": "Example reminder",
+                "description": "An example, with no real user data",
+                "category": "thread"
+              }
+            },
+            "expectedFingerprint": "example-before"
+          },
+          "approvedAt": 1700000000001,
+          "approvedBy": "example-owner",
+          "effectCheckpoint": {
+            "kind": "delete",
+            "taskId": "example-task",
+            "deletedAt": 1700000000001,
+            "expectedFingerprint": "example-before"
+          }
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        }
+      },
+      "expected": {
+        "producerId": "F139",
+        "cardContractVersion": 1,
+        "proposalId": "example-schedule-delete",
+        "title": "Example delete schedule",
+        "mode": "native",
+        "read": "/api/schedule-proposals/example-schedule-delete",
+        "fields": [
+          {
+            "copyKey": "scheduleApprovalCopy.delete",
+            "value": "Example reminder"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.time",
+            "value": {
+              "kind": "once",
+              "fireAt": 1700000060000
+            }
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.destination",
+            "value": "example-destination"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.template",
+            "value": "example-template"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.details",
+            "value": {
+              "description": "An example, with no real user data",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              }
+            }
+          }
+        ],
+        "changes": [],
+        "actions": [],
+        "receiptKeys": ["approvalResultLineCopy.resolutions.accepted", "approvalEffectCopy.effects.schedule-deleted"]
+      }
+    },
+    {
+      "input": {
+        "name": "delete-rejected",
+        "item": {
+          "proposalId": "example-schedule-delete",
+          "sourceFeatureId": "F139",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "inlineApprovable": false,
+          "summary": "Example delete schedule",
+          "detail": {
+            "mutationKind": "delete",
+            "taskId": "example-task",
+            "trigger": {
+              "type": "once",
+              "fireAt": 1700000060000
+            },
+            "deliveryThreadId": "example-destination",
+            "expectedFingerprint": "example-before"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "origin-example-schedule-delete"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "card-example-schedule-delete"
+            }
+          },
+          "resolution": "rejected",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-schedule-delete",
+          "ownerUserId": "example-owner",
+          "requesterCatId": "example-cat",
+          "createdAt": 1700000000000,
+          "status": "rejected",
+          "publication": {
+            "state": "anchored",
+            "envelope": {
+              "canonicalProposalId": "example-schedule-delete",
+              "sourceFeatureId": "F139",
+              "ownerUserId": "example-owner",
+              "requesterCatId": "example-cat",
+              "createdAt": 1700000000000,
+              "originRef": {
+                "kind": "message",
+                "threadId": "example-origin",
+                "messageId": "origin-example-schedule-delete"
+              },
+              "approvalCardRef": {
+                "threadId": "example-origin",
+                "messageId": "card-example-schedule-delete"
+              }
+            }
+          },
+          "mutation": {
+            "kind": "delete",
+            "taskId": "example-task",
+            "taskSnapshot": {
+              "id": "example-task",
+              "templateId": "example-template",
+              "enabled": true,
+              "createdBy": "example-cat",
+              "createdAt": "2023-11-14T00:00:00Z",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "deliveryThreadId": "example-destination",
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              },
+              "display": {
+                "label": "Example reminder",
+                "description": "An example, with no real user data",
+                "category": "thread"
+              }
+            },
+            "expectedFingerprint": "example-before"
+          }
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        }
+      },
+      "expected": {
+        "producerId": "F139",
+        "cardContractVersion": 1,
+        "proposalId": "example-schedule-delete",
+        "title": "Example delete schedule",
+        "mode": "native",
+        "read": "/api/schedule-proposals/example-schedule-delete",
+        "fields": [
+          {
+            "copyKey": "scheduleApprovalCopy.delete",
+            "value": "Example reminder"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.time",
+            "value": {
+              "kind": "once",
+              "fireAt": 1700000060000
+            }
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.destination",
+            "value": "example-destination"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.template",
+            "value": "example-template"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.details",
+            "value": {
+              "description": "An example, with no real user data",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              }
+            }
+          }
+        ],
+        "changes": [],
+        "actions": [],
+        "receiptKeys": ["approvalResultLineCopy.resolutions.rejected"]
+      }
+    },
+    {
+      "input": {
+        "name": "writing",
+        "item": {
+          "proposalId": "example-schedule-update",
+          "sourceFeatureId": "F139",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "inlineApprovable": true,
+          "summary": "Example update schedule",
+          "detail": {
+            "mutationKind": "update",
+            "taskId": "example-task",
+            "trigger": {
+              "type": "once",
+              "fireAt": 1700000060000
+            },
+            "deliveryThreadId": "example-destination",
+            "expectedFingerprint": "example-before",
+            "previousParams": {
+              "text": "Read all original words",
+              "count": 1
+            },
+            "params": {
+              "text": "Changed original words",
+              "count": 1
+            }
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "origin-example-schedule-update"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "card-example-schedule-update"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-schedule-update",
+          "ownerUserId": "example-owner",
+          "requesterCatId": "example-cat",
+          "createdAt": 1700000000000,
+          "status": "pending",
+          "publication": {
+            "state": "anchored",
+            "envelope": {
+              "canonicalProposalId": "example-schedule-update",
+              "sourceFeatureId": "F139",
+              "ownerUserId": "example-owner",
+              "requesterCatId": "example-cat",
+              "createdAt": 1700000000000,
+              "originRef": {
+                "kind": "message",
+                "threadId": "example-origin",
+                "messageId": "origin-example-schedule-update"
+              },
+              "approvalCardRef": {
+                "threadId": "example-origin",
+                "messageId": "card-example-schedule-update"
+              }
+            }
+          },
+          "mutation": {
+            "kind": "update",
+            "taskId": "example-task",
+            "taskSnapshot": {
+              "id": "example-task",
+              "templateId": "example-template",
+              "enabled": true,
+              "createdBy": "example-cat",
+              "createdAt": "2023-11-14T00:00:00Z",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "deliveryThreadId": "example-destination",
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              },
+              "display": {
+                "label": "Example reminder",
+                "description": "An example, with no real user data",
+                "category": "thread"
+              }
+            },
+            "expectedFingerprint": "example-before",
+            "params": {
+              "text": "Changed original words",
+              "count": 1
+            }
+          }
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000,
+          "busy": true
+        }
+      },
+      "expected": {
+        "producerId": "F139",
+        "cardContractVersion": 1,
+        "proposalId": "example-schedule-update",
+        "title": "Example update schedule",
+        "mode": "native",
+        "read": "/api/schedule-proposals/example-schedule-update",
+        "fields": [
+          {
+            "copyKey": "scheduleApprovalCopy.update",
+            "value": "Example reminder"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.time",
+            "value": {
+              "kind": "once",
+              "fireAt": 1700000060000
+            }
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.destination",
+            "value": "example-destination"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.template",
+            "value": "example-template"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.details",
+            "value": {
+              "description": "An example, with no real user data",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              }
+            }
+          }
+        ],
+        "changes": [
+          {
+            "name": "text",
+            "before": "Read all original words",
+            "after": "Changed original words"
+          }
+        ],
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": false,
+            "copyKey": "scheduleApprovalCopy.submitting",
+            "request": {
+              "method": "POST",
+              "path": "/api/schedule-proposals/example-schedule-update/approve",
+              "body": {}
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": false,
+            "copyKey": "scheduleApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/schedule-proposals/example-schedule-update/reject",
+              "body": {}
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "changed-target-blocks-approve",
+        "item": {
+          "proposalId": "example-schedule-update",
+          "sourceFeatureId": "F139",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "inlineApprovable": true,
+          "summary": "Example update schedule",
+          "detail": {
+            "mutationKind": "update",
+            "taskId": "example-task",
+            "trigger": {
+              "type": "once",
+              "fireAt": 1700000060000
+            },
+            "deliveryThreadId": "example-destination",
+            "expectedFingerprint": "example-before",
+            "previousParams": {
+              "text": "Read all original words",
+              "count": 1
+            },
+            "params": {
+              "text": "Changed original words",
+              "count": 1
+            }
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "origin-example-schedule-update"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "card-example-schedule-update"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-schedule-update",
+          "ownerUserId": "example-owner",
+          "requesterCatId": "example-cat",
+          "createdAt": 1700000000000,
+          "status": "pending",
+          "publication": {
+            "state": "anchored",
+            "envelope": {
+              "canonicalProposalId": "example-schedule-update",
+              "sourceFeatureId": "F139",
+              "ownerUserId": "example-owner",
+              "requesterCatId": "example-cat",
+              "createdAt": 1700000000000,
+              "originRef": {
+                "kind": "message",
+                "threadId": "example-origin",
+                "messageId": "origin-example-schedule-update"
+              },
+              "approvalCardRef": {
+                "threadId": "example-origin",
+                "messageId": "card-example-schedule-update"
+              }
+            }
+          },
+          "mutation": {
+            "kind": "update",
+            "taskId": "example-task",
+            "taskSnapshot": {
+              "id": "example-task",
+              "templateId": "example-template",
+              "enabled": true,
+              "createdBy": "example-cat",
+              "createdAt": "2023-11-14T00:00:00Z",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "deliveryThreadId": "example-destination",
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              },
+              "display": {
+                "label": "Example reminder",
+                "description": "An example, with no real user data",
+                "category": "thread"
+              }
+            },
+            "expectedFingerprint": "example-before",
+            "params": {
+              "text": "Changed original words",
+              "count": 1
+            }
+          }
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000,
+          "drifted": true
+        }
+      },
+      "expected": {
+        "producerId": "F139",
+        "cardContractVersion": 1,
+        "proposalId": "example-schedule-update",
+        "title": "Example update schedule",
+        "mode": "native",
+        "read": "/api/schedule-proposals/example-schedule-update",
+        "fields": [
+          {
+            "copyKey": "scheduleApprovalCopy.update",
+            "value": "Example reminder"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.time",
+            "value": {
+              "kind": "once",
+              "fireAt": 1700000060000
+            }
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.destination",
+            "value": "example-destination"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.template",
+            "value": "example-template"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.details",
+            "value": {
+              "description": "An example, with no real user data",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              }
+            }
+          }
+        ],
+        "changes": [
+          {
+            "name": "text",
+            "before": "Read all original words",
+            "after": "Changed original words"
+          }
+        ],
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": false,
+            "copyKey": "scheduleApprovalCopy.approveUpdate",
+            "request": {
+              "method": "POST",
+              "path": "/api/schedule-proposals/example-schedule-update/approve",
+              "body": {}
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": true,
+            "copyKey": "scheduleApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/schedule-proposals/example-schedule-update/reject",
+              "body": {}
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "read-unverified",
+        "item": {
+          "proposalId": "example-schedule-update",
+          "sourceFeatureId": "F139",
+          "requesterCatId": "example-cat",
+          "ownerUserId": "example-owner",
+          "createdAt": 1700000000000,
+          "inlineApprovable": true,
+          "summary": "Example update schedule",
+          "detail": {
+            "mutationKind": "update",
+            "taskId": "example-task",
+            "trigger": {
+              "type": "once",
+              "fireAt": 1700000060000
+            },
+            "deliveryThreadId": "example-destination",
+            "expectedFingerprint": "example-before",
+            "previousParams": {
+              "text": "Read all original words",
+              "count": 1
+            },
+            "params": {
+              "text": "Changed original words",
+              "count": 1
+            }
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "message",
+              "threadId": "example-origin",
+              "messageId": "origin-example-schedule-update"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "card-example-schedule-update"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-schedule-update",
+          "ownerUserId": "example-owner",
+          "requesterCatId": "example-cat",
+          "createdAt": 1700000000000,
+          "status": "pending",
+          "publication": {
+            "state": "anchored",
+            "envelope": {
+              "canonicalProposalId": "example-schedule-update",
+              "sourceFeatureId": "F139",
+              "ownerUserId": "example-owner",
+              "requesterCatId": "example-cat",
+              "createdAt": 1700000000000,
+              "originRef": {
+                "kind": "message",
+                "threadId": "example-origin",
+                "messageId": "origin-example-schedule-update"
+              },
+              "approvalCardRef": {
+                "threadId": "example-origin",
+                "messageId": "card-example-schedule-update"
+              }
+            }
+          },
+          "mutation": {
+            "kind": "update",
+            "taskId": "example-task",
+            "taskSnapshot": {
+              "id": "example-task",
+              "templateId": "example-template",
+              "enabled": true,
+              "createdBy": "example-cat",
+              "createdAt": "2023-11-14T00:00:00Z",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "deliveryThreadId": "example-destination",
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              },
+              "display": {
+                "label": "Example reminder",
+                "description": "An example, with no real user data",
+                "category": "thread"
+              }
+            },
+            "expectedFingerprint": "example-before",
+            "params": {
+              "text": "Changed original words",
+              "count": 1
+            }
+          }
+        },
+        "ui": {
+          "verified": false,
+          "now": 1700000001000
+        }
+      },
+      "expected": {
+        "producerId": "F139",
+        "cardContractVersion": 1,
+        "proposalId": "example-schedule-update",
+        "title": "Example update schedule",
+        "mode": "read-only",
+        "read": "/api/schedule-proposals/example-schedule-update",
+        "fields": [
+          {
+            "copyKey": "scheduleApprovalCopy.update",
+            "value": "Example reminder"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.time",
+            "value": {
+              "kind": "once",
+              "fireAt": 1700000060000
+            }
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.destination",
+            "value": "example-destination"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.template",
+            "value": "example-template"
+          },
+          {
+            "copyKey": "scheduleApprovalCopy.details",
+            "value": {
+              "description": "An example, with no real user data",
+              "trigger": {
+                "type": "once",
+                "fireAt": 1700000060000
+              },
+              "params": {
+                "text": "Read all original words",
+                "count": 1
+              }
+            }
+          }
+        ],
+        "changes": [
+          {
+            "name": "text",
+            "before": "Read all original words",
+            "after": "Changed original words"
+          }
+        ],
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": false,
+            "copyKey": "scheduleApprovalCopy.approveUpdate",
+            "request": {
+              "method": "POST",
+              "path": "/api/schedule-proposals/example-schedule-update/approve",
+              "body": {}
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": false,
+            "copyKey": "scheduleApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/schedule-proposals/example-schedule-update/reject",
+              "body": {}
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    }
+  ],
+  "rounds": [
+    {
+      "input": {
+        "name": "two-schedules",
+        "ownerUserId": "example-owner",
+        "items": [
+          {
+            "kind": "decision",
+            "id": "approval:F139:example-schedule-a",
+            "version": "example:example-schedule-a",
+            "group": "decisions",
+            "threadId": "example-origin",
+            "threadTitle": "Example origin",
+            "catId": "example-cat",
+            "ask": null,
+            "at": 1700000000000,
+            "home": null,
+            "decision": {
+              "decisionRef": "approval:F139:example-schedule-a",
+              "kind": "approval",
+              "summary": "Example create schedule",
+              "linkedNeedsMe": [],
+              "approval": {
+                "proposalId": "example-schedule-a",
+                "sourceFeatureId": "F139",
+                "requesterCatId": "example-cat",
+                "createdAt": 1700000000000,
+                "inlineApprovable": true,
+                "summary": "Example create schedule",
+                "detail": {
+                  "mutationKind": "create",
+                  "taskId": "example-task",
+                  "trigger": {
+                    "type": "once",
+                    "fireAt": 1700000060000
+                  },
+                  "deliveryThreadId": "example-destination",
+                  "templateId": "example-template"
+                },
+                "navigation": {
+                  "state": "anchored",
+                  "originRef": {
+                    "kind": "message",
+                    "threadId": "example-origin",
+                    "messageId": "origin-example-schedule-a"
+                  },
+                  "approvalCardRef": {
+                    "threadId": "example-origin",
+                    "messageId": "card-example-schedule-a"
+                  }
+                },
+                "resolution": "open",
+                "materialization": {
+                  "state": "not_started"
+                },
+                "round": {
+                  "key": "example-schedule-round"
+                }
+              }
+            }
+          },
+          {
+            "kind": "decision",
+            "id": "approval:F139:example-schedule-b",
+            "version": "example:example-schedule-b",
+            "group": "decisions",
+            "threadId": "example-origin",
+            "threadTitle": "Example origin",
+            "catId": "example-cat",
+            "ask": null,
+            "at": 1700000000000,
+            "home": null,
+            "decision": {
+              "decisionRef": "approval:F139:example-schedule-b",
+              "kind": "approval",
+              "summary": "Example create schedule",
+              "linkedNeedsMe": [],
+              "approval": {
+                "proposalId": "example-schedule-b",
+                "sourceFeatureId": "F139",
+                "requesterCatId": "example-cat",
+                "createdAt": 1700000000000,
+                "inlineApprovable": true,
+                "summary": "Example create schedule",
+                "detail": {
+                  "mutationKind": "create",
+                  "taskId": "example-task",
+                  "trigger": {
+                    "type": "once",
+                    "fireAt": 1700000060000
+                  },
+                  "deliveryThreadId": "example-destination",
+                  "templateId": "example-template"
+                },
+                "navigation": {
+                  "state": "anchored",
+                  "originRef": {
+                    "kind": "message",
+                    "threadId": "example-origin",
+                    "messageId": "origin-example-schedule-b"
+                  },
+                  "approvalCardRef": {
+                    "threadId": "example-origin",
+                    "messageId": "card-example-schedule-b"
+                  }
+                },
+                "resolution": "open",
+                "materialization": {
+                  "state": "not_started"
+                },
+                "round": {
+                  "key": "example-schedule-round"
+                }
+              }
+            }
+          }
+        ],
+        "instruction": "",
+        "decidedIds": [],
+        "writingIds": []
+      },
+      "expected": {
+        "producerId": "F139",
+        "cardContractVersion": 1,
+        "entries": [
+          {
+            "kind": "round",
+            "key": "example-schedule-round",
+            "ids": ["approval:F139:example-schedule-a", "approval:F139:example-schedule-b"]
+          }
+        ],
+        "waitingIds": [],
+        "changes": [
+          {
+            "id": "approval:F139:example-schedule-a",
+            "changes": []
+          },
+          {
+            "id": "approval:F139:example-schedule-b",
+            "changes": []
+          }
+        ],
+        "approve": {
+          "copyKey": "mailboxV2RoundCopy.approveAllSchedules",
+          "parameters": [],
+          "ids": ["example-schedule-a", "example-schedule-b"],
+          "requests": [
+            {
+              "method": "POST",
+              "path": "/api/schedule-proposals/example-schedule-a/approve"
+            },
+            {
+              "method": "POST",
+              "path": "/api/schedule-proposals/example-schedule-b/approve"
+            }
+          ]
+        },
+        "revision": null
+      }
+    },
+    {
+      "input": {
+        "name": "remaining-schedule",
+        "ownerUserId": "example-owner",
+        "items": [
+          {
+            "kind": "decision",
+            "id": "approval:F139:example-schedule-a",
+            "version": "example:example-schedule-a",
+            "group": "decisions",
+            "threadId": "example-origin",
+            "threadTitle": "Example origin",
+            "catId": "example-cat",
+            "ask": null,
+            "at": 1700000000000,
+            "home": null,
+            "decision": {
+              "decisionRef": "approval:F139:example-schedule-a",
+              "kind": "approval",
+              "summary": "Example create schedule",
+              "linkedNeedsMe": [],
+              "approval": {
+                "proposalId": "example-schedule-a",
+                "sourceFeatureId": "F139",
+                "requesterCatId": "example-cat",
+                "createdAt": 1700000000000,
+                "inlineApprovable": true,
+                "summary": "Example create schedule",
+                "detail": {
+                  "mutationKind": "create",
+                  "taskId": "example-task",
+                  "trigger": {
+                    "type": "once",
+                    "fireAt": 1700000060000
+                  },
+                  "deliveryThreadId": "example-destination",
+                  "templateId": "example-template"
+                },
+                "navigation": {
+                  "state": "anchored",
+                  "originRef": {
+                    "kind": "message",
+                    "threadId": "example-origin",
+                    "messageId": "origin-example-schedule-a"
+                  },
+                  "approvalCardRef": {
+                    "threadId": "example-origin",
+                    "messageId": "card-example-schedule-a"
+                  }
+                },
+                "resolution": "open",
+                "materialization": {
+                  "state": "not_started"
+                },
+                "round": {
+                  "key": "example-schedule-round"
+                }
+              }
+            }
+          },
+          {
+            "kind": "decision",
+            "id": "approval:F139:example-schedule-b",
+            "version": "example:example-schedule-b",
+            "group": "decisions",
+            "threadId": "example-origin",
+            "threadTitle": "Example origin",
+            "catId": "example-cat",
+            "ask": null,
+            "at": 1700000000000,
+            "home": null,
+            "decision": {
+              "decisionRef": "approval:F139:example-schedule-b",
+              "kind": "approval",
+              "summary": "Example create schedule",
+              "linkedNeedsMe": [],
+              "approval": {
+                "proposalId": "example-schedule-b",
+                "sourceFeatureId": "F139",
+                "requesterCatId": "example-cat",
+                "createdAt": 1700000000000,
+                "inlineApprovable": true,
+                "summary": "Example create schedule",
+                "detail": {
+                  "mutationKind": "create",
+                  "taskId": "example-task",
+                  "trigger": {
+                    "type": "once",
+                    "fireAt": 1700000060000
+                  },
+                  "deliveryThreadId": "example-destination",
+                  "templateId": "example-template"
+                },
+                "navigation": {
+                  "state": "anchored",
+                  "originRef": {
+                    "kind": "message",
+                    "threadId": "example-origin",
+                    "messageId": "origin-example-schedule-b"
+                  },
+                  "approvalCardRef": {
+                    "threadId": "example-origin",
+                    "messageId": "card-example-schedule-b"
+                  }
+                },
+                "resolution": "open",
+                "materialization": {
+                  "state": "not_started"
+                },
+                "round": {
+                  "key": "example-schedule-round"
+                }
+              }
+            }
+          }
+        ],
+        "instruction": "",
+        "decidedIds": ["approval:F139:example-schedule-a"],
+        "writingIds": []
+      },
+      "expected": {
+        "producerId": "F139",
+        "cardContractVersion": 1,
+        "entries": [
+          {
+            "kind": "round",
+            "key": "example-schedule-round",
+            "ids": ["approval:F139:example-schedule-a", "approval:F139:example-schedule-b"]
+          }
+        ],
+        "waitingIds": [],
+        "changes": [
+          {
+            "id": "approval:F139:example-schedule-a",
+            "changes": []
+          },
+          {
+            "id": "approval:F139:example-schedule-b",
+            "changes": []
+          }
+        ],
+        "approve": {
+          "copyKey": "mailboxV2RoundCopy.approveRestSchedules",
+          "parameters": [1],
+          "ids": ["example-schedule-b"],
+          "requests": [
+            {
+              "method": "POST",
+              "path": "/api/schedule-proposals/example-schedule-b/approve"
+            }
+          ]
+        },
+        "revision": null
+      }
+    }
+  ]
+}

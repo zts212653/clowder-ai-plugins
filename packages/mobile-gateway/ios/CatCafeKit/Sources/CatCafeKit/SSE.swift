@@ -163,6 +163,7 @@ public enum GatewayEvent: Hashable, Sendable {
     case delta(DeltaEvent)
     case message(MessageEvent)
     case home(HomeResponse)
+    case attention(AttentionChangedEvent)
     case reset
     case unknown(name: String)
 
@@ -174,6 +175,7 @@ public enum GatewayEvent: Hashable, Sendable {
         case "delta": self = .delta(try decoder.decode(DeltaEvent.self, from: data))
         case "message": self = .message(try decoder.decode(MessageEvent.self, from: data))
         case "home": self = .home(try decoder.decode(HomeResponse.self, from: data))
+        case "attention": self = .attention(try decoder.decode(AttentionChangedEvent.self, from: data))
         case "reset": self = .reset
         default: self = .unknown(name: event.event)
         }

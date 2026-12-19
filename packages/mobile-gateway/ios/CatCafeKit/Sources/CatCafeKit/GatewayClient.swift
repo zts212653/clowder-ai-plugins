@@ -38,8 +38,8 @@ public final class GatewayClient: @unchecked Sendable {
     private let session: URLSession
     private let streamSession: URLSession
     private let preferredBase = OSAllocatedUnfairLock<URL?>(initialState: nil)
-    private let decoder = JSONDecoder()
-    private let encoder = SendLimits.makeWireEncoder()
+    let decoder = JSONDecoder()
+    let encoder = SendLimits.makeWireEncoder()
 
     public enum StreamItem: Hashable, Sendable {
         /// The gateway answered `200`; the stream is live.
@@ -533,7 +533,7 @@ public final class GatewayClient: @unchecked Sendable {
     /// `passing`: non-2xx statuses returned to the caller instead of thrown (it reads their body).
     /// `retryBody`: optional body encoded lazily when falling back to another address after an `unreachable`
     /// failure whose request may already have reached the gateway.
-    private func perform(_ method: String, path: [String], query: [URLQueryItem] = [], body: Data? = nil,
+    func perform(_ method: String, path: [String], query: [URLQueryItem] = [], body: Data? = nil,
                          headers: [String: String] = [:],
                          retryBody: (() throws -> Data)? = nil,
                          authorized: Bool = true, timeout: TimeInterval = 10, passing: Set<Int> = []) async throws -> (Data, HTTPURLResponse) {
@@ -582,11 +582,18 @@ public final class GatewayClient: @unchecked Sendable {
     }
 
     private func httpError(status: Int, body: Data) -> GatewayError {
-        let parsed = try? decoder.decode(ErrorBody.self, from: body)
-        return .http(status: status, code: parsed?.code, message: parsed?.message)
+        if let parsed = try? decoder.decode(ErrorBody.self, from: body) {
+            return .http(status: status, code: parsed.code, message: parsed.message)
+        }
+        if let raw = try? decoder.decode(JSONValue.self, from: body) {
+            let code = raw["code"]?.stringValue
+            let message = raw["message"]?.stringValue ?? raw["error"]?.stringValue
+            return .http(status: status, code: code, message: message)
+        }
+        return .http(status: status, code: nil, message: nil)
     }
 
-    private func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
+    func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
         do {
             return try decoder.decode(type, from: data)
         } catch {

@@ -1224,6 +1224,8 @@ final class AppModel {
             stores[d.conversationId]?.apply(delta: d)
         case .message(let m):
             stores[m.conversationId]?.apply(message: m)
+        case .attention:
+            break
         case .reset:
             // The gateway lost track (or started again): read everything again. Homes carry the
             // gateway's run, so the ledger needs no telling which ones came later.

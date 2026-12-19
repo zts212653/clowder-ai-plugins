@@ -1,0 +1,471 @@
+import Foundation
+
+/// Mailbox first-layer groups in desktop display order (`packages/shared/src/types/owner-attention.ts`).
+public enum OwnerAttentionGroup: String, Codable, Sendable, CaseIterable, Hashable {
+    case decisions
+    case other
+    case mentions
+    case staleMentions = "stale_mentions"
+    case drafts
+    case reminders
+    case quiet
+}
+
+public struct OwnerAttentionSourceState: Codable, Sendable, Hashable {
+    public let status: String
+    public let exhaustiveness: String
+
+    public init(status: String, exhaustiveness: String) {
+        self.status = status
+        self.exhaustiveness = exhaustiveness
+    }
+}
+
+public struct OwnerAttentionSources: Codable, Sendable, Hashable {
+    public let decisions: OwnerAttentionSourceState
+    public let mentions: OwnerAttentionSourceState
+    public let asks: OwnerAttentionSourceState
+    public let drafts: OwnerAttentionSourceState
+    public let reminders: OwnerAttentionSourceState
+}
+
+public struct OwnerAttentionConsistency: Codable, Sendable, Hashable {
+    public let state: String
+    public let reasons: [String]
+}
+
+public struct OwnerAttentionBadgeCount: Codable, Sendable, Hashable {
+    public let count: Int?
+    public let known: Int
+}
+
+public struct OwnerAttentionCounts: Codable, Sendable, Hashable {
+    public let badge: OwnerAttentionBadgeCount
+    public let groups: [String: Int]
+
+    public func count(for group: OwnerAttentionGroup) -> Int {
+        groups[group.rawValue] ?? 0
+    }
+}
+
+public struct OwnerAttentionHomePlacement: Codable, Sendable, Hashable {
+    public let list: String
+    public let staleSince: Int64?
+}
+
+public struct ApprovalMaterialization: Codable, Sendable, Hashable {
+    public let state: String
+    public let detail: String?
+    public let updatedAt: Int64?
+
+    public init(state: String, detail: String? = nil, updatedAt: Int64? = nil) {
+        self.state = state
+        self.detail = detail
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct ApprovalRoundAnswer: Codable, Sendable, Hashable {
+    public let count: Int
+    public let at: Int64
+}
+
+public struct ApprovalRoundAsk: Codable, Sendable, Hashable {
+    public let messageId: String
+    public let instruction: String
+    public let requestedAt: Int64
+    public let answer: ApprovalRoundAnswer?
+}
+
+public struct ApprovalRoundReplaced: Codable, Sendable, Hashable {
+    public let proposalId: String?
+    public let ask: ApprovalRoundAsk?
+    public let before: [String: JSONValue]?
+}
+
+public struct ApprovalRoundInfo: Codable, Sendable, Hashable {
+    public let key: String
+    public let ask: ApprovalRoundAsk?
+    public let replaced: ApprovalRoundReplaced?
+}
+
+public struct ApprovalCardCoordinate: Codable, Sendable, Hashable {
+    public let threadId: String
+    public let messageId: String
+}
+
+public struct ApprovalNavigation: Codable, Sendable, Hashable {
+    public let state: String
+    public let originRef: JSONValue?
+    public let approvalCardRef: ApprovalCardCoordinate?
+    public let legacyThreadId: String?
+
+    public var threadId: String? {
+        if state == "anchored" {
+            if let t = originRef?["threadId"]?.stringValue, !t.isEmpty { return t }
+            return approvalCardRef?.threadId
+        }
+        if state == "legacy_unanchored" {
+            return legacyThreadId
+        }
+        return nil
+    }
+}
+
+/// Lossless `ApprovalHubItem` matching `packages/shared/src/types/approval-hub.ts`.
+/// `ownerUserId` is optional because `UnifiedAttentionItemV1.approval` inherits `ownerUserId` from the parent snapshot.
+public struct ApprovalHubItem: Codable, Sendable, Hashable {
+    public let proposalId: String
+    public let sourceFeatureId: String
+    public let ownerUserId: String?
+    public let requesterCatId: String
+    public let createdAt: Int64
+    public let expiresAt: Int64?
+    public let inlineApprovable: Bool
+    public let decisionMode: String?
+    public let summary: String
+    public let detail: [String: JSONValue]
+    public let navigation: ApprovalNavigation
+    public let resolution: String
+    public let materialization: ApprovalMaterialization
+    public let round: ApprovalRoundInfo?
+
+    public var isExpiredAtNow: Bool {
+        guard let expiresAt else { return false }
+        return expiresAt < Int64(Date().timeIntervalSince1970 * 1000)
+    }
+
+    public func isExpired(at nowMs: Int64) -> Bool {
+        guard let expiresAt else { return false }
+        return expiresAt < nowMs
+    }
+}
+
+public struct ApprovalProducerManifestEntry: Codable, Sendable, Hashable, Identifiable {
+    public let id: String
+    public let badgeLabel: String?
+    public let label: String?
+    public let cardContractVersion: Int?
+    public let lifecycleVersion: Int?
+    public let decisionSurface: String?
+    public let decisionEndpointBase: String?
+
+    public init(
+        id: String,
+        badgeLabel: String? = nil,
+        label: String? = nil,
+        cardContractVersion: Int? = nil,
+        lifecycleVersion: Int? = nil,
+        decisionSurface: String? = nil,
+        decisionEndpointBase: String? = nil
+    ) {
+        self.id = id
+        self.badgeLabel = badgeLabel
+        self.label = label
+        self.cardContractVersion = cardContractVersion
+        self.lifecycleVersion = lifecycleVersion
+        self.decisionSurface = decisionSurface
+        self.decisionEndpointBase = decisionEndpointBase
+    }
+}
+
+public struct ApprovalHubPendingResponse: Codable, Sendable {
+    public let items: [ApprovalHubItem]
+    public let count: Int
+    public let manifest: [ApprovalProducerManifestEntry]
+    public let identity: JSONValue?
+    public let coverage: JSONValue?
+}
+
+public struct SettledApprovalHubItem: Codable, Sendable, Hashable, Identifiable {
+    public var id: String { "\(sourceFeatureId):\(proposalId)" }
+    public let proposalId: String
+    public let sourceFeatureId: String
+    public let ownerUserId: String
+    public let requesterCatId: String?
+    public let summary: String
+    public let resolution: String
+    public let decidedAt: Int64
+    public let decidedBy: String?
+    public let closedReason: String?
+    public let detail: [String: JSONValue]?
+    public let navigation: ApprovalNavigation?
+    public let materialization: ApprovalMaterialization?
+}
+
+public struct ApprovalHistoryPageMeta: Codable, Sendable, Hashable {
+    public let limit: Int
+    public let nextCursor: String?
+    public let hasMore: Bool
+}
+
+public struct ApprovalHistoryPage: Codable, Sendable {
+    public let items: [SettledApprovalHubItem]
+    public let count: Int
+    public let manifest: [ApprovalProducerManifestEntry]
+    public let page: ApprovalHistoryPageMeta
+    public let identity: JSONValue?
+    public let coverage: JSONValue?
+}
+
+public enum ApprovalHistoryPageResult: Sendable {
+    case ready(ApprovalHistoryPage)
+    case preparing
+}
+
+/// Lossless `UnifiedAttentionItemV1` wrapper for `OwnerAttentionDecisionItem.decision`.
+public struct UnifiedAttentionDecision: Codable, Sendable, Hashable {
+    public let approval: ApprovalHubItem?
+    public let runtimeInteraction: JSONValue?
+    public let choiceRequest: JSONValue?
+    public let collectiveAccountabilityRequest: JSONValue?
+    public let collectiveProjectAttention: JSONValue?
+    public let linkedNeedsMe: [JSONValue]?
+    public let raw: JSONValue
+
+    private enum CodingKeys: String, CodingKey {
+        case approval
+        case runtimeInteraction
+        case choiceRequest
+        case collectiveAccountabilityRequest
+        case collectiveProjectAttention
+        case linkedNeedsMe
+    }
+
+    public init(from decoder: Decoder) throws {
+        let rawVal = try JSONValue(from: decoder)
+        self.raw = rawVal
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.approval = try c.decodeIfPresent(ApprovalHubItem.self, forKey: .approval)
+        self.runtimeInteraction = try c.decodeIfPresent(JSONValue.self, forKey: .runtimeInteraction)
+        self.choiceRequest = try c.decodeIfPresent(JSONValue.self, forKey: .choiceRequest)
+        self.collectiveAccountabilityRequest = try c.decodeIfPresent(JSONValue.self, forKey: .collectiveAccountabilityRequest)
+        self.collectiveProjectAttention = try c.decodeIfPresent(JSONValue.self, forKey: .collectiveProjectAttention)
+        self.linkedNeedsMe = try c.decodeIfPresent([JSONValue].self, forKey: .linkedNeedsMe)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        try raw.encode(to: encoder)
+    }
+
+    /// Mirrors `decisionKindKey` in `host-attention-decision-kind.ts`.
+    public var decisionKindKey: String {
+        if let approval { return "approval:\(approval.sourceFeatureId)" }
+        if let runtime = runtimeInteraction {
+            switch runtime["kind"]?.stringValue {
+            case "conversation_decision": return "conversation_decision"
+            case "approval": return "runtime_approval"
+            case "elicitation": return "runtime_elicitation"
+            default: return "runtime_question"
+            }
+        }
+        if choiceRequest != nil { return "runtime_question" }
+        if collectiveAccountabilityRequest != nil || collectiveProjectAttention != nil { return "collective" }
+        if hasLinkedProducer("f290.collective_work_result") { return "collective" }
+        if hasLinkedProducer("f309.content_review") { return "content_review" }
+        return "other"
+    }
+
+    private func hasLinkedProducer(_ producerId: String) -> Bool {
+        guard let linkedNeedsMe else { return false }
+        return linkedNeedsMe.contains { $0["receipt"]?["producer"]?["producerId"]?.stringValue == producerId }
+    }
+}
+
+public struct OwnerAttentionMentionAfter: Codable, Sendable, Hashable {
+    public let messages: Int
+    public let lastAt: Int64?
+}
+
+public struct OwnerAttentionMentionThread: Codable, Sendable, Hashable {
+    public let leadId: String
+    public let open: Int
+}
+
+public struct OwnerAttentionMentionPayload: Codable, Sendable, Hashable {
+    public let messageId: String
+    public let content: String
+    public let context: String?
+    public let judgement: JSONValue?
+    public let after: OwnerAttentionMentionAfter?
+    public let thread: OwnerAttentionMentionThread?
+    public let snoozedUntil: Int64?
+    public let expectedRevision: Int?
+}
+
+public struct OwnerAttentionDraftPayload: Codable, Sendable, Hashable {
+    public let revision: Int
+    public let updatedAt: Int64
+    public let preview: String
+    public let length: Int
+    public let hasAttachments: Bool
+    public let isPrivate: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case revision, updatedAt, preview, length, hasAttachments
+        case isPrivate = "private"
+    }
+}
+
+public struct OwnerAttentionReminderPayload: Codable, Sendable, Hashable {
+    public let key: String
+    public let category: String
+    public let title: String
+    public let detail: String?
+}
+
+/// Lossless `OwnerAttentionItem` matching `packages/shared/src/types/owner-attention.ts`.
+public struct OwnerAttentionItem: Codable, Sendable, Hashable, Identifiable {
+    public let id: String
+    public let version: String
+    public let group: OwnerAttentionGroup?
+    public let threadId: String?
+    public let threadTitle: String?
+    public let catId: String?
+    public let ask: String?
+    public let at: Int64?
+    public let home: OwnerAttentionHomePlacement?
+    public let kind: String
+    public let decision: UnifiedAttentionDecision?
+    public let mention: OwnerAttentionMentionPayload?
+    public let draft: OwnerAttentionDraftPayload?
+    public let reminder: OwnerAttentionReminderPayload?
+}
+
+public struct OwnerAttentionSnapshotV1: Codable, Sendable {
+    public let v: Int
+    public let ownerUserId: String
+    public let snapshotVersion: Int
+    public let generatedAt: Int64
+    public let status: String
+    public let sources: OwnerAttentionSources
+    public let consistency: OwnerAttentionConsistency
+    public let counts: OwnerAttentionCounts
+    public let items: [OwnerAttentionItem]
+
+    public func items(in group: OwnerAttentionGroup) -> [OwnerAttentionItem] {
+        items.filter { $0.group == group }
+    }
+}
+
+public struct OwnerAttentionActionTarget: Codable, Sendable, Hashable {
+    public let id: String
+    public let version: String
+
+    public init(id: String, version: String) {
+        self.id = id
+        self.version = version
+    }
+}
+
+public struct OwnerAttentionActionRequest: Encodable, Sendable {
+    public let action: String
+    public let items: [OwnerAttentionActionTarget]
+    public let undoId: String?
+    public let needsOwner: Bool?
+
+    public init(action: String, items: [OwnerAttentionActionTarget], undoId: String? = nil, needsOwner: Bool? = nil) {
+        self.action = action
+        self.items = items
+        self.undoId = undoId
+        self.needsOwner = needsOwner
+    }
+}
+
+public struct OwnerAttentionAttemptQuery: Sendable, Hashable {
+    public let intent: String?
+    public let decisionId: String?
+    public let selectedDraftIds: [String]?
+    public let decisionDigest: String?
+    public let operationId: String?
+
+    public init(
+        intent: String? = nil,
+        decisionId: String? = nil,
+        selectedDraftIds: [String]? = nil,
+        decisionDigest: String? = nil,
+        operationId: String? = nil
+    ) {
+        self.intent = intent
+        self.decisionId = decisionId
+        self.selectedDraftIds = selectedDraftIds
+        self.decisionDigest = decisionDigest
+        self.operationId = operationId
+    }
+
+    public var queryItems: [URLQueryItem] {
+        var out: [URLQueryItem] = []
+        if let intent { out.append(URLQueryItem(name: "intent", value: intent)) }
+        if let decisionId { out.append(URLQueryItem(name: "decisionId", value: decisionId)) }
+        if let selectedDraftIds, !selectedDraftIds.isEmpty {
+            out.append(URLQueryItem(name: "selectedDraftIds", value: selectedDraftIds.joined(separator: ",")))
+        }
+        if let decisionDigest { out.append(URLQueryItem(name: "decisionDigest", value: decisionDigest)) }
+        if let operationId { out.append(URLQueryItem(name: "operationId", value: operationId)) }
+        return out
+    }
+}
+
+public struct OwnerAttentionAttemptResult: Codable, Sendable, Hashable {
+    public let outcome: String
+    public let reason: String?
+}
+
+public struct OwnerAttentionItemReadV1: Codable, Sendable {
+    public let v: Int
+    public let ownerUserId: String
+    public let id: String
+    public let readAt: Int64
+    public let state: String
+    public let item: OwnerAttentionItem?
+    public let hiddenBy: String?
+    public let settled: JSONValue?
+    public let reason: String?
+    public let attempt: OwnerAttentionAttemptResult?
+}
+
+public struct OwnerAttentionActionResponse: Codable, Sendable {
+    public let ok: Bool?
+    public let outcome: String?
+    public let reason: String?
+    public let undoId: String?
+    public let items: [OwnerAttentionItemReadV1]?
+}
+
+public struct ThreadAttentionGroup: Codable, Sendable, Hashable, Identifiable {
+    public let id: String
+    public let name: String?
+    public let threadIds: [String]?
+}
+
+public struct ThreadAttentionConfigResponse: Codable, Sendable {
+    public let groups: [ThreadAttentionGroup]
+}
+
+public struct HostCatMetadata: Codable, Sendable, Hashable, Identifiable {
+    public let id: String
+    public let displayName: String?
+    public let nickname: String?
+    public let variantLabel: String?
+    public let defaultModel: String?
+    public let clientId: String?
+    public let mentionPatterns: [String]?
+    public let cli: JSONValue?
+    public let agyProfile: JSONValue?
+    public let configurationSource: String?
+
+    public var label: String {
+        if let nickname, !nickname.isEmpty { return nickname }
+        if let displayName, !displayName.isEmpty { return displayName }
+        return id
+    }
+}
+
+public struct HostCatsMetadataResponse: Codable, Sendable {
+    public let cats: [HostCatMetadata]
+}
+
+public struct AttentionChangedEvent: Codable, Sendable, Hashable {
+    public let snapshotVersion: Int?
+    public let generatedAt: Int64
+}

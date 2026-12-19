@@ -648,7 +648,18 @@ export class Sync {
       case 'proposal_updated':
         this.#proposalUpdated(payload);
         return;
+      case 'owner_attention_changed':
+        this.#attentionChanged(payload);
+        return;
     }
+  }
+
+  #attentionChanged(payload: unknown): void {
+    const p = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
+    const snapshotVersion = typeof p.snapshotVersion === 'number' && Number.isFinite(p.snapshotVersion) ? p.snapshotVersion : null;
+    const generatedAt = typeof p.generatedAt === 'number' && Number.isFinite(p.generatedAt) ? p.generatedAt : this.#now();
+    this.homeData.soon();
+    this.#o.hub.publish('attention', { ...(snapshotVersion !== null ? { snapshotVersion } : {}), generatedAt });
   }
 
   #proposalUpdated(payload: unknown): void {

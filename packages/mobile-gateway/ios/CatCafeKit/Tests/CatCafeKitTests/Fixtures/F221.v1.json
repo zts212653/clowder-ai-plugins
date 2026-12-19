@@ -1,0 +1,961 @@
+{
+  "v": 1,
+  "producerId": "F221",
+  "cardContractVersion": 1,
+  "cases": [
+    {
+      "input": {
+        "name": "pending",
+        "item": {
+          "proposalId": "example-taste",
+          "sourceFeatureId": "F221",
+          "ownerUserId": "example-owner",
+          "requesterCatId": "example-cat",
+          "createdAt": 1700000000000,
+          "inlineApprovable": true,
+          "summary": "Example taste proposal",
+          "detail": {
+            "takeaway": "Keep the original wording",
+            "scene": "An example scene",
+            "dimension": "authentic-expression",
+            "privacy": "public",
+            "tags": ["example"],
+            "quotes": ["The whole first sentence.", "A separate second sentence."],
+            "decisionDigest": "example-displayed-digest"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "event",
+              "anchor": "example-event",
+              "summary": "Example only"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-taste-card"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-taste",
+          "status": "pending"
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        }
+      },
+      "expected": {
+        "producerId": "F221",
+        "cardContractVersion": 1,
+        "proposalId": "example-taste",
+        "title": "Example taste proposal",
+        "mode": "native",
+        "read": "/api/taste-proposals/example-taste",
+        "content": {
+          "takeaway": "Keep the original wording",
+          "scene": "An example scene",
+          "dimension": "authentic-expression",
+          "tags": ["example"],
+          "privacy": "public",
+          "originalOpen": true,
+          "quotes": ["The whole first sentence.", "A separate second sentence."],
+          "correctionReason": null,
+          "patch": null
+        },
+        "fields": [
+          {
+            "copyKey": "domainApprovalCopy.scene",
+            "kind": "text",
+            "value": "An example scene"
+          },
+          {
+            "copyKey": "domainApprovalCopy.dimension",
+            "kind": "copy",
+            "value": "domainApprovalCopy.dimensions.authentic-expression"
+          },
+          {
+            "copyKey": "domainApprovalCopy.tags",
+            "kind": "text",
+            "value": "example"
+          },
+          {
+            "copyKey": "domainApprovalCopy.privacy",
+            "kind": "copy",
+            "value": "domainApprovalCopy.public"
+          }
+        ],
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": true,
+            "copyKey": "domainApprovalCopy.approve",
+            "request": {
+              "method": "POST",
+              "path": "/api/taste-proposals/example-taste/approve",
+              "body": {
+                "decisionDigest": "example-displayed-digest"
+              }
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": true,
+            "copyKey": "domainApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/taste-proposals/example-taste/reject"
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "approving",
+        "item": {
+          "proposalId": "example-taste",
+          "sourceFeatureId": "F221",
+          "ownerUserId": "example-owner",
+          "requesterCatId": "example-cat",
+          "createdAt": 1700000000000,
+          "inlineApprovable": false,
+          "summary": "Example taste proposal",
+          "detail": {
+            "takeaway": "Keep the original wording",
+            "scene": "An example scene",
+            "dimension": "authentic-expression",
+            "privacy": "public",
+            "tags": ["example"],
+            "quotes": ["The whole first sentence.", "A separate second sentence."],
+            "decisionDigest": "example-displayed-digest"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "event",
+              "anchor": "example-event",
+              "summary": "Example only"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-taste-card"
+            }
+          },
+          "resolution": "accepted",
+          "materialization": {
+            "state": "outcome_unknown"
+          }
+        },
+        "original": {
+          "proposalId": "example-taste",
+          "status": "approving"
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        }
+      },
+      "expected": {
+        "producerId": "F221",
+        "cardContractVersion": 1,
+        "proposalId": "example-taste",
+        "title": "Example taste proposal",
+        "mode": "native",
+        "read": "/api/taste-proposals/example-taste",
+        "content": {
+          "takeaway": "Keep the original wording",
+          "scene": "An example scene",
+          "dimension": "authentic-expression",
+          "tags": ["example"],
+          "privacy": "public",
+          "originalOpen": true,
+          "quotes": ["The whole first sentence.", "A separate second sentence."],
+          "correctionReason": null,
+          "patch": null
+        },
+        "fields": [
+          {
+            "copyKey": "domainApprovalCopy.scene",
+            "kind": "text",
+            "value": "An example scene"
+          },
+          {
+            "copyKey": "domainApprovalCopy.dimension",
+            "kind": "copy",
+            "value": "domainApprovalCopy.dimensions.authentic-expression"
+          },
+          {
+            "copyKey": "domainApprovalCopy.tags",
+            "kind": "text",
+            "value": "example"
+          },
+          {
+            "copyKey": "domainApprovalCopy.privacy",
+            "kind": "copy",
+            "value": "domainApprovalCopy.public"
+          }
+        ],
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": true,
+            "copyKey": "domainApprovalCopy.resume",
+            "request": {
+              "method": "POST",
+              "path": "/api/taste-proposals/example-taste/approve",
+              "body": {
+                "decisionDigest": "example-displayed-digest"
+              }
+            }
+          }
+        ],
+        "receiptKeys": ["domainApprovalCopy.accepted.outcome_unknown"]
+      }
+    },
+    {
+      "input": {
+        "name": "approved",
+        "item": {
+          "proposalId": "example-taste",
+          "sourceFeatureId": "F221",
+          "ownerUserId": "example-owner",
+          "requesterCatId": "example-cat",
+          "createdAt": 1700000000000,
+          "inlineApprovable": false,
+          "summary": "Example taste proposal",
+          "detail": {
+            "takeaway": "Keep the original wording",
+            "scene": "An example scene",
+            "dimension": "authentic-expression",
+            "privacy": "public",
+            "tags": ["example"],
+            "quotes": ["The whole first sentence.", "A separate second sentence."],
+            "decisionDigest": "example-displayed-digest"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "event",
+              "anchor": "example-event",
+              "summary": "Example only"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-taste-card"
+            }
+          },
+          "resolution": "accepted",
+          "materialization": {
+            "state": "succeeded",
+            "effectProofRef": "taste:example-effect"
+          }
+        },
+        "original": {
+          "proposalId": "example-taste",
+          "status": "approved"
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        }
+      },
+      "expected": {
+        "producerId": "F221",
+        "cardContractVersion": 1,
+        "proposalId": "example-taste",
+        "title": "Example taste proposal",
+        "mode": "native",
+        "read": "/api/taste-proposals/example-taste",
+        "content": {
+          "takeaway": "Keep the original wording",
+          "scene": "An example scene",
+          "dimension": "authentic-expression",
+          "tags": ["example"],
+          "privacy": "public",
+          "originalOpen": true,
+          "quotes": ["The whole first sentence.", "A separate second sentence."],
+          "correctionReason": null,
+          "patch": null
+        },
+        "fields": [
+          {
+            "copyKey": "domainApprovalCopy.scene",
+            "kind": "text",
+            "value": "An example scene"
+          },
+          {
+            "copyKey": "domainApprovalCopy.dimension",
+            "kind": "copy",
+            "value": "domainApprovalCopy.dimensions.authentic-expression"
+          },
+          {
+            "copyKey": "domainApprovalCopy.tags",
+            "kind": "text",
+            "value": "example"
+          },
+          {
+            "copyKey": "domainApprovalCopy.privacy",
+            "kind": "copy",
+            "value": "domainApprovalCopy.public"
+          }
+        ],
+        "actions": [],
+        "receiptKeys": ["domainApprovalCopy.accepted.succeeded"]
+      }
+    },
+    {
+      "input": {
+        "name": "rejected",
+        "item": {
+          "proposalId": "example-taste",
+          "sourceFeatureId": "F221",
+          "ownerUserId": "example-owner",
+          "requesterCatId": "example-cat",
+          "createdAt": 1700000000000,
+          "inlineApprovable": false,
+          "summary": "Example taste proposal",
+          "detail": {
+            "takeaway": "Keep the original wording",
+            "scene": "An example scene",
+            "dimension": "authentic-expression",
+            "privacy": "public",
+            "tags": ["example"],
+            "quotes": ["The whole first sentence.", "A separate second sentence."],
+            "decisionDigest": "example-displayed-digest"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "event",
+              "anchor": "example-event",
+              "summary": "Example only"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-taste-card"
+            }
+          },
+          "resolution": "rejected",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-taste",
+          "status": "rejected"
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        }
+      },
+      "expected": {
+        "producerId": "F221",
+        "cardContractVersion": 1,
+        "proposalId": "example-taste",
+        "title": "Example taste proposal",
+        "mode": "native",
+        "read": "/api/taste-proposals/example-taste",
+        "content": {
+          "takeaway": "Keep the original wording",
+          "scene": "An example scene",
+          "dimension": "authentic-expression",
+          "tags": ["example"],
+          "privacy": "public",
+          "originalOpen": true,
+          "quotes": ["The whole first sentence.", "A separate second sentence."],
+          "correctionReason": null,
+          "patch": null
+        },
+        "fields": [
+          {
+            "copyKey": "domainApprovalCopy.scene",
+            "kind": "text",
+            "value": "An example scene"
+          },
+          {
+            "copyKey": "domainApprovalCopy.dimension",
+            "kind": "copy",
+            "value": "domainApprovalCopy.dimensions.authentic-expression"
+          },
+          {
+            "copyKey": "domainApprovalCopy.tags",
+            "kind": "text",
+            "value": "example"
+          },
+          {
+            "copyKey": "domainApprovalCopy.privacy",
+            "kind": "copy",
+            "value": "domainApprovalCopy.public"
+          }
+        ],
+        "actions": [],
+        "receiptKeys": ["domainApprovalCopy.rejectedResult"]
+      }
+    },
+    {
+      "input": {
+        "name": "status-unverified",
+        "item": {
+          "proposalId": "example-taste",
+          "sourceFeatureId": "F221",
+          "ownerUserId": "example-owner",
+          "requesterCatId": "example-cat",
+          "createdAt": 1700000000000,
+          "inlineApprovable": true,
+          "summary": "Example taste proposal",
+          "detail": {
+            "takeaway": "Keep the original wording",
+            "scene": "An example scene",
+            "dimension": "authentic-expression",
+            "privacy": "public",
+            "tags": ["example"],
+            "quotes": ["The whole first sentence.", "A separate second sentence."],
+            "decisionDigest": "example-displayed-digest"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "event",
+              "anchor": "example-event",
+              "summary": "Example only"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-taste-card"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": null,
+        "ui": {
+          "verified": false,
+          "now": 1700000001000
+        }
+      },
+      "expected": {
+        "producerId": "F221",
+        "cardContractVersion": 1,
+        "proposalId": "example-taste",
+        "title": "Example taste proposal",
+        "mode": "read-only",
+        "read": "/api/taste-proposals/example-taste",
+        "content": {
+          "takeaway": "Keep the original wording",
+          "scene": "An example scene",
+          "dimension": "authentic-expression",
+          "tags": ["example"],
+          "privacy": "public",
+          "originalOpen": true,
+          "quotes": ["The whole first sentence.", "A separate second sentence."],
+          "correctionReason": null,
+          "patch": null
+        },
+        "fields": [
+          {
+            "copyKey": "domainApprovalCopy.scene",
+            "kind": "text",
+            "value": "An example scene"
+          },
+          {
+            "copyKey": "domainApprovalCopy.dimension",
+            "kind": "copy",
+            "value": "domainApprovalCopy.dimensions.authentic-expression"
+          },
+          {
+            "copyKey": "domainApprovalCopy.tags",
+            "kind": "text",
+            "value": "example"
+          },
+          {
+            "copyKey": "domainApprovalCopy.privacy",
+            "kind": "copy",
+            "value": "domainApprovalCopy.public"
+          }
+        ],
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": false,
+            "copyKey": "domainApprovalCopy.approve",
+            "request": {
+              "method": "POST",
+              "path": "/api/taste-proposals/example-taste/approve",
+              "body": {
+                "decisionDigest": "example-displayed-digest"
+              }
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": false,
+            "copyKey": "domainApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/taste-proposals/example-taste/reject"
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "writing",
+        "item": {
+          "proposalId": "example-taste",
+          "sourceFeatureId": "F221",
+          "ownerUserId": "example-owner",
+          "requesterCatId": "example-cat",
+          "createdAt": 1700000000000,
+          "inlineApprovable": true,
+          "summary": "Example taste proposal",
+          "detail": {
+            "takeaway": "Keep the original wording",
+            "scene": "An example scene",
+            "dimension": "authentic-expression",
+            "privacy": "public",
+            "tags": ["example"],
+            "quotes": ["The whole first sentence.", "A separate second sentence."],
+            "decisionDigest": "example-displayed-digest"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "event",
+              "anchor": "example-event",
+              "summary": "Example only"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-taste-card"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-taste",
+          "status": "pending"
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000,
+          "busy": true
+        }
+      },
+      "expected": {
+        "producerId": "F221",
+        "cardContractVersion": 1,
+        "proposalId": "example-taste",
+        "title": "Example taste proposal",
+        "mode": "native",
+        "read": "/api/taste-proposals/example-taste",
+        "content": {
+          "takeaway": "Keep the original wording",
+          "scene": "An example scene",
+          "dimension": "authentic-expression",
+          "tags": ["example"],
+          "privacy": "public",
+          "originalOpen": true,
+          "quotes": ["The whole first sentence.", "A separate second sentence."],
+          "correctionReason": null,
+          "patch": null
+        },
+        "fields": [
+          {
+            "copyKey": "domainApprovalCopy.scene",
+            "kind": "text",
+            "value": "An example scene"
+          },
+          {
+            "copyKey": "domainApprovalCopy.dimension",
+            "kind": "copy",
+            "value": "domainApprovalCopy.dimensions.authentic-expression"
+          },
+          {
+            "copyKey": "domainApprovalCopy.tags",
+            "kind": "text",
+            "value": "example"
+          },
+          {
+            "copyKey": "domainApprovalCopy.privacy",
+            "kind": "copy",
+            "value": "domainApprovalCopy.public"
+          }
+        ],
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": false,
+            "copyKey": "domainApprovalCopy.submitting",
+            "request": {
+              "method": "POST",
+              "path": "/api/taste-proposals/example-taste/approve",
+              "body": {
+                "decisionDigest": "example-displayed-digest"
+              }
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": false,
+            "copyKey": "domainApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/taste-proposals/example-taste/reject"
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "expired-clear",
+        "item": {
+          "proposalId": "example-taste",
+          "sourceFeatureId": "F221",
+          "ownerUserId": "example-owner",
+          "requesterCatId": "example-cat",
+          "createdAt": 1700000000000,
+          "inlineApprovable": true,
+          "summary": "Example taste proposal",
+          "detail": {
+            "takeaway": "Keep the original wording",
+            "scene": "An example scene",
+            "dimension": "authentic-expression",
+            "privacy": "public",
+            "tags": ["example"],
+            "quotes": ["The whole first sentence.", "A separate second sentence."],
+            "decisionDigest": "example-displayed-digest"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "event",
+              "anchor": "example-event",
+              "summary": "Example only"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-taste-card"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          },
+          "expiresAt": 1699999999999
+        },
+        "original": {
+          "proposalId": "example-taste",
+          "status": "pending"
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        }
+      },
+      "expected": {
+        "producerId": "F221",
+        "cardContractVersion": 1,
+        "proposalId": "example-taste",
+        "title": "Example taste proposal",
+        "mode": "native",
+        "read": "/api/taste-proposals/example-taste",
+        "content": {
+          "takeaway": "Keep the original wording",
+          "scene": "An example scene",
+          "dimension": "authentic-expression",
+          "tags": ["example"],
+          "privacy": "public",
+          "originalOpen": true,
+          "quotes": ["The whole first sentence.", "A separate second sentence."],
+          "correctionReason": null,
+          "patch": null
+        },
+        "fields": [
+          {
+            "copyKey": "domainApprovalCopy.scene",
+            "kind": "text",
+            "value": "An example scene"
+          },
+          {
+            "copyKey": "domainApprovalCopy.dimension",
+            "kind": "copy",
+            "value": "domainApprovalCopy.dimensions.authentic-expression"
+          },
+          {
+            "copyKey": "domainApprovalCopy.tags",
+            "kind": "text",
+            "value": "example"
+          },
+          {
+            "copyKey": "domainApprovalCopy.privacy",
+            "kind": "copy",
+            "value": "domainApprovalCopy.public"
+          }
+        ],
+        "actions": [
+          {
+            "id": "reject",
+            "enabled": true,
+            "copyKey": "domainApprovalCopy.clear",
+            "request": {
+              "method": "POST",
+              "path": "/api/taste-proposals/example-taste/reject"
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "unknown-dimension",
+        "item": {
+          "proposalId": "example-taste",
+          "sourceFeatureId": "F221",
+          "ownerUserId": "example-owner",
+          "requesterCatId": "example-cat",
+          "createdAt": 1700000000000,
+          "inlineApprovable": true,
+          "summary": "Example taste proposal",
+          "detail": {
+            "takeaway": "Keep the original wording",
+            "scene": "An example scene",
+            "dimension": "example-unknown-dimension",
+            "privacy": "public",
+            "tags": ["example"],
+            "quotes": ["The whole first sentence.", "A separate second sentence."],
+            "decisionDigest": "example-displayed-digest"
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "event",
+              "anchor": "example-event",
+              "summary": "Example only"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-taste-card"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-taste",
+          "status": "pending"
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        }
+      },
+      "expected": {
+        "producerId": "F221",
+        "cardContractVersion": 1,
+        "proposalId": "example-taste",
+        "title": "Example taste proposal",
+        "mode": "native",
+        "read": "/api/taste-proposals/example-taste",
+        "content": {
+          "takeaway": "Keep the original wording",
+          "scene": "An example scene",
+          "dimension": "example-unknown-dimension",
+          "tags": ["example"],
+          "privacy": "public",
+          "originalOpen": true,
+          "quotes": ["The whole first sentence.", "A separate second sentence."],
+          "correctionReason": null,
+          "patch": null
+        },
+        "fields": [
+          {
+            "copyKey": "domainApprovalCopy.scene",
+            "kind": "text",
+            "value": "An example scene"
+          },
+          {
+            "copyKey": "domainApprovalCopy.dimension",
+            "kind": "copy",
+            "value": "domainApprovalCopy.unknown"
+          },
+          {
+            "copyKey": "domainApprovalCopy.tags",
+            "kind": "text",
+            "value": "example"
+          },
+          {
+            "copyKey": "domainApprovalCopy.privacy",
+            "kind": "copy",
+            "value": "domainApprovalCopy.public"
+          }
+        ],
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": true,
+            "copyKey": "domainApprovalCopy.approve",
+            "request": {
+              "method": "POST",
+              "path": "/api/taste-proposals/example-taste/approve",
+              "body": {
+                "decisionDigest": "example-displayed-digest"
+              }
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": true,
+            "copyKey": "domainApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/taste-proposals/example-taste/reject"
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    },
+    {
+      "input": {
+        "name": "sensitive-correction",
+        "item": {
+          "proposalId": "example-taste",
+          "sourceFeatureId": "F221",
+          "ownerUserId": "example-owner",
+          "requesterCatId": "example-cat",
+          "createdAt": 1700000000000,
+          "inlineApprovable": true,
+          "summary": "Example taste proposal",
+          "detail": {
+            "takeaway": "Keep the original wording",
+            "scene": "An example scene",
+            "dimension": "authentic-expression",
+            "privacy": "sensitive",
+            "tags": ["example"],
+            "quotes": ["The whole first sentence.", "A separate second sentence."],
+            "decisionDigest": "example-displayed-digest",
+            "correction": {
+              "reason": "owner_correction",
+              "suggestedPatch": {
+                "scene": "Corrected example",
+                "quotes": ["The corrected original sentence"]
+              }
+            }
+          },
+          "navigation": {
+            "state": "anchored",
+            "originRef": {
+              "kind": "event",
+              "anchor": "example-event",
+              "summary": "Example only"
+            },
+            "approvalCardRef": {
+              "threadId": "example-origin",
+              "messageId": "example-taste-card"
+            }
+          },
+          "resolution": "open",
+          "materialization": {
+            "state": "not_started"
+          }
+        },
+        "original": {
+          "proposalId": "example-taste",
+          "status": "pending"
+        },
+        "ui": {
+          "verified": true,
+          "now": 1700000001000
+        }
+      },
+      "expected": {
+        "producerId": "F221",
+        "cardContractVersion": 1,
+        "proposalId": "example-taste",
+        "title": "Example taste proposal",
+        "mode": "native",
+        "read": "/api/taste-proposals/example-taste",
+        "content": {
+          "takeaway": "Keep the original wording",
+          "scene": "An example scene",
+          "dimension": "authentic-expression",
+          "tags": ["example"],
+          "privacy": "sensitive",
+          "originalOpen": false,
+          "quotes": ["The whole first sentence.", "A separate second sentence."],
+          "correctionReason": "owner_correction",
+          "patch": {
+            "scene": "Corrected example",
+            "quotes": ["The corrected original sentence"]
+          }
+        },
+        "fields": [
+          {
+            "copyKey": "domainApprovalCopy.scene",
+            "kind": "text",
+            "value": "An example scene"
+          },
+          {
+            "copyKey": "domainApprovalCopy.dimension",
+            "kind": "copy",
+            "value": "domainApprovalCopy.dimensions.authentic-expression"
+          },
+          {
+            "copyKey": "domainApprovalCopy.tags",
+            "kind": "text",
+            "value": "example"
+          },
+          {
+            "copyKey": "domainApprovalCopy.privacy",
+            "kind": "copy",
+            "value": "domainApprovalCopy.sensitive"
+          }
+        ],
+        "actions": [
+          {
+            "id": "approve",
+            "enabled": true,
+            "copyKey": "domainApprovalCopy.approve",
+            "request": {
+              "method": "POST",
+              "path": "/api/taste-proposals/example-taste/approve",
+              "body": {
+                "decisionDigest": "example-displayed-digest"
+              }
+            }
+          },
+          {
+            "id": "reject",
+            "enabled": true,
+            "copyKey": "domainApprovalCopy.reject",
+            "request": {
+              "method": "POST",
+              "path": "/api/taste-proposals/example-taste/reject"
+            }
+          }
+        ],
+        "receiptKeys": []
+      }
+    }
+  ],
+  "rounds": []
+}
