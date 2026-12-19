@@ -193,7 +193,25 @@ final class PhoneTodoBilingualUITests: XCTestCase {
         undoBtn.tap()
         must(element("todoMention-mention:msg_demo_mention_1"), 8, tag: "mention-restored-after-undo")
 
-        // 3. Approve F221 Taste card -> verify request carries decisionDigest.
+        // 2b. Mark @you mention Done -> open Handled -> tap Return to to-do -> return to Needs me and verify
+        //     the restored mention clears the prior local Done receipt and exposes live action buttons again.
+        let doneBtn = app.buttons["todoMentionDone-mention:msg_demo_mention_1"]
+        must(doneBtn, 6, tag: "mention-done-btn")
+        doneBtn.tap()
+        XCTAssertTrue(
+            app.buttons["todoUndoButton"].waitForExistence(timeout: 6),
+            "Marking mention done shows undo banner"
+        )
+        app.buttons["todoTabHandled"].tap()
+        let restoreTopBtn = app.buttons["todoHistoryRestore-0"]
+        must(restoreTopBtn, 8, tag: "handled-restore-top")
+        restoreTopBtn.tap()
+        app.buttons["todoTabNeedsMe"].tap()
+        scrollTo(element("todoMention-mention:msg_demo_mention_1"), maxSwipes: 14)
+        must(app.buttons["todoMentionDone-mention:msg_demo_mention_1"], 8, tag: "restored-mention-done-live")
+        must(app.buttons["todoMentionIgnore-mention:msg_demo_mention_1"], 6, tag: "restored-mention-ignore-live")
+
+        // 3. Approve F221 Taste card -> verify request carries decisionDigest and retained result row stays visible in place.
         let seqBeforeTaste = mock.lastSeq()
         scrollUpTo(element("todoNativeCard-F221-taste_demo_1"), maxSwipes: 12)
         let tasteApprove = app.buttons["todoAction-taste_demo_1-approve"]
@@ -211,6 +229,10 @@ final class PhoneTodoBilingualUITests: XCTestCase {
         }
         XCTAssertNotNil(tasteReq, "F221 approve must hit POST /v1/taste-proposals/taste_demo_1/approve")
         XCTAssertEqual(tasteReq?.body?["decisionDigest"] as? String, "sha256:demo_taste_digest_1", "F221 approve must carry decisionDigest")
+        XCTAssertTrue(
+            element("todoNativeCard-F221-taste_demo_1").exists,
+            "Approved F221 card must retain its result row in place until the To-do panel closes"
+        )
 
         // 4. Approve F128 Round via Approve all -> verify both proposals post approve.
         let seqBeforeRound = mock.lastSeq()

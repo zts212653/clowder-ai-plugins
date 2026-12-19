@@ -14,6 +14,9 @@ struct TodoTransientReceipt: Equatable {
     let text: String
     let isError: Bool
     let isUnconfirmed: Bool
+    /// Non-nil when this receipt came from a mailbox-owned action (`mark_done`, `ignore`, `not_now`, ...),
+    /// nil for producer approval card writes (mirrors desktop `HostAttentionOutcome.unconfirmed.action`).
+    let mailboxAction: String?
     let undoId: String?
     let undoAction: String?
     let targets: [OwnerAttentionActionTarget]
@@ -22,6 +25,7 @@ struct TodoTransientReceipt: Equatable {
         text: String,
         isError: Bool,
         isUnconfirmed: Bool = false,
+        mailboxAction: String? = nil,
         undoId: String? = nil,
         undoAction: String? = nil,
         targets: [OwnerAttentionActionTarget] = []
@@ -29,6 +33,7 @@ struct TodoTransientReceipt: Equatable {
         self.text = text
         self.isError = isError
         self.isUnconfirmed = isUnconfirmed
+        self.mailboxAction = mailboxAction
         self.undoId = undoId
         self.undoAction = undoAction
         self.targets = targets
@@ -89,10 +94,21 @@ final class TodoStore {
 
     /// Items currently submitting a write (`OwnerAttentionItem.id`).
     private(set) var writingItemIds: Set<String> = []
+    /// Items currently running a read-only re-read (`rereadItem`).
+    private(set) var rereadingItemIds: Set<String> = []
+    /// Items actively being edited so a background refresh never unmounts them.
+    private(set) var editingItemIds: Set<String> = []
     /// Items confirmed settled/gone during the current panel opening; kept visible with receipts until panel closes.
     private(set) var decidedItemIds: Set<String> = []
     private(set) var receiptsByItemId: [String: TodoTransientReceipt] = [:]
+    /// Open-row warning notices (non-blocking; mirrors desktop `state.notices` vs `resultsById`).
+    private(set) var noticesByItemId: [String: String] = [:]
     private(set) var lastUndoBanner: TodoTransientReceipt?
+
+    /// Display order & retained copies of rows kept in place while writing, editing, or showing a receipt
+    /// (mirrors desktop `host-attention-store.ts` `order` + `retainedItemsById` + `getVisibleItems()`).
+    private(set) var displayOrder: [String] = []
+    private(set) var retainedItemsById: [String: OwnerAttentionItem] = [:]
 
     /// Pending write attempts & observed HTTP status for read-only re-read (`rereadItem`), never re-written.
     private var pendingAttempts: [String: OwnerAttentionAttemptQuery] = [:]
@@ -205,9 +221,14 @@ final class TodoStore {
         revisionSentProposalIds = []
         revisionSendingProposalIds = []
         writingItemIds = []
+        rereadingItemIds = []
+        editingItemIds = []
         decidedItemIds = []
         receiptsByItemId = [:]
+        noticesByItemId = [:]
         lastUndoBanner = nil
+        displayOrder = []
+        retainedItemsById = [:]
         pendingAttempts = [:]
         writeSeenByItemId = [:]
         draftFullText = [:]
@@ -230,12 +251,117 @@ final class TodoStore {
         restoredHistoryKeys = []
     }
 
+    /// Mirrors `mustKeep` in desktop `host-attention-store-state.ts`.
+    private func mustKeep(_ id: String) -> Bool {
+        editingItemIds.contains(id) || writingItemIds.contains(id) || receiptsByItemId[id] != nil
+    }
+
+    /// Mirrors `getVisibleItems()` in desktop `host-attention-store.ts`:
+    /// listed items in host order, with kept rows (writing / editing / settled / unconfirmed) left in place.
+    /// Authoritative badge count always reads raw `snapshot?.counts.badge`, never `visibleItems`.
+    var visibleItems: [OwnerAttentionItem] {
+        let listedList = snapshot?.items ?? []
+        var listed: [String: OwnerAttentionItem] = [:]
+        listed.reserveCapacity(listedList.count)
+        for item in listedList { listed[item.id] = item }
+        var rows: [OwnerAttentionItem] = []
+        var seen = Set<String>()
+        for id in displayOrder + listedList.map(\.id) {
+            guard !seen.contains(id) else { continue }
+            let now = listed[id]
+            let kept = mustKeep(id) ? retainedItemsById[id] : nil
+            let item: OwnerAttentionItem? = (now != nil && !(now?.group == nil && kept != nil)) ? now : kept
+            guard let item else { continue }
+            seen.insert(id)
+            rows.append(item)
+        }
+        return rows
+    }
+
+    func visibleItems(in group: OwnerAttentionGroup) -> [OwnerAttentionItem] {
+        visibleItems.filter { $0.group == group }
+    }
+
+    /// Mirrors `mergeDisplayOrder` in desktop `host-attention-order.ts`.
+    private static func mergeDisplayOrder(
+        previousOrder: [String],
+        incomingIds: [String],
+        keptIds: Set<String>
+    ) -> [String] {
+        let incoming = Set(incomingIds)
+        var attachedBeforeFirst: [String] = []
+        var attachedAfter: [String: [String]] = [:]
+        var anchor: String? = nil
+        for id in previousOrder {
+            if incoming.contains(id) {
+                anchor = id
+                continue
+            }
+            guard keptIds.contains(id) else { continue }
+            if let anchor {
+                attachedAfter[anchor, default: []].append(id)
+            } else {
+                attachedBeforeFirst.append(id)
+            }
+        }
+        var placed = Set<String>()
+        var order: [String] = []
+        func push(_ id: String) {
+            guard !placed.contains(id) else { return }
+            placed.insert(id)
+            order.append(id)
+        }
+        for id in attachedBeforeFirst { push(id) }
+        for id in incomingIds {
+            push(id)
+            for kept in attachedAfter[id] ?? [] { push(kept) }
+        }
+        for id in keptIds.sorted() { push(id) }
+        return order
+    }
+
+    func setEditing(_ itemId: String, editing: Bool) {
+        if editing {
+            editingItemIds.insert(itemId)
+            if let current = snapshot?.items.first(where: { $0.id == itemId }) ?? retainedItemsById[itemId] {
+                retainedItemsById[itemId] = current
+            }
+        } else {
+            editingItemIds.remove(itemId)
+            if !mustKeep(itemId) {
+                retainedItemsById.removeValue(forKey: itemId)
+            }
+        }
+    }
+
+    /// Mirrors `onPanelClose()` in desktop `host-attention-store.ts`:
+    /// Confirmed/settled result rows leave when the panel closes; unconfirmed rows, their retained snapshots,
+    /// and their `pendingAttempts` survive across close/reopen so the user can only re-read, never double-write.
     func onPanelClose() {
+        let leaving = Set(receiptsByItemId.compactMap { $0.value.isUnconfirmed ? nil : $0.key })
+        let keptReceipts = receiptsByItemId.filter { $0.value.isUnconfirmed }
+        let keptIds = Set(keptReceipts.keys)
+        receiptsByItemId = keptReceipts
         decidedItemIds = []
-        receiptsByItemId = [:]
+        pendingAttempts = pendingAttempts.filter { keptIds.contains($0.key) }
+        writeSeenByItemId = writeSeenByItemId.filter { keptIds.contains($0.key) }
+        retainedItemsById = retainedItemsById.filter { keptIds.contains($0.key) || editingItemIds.contains($0.key) }
+        displayOrder = displayOrder.filter { !leaving.contains($0) }
+        if let current = snapshot, !leaving.isEmpty {
+            snapshot = OwnerAttentionSnapshotV1(
+                v: current.v,
+                ownerUserId: current.ownerUserId,
+                snapshotVersion: current.snapshotVersion,
+                generatedAt: current.generatedAt,
+                status: current.status,
+                sources: current.sources,
+                consistency: current.consistency,
+                counts: current.counts,
+                items: current.items.filter { !leaving.contains($0.id) }
+            )
+        }
         lastUndoBanner = nil
-        pendingAttempts = [:]
-        writeSeenByItemId = [:]
+        noticesByItemId = [:]
     }
 
     private func ensurePairingScope(for client: GatewayClient) -> Int {
@@ -320,6 +446,21 @@ final class TodoStore {
             }
             // Strictly increasing per owner (even on fresh=1): lower or equal snapshotVersion never overwrites newer state.
             if snapshot == nil || next.snapshotVersion > lastAppliedSnapshotVersion {
+                let incomingIds = next.items.map(\.id)
+                var retained: [String: OwnerAttentionItem] = [:]
+                for existing in (snapshot?.items ?? []) + Array(retainedItemsById.values) {
+                    if mustKeep(existing.id), retained[existing.id] == nil {
+                        retained[existing.id] = retainedItemsById[existing.id] ?? existing
+                    }
+                }
+                let listed = Set(incomingIds)
+                let kept = Set(retained.keys.filter { !listed.contains($0) })
+                displayOrder = Self.mergeDisplayOrder(
+                    previousOrder: displayOrder,
+                    incomingIds: incomingIds,
+                    keptIds: kept
+                )
+                retainedItemsById = retained
                 activeOwnerUserId = next.ownerUserId
                 lastAppliedSnapshotVersion = next.snapshotVersion
                 snapshot = next
@@ -544,6 +685,8 @@ final class TodoStore {
         else { return }
 
         let proposalId = approval.proposalId
+        retainedItemsById[item.id] = item
+        noticesByItemId.removeValue(forKey: item.id)
         writingItemIds.insert(item.id)
         if action.id == "request-revision" {
             revisionSendingProposalIds.insert(proposalId)
@@ -672,6 +815,7 @@ final class TodoStore {
         )
         pendingAttempts[item.id] = attempt
         writeSeenByItemId[item.id] = seen
+        retainedItemsById[item.id] = item
 
         await verifyOriginalProducers(for: [item], client: client, expectedEpoch: epoch, expectedSeq: nil)
         guard epoch == pairingEpoch else { return }
@@ -683,6 +827,8 @@ final class TodoStore {
         } catch {
             guard epoch == pairingEpoch else { return }
             // Readback failed (e.g. 503 offline): hold unconfirmed, keep user inputs, NEVER mark decided or re-write.
+            retainedItemsById[item.id] = item
+            noticesByItemId.removeValue(forKey: item.id)
             receiptsByItemId[item.id] = TodoTransientReceipt(
                 text: t("mailboxV2Copy.unconfirmedRead"),
                 isError: true,
@@ -698,28 +844,40 @@ final class TodoStore {
     /// Read-only confirmation re-read for an unconfirmed item (matches desktop `store.rereadItem`).
     /// Never sends another write request.
     func rereadItem(_ itemId: String, client: GatewayClient?) async {
-        guard let client else { return }
+        guard let client, !rereadingItemIds.contains(itemId) else { return }
         let epoch = ensurePairingScope(for: client)
-        let snapshotItem = snapshot?.items.first(where: { $0.id == itemId })
+        let snapshotItem = snapshot?.items.first(where: { $0.id == itemId }) ?? retainedItemsById[itemId]
         let attempt = pendingAttempts[itemId]
+        let priorMailboxAction = receiptsByItemId[itemId]?.mailboxAction
+        rereadingItemIds.insert(itemId)
+        defer {
+            if epoch == pairingEpoch { rereadingItemIds.remove(itemId) }
+        }
         do {
             let read = try await client.fetchTodoItem(id: itemId, attempt: attempt)
             guard epoch == pairingEpoch else { return }
             if let snapshotItem {
                 applyItemRead(read, itemId: itemId, itemSnapshot: snapshotItem)
-                await verifyOriginalProducers(for: [snapshotItem], client: client, expectedEpoch: epoch, expectedSeq: nil)
+                if snapshotItem.kind == "decision" {
+                    await verifyOriginalProducers(for: [snapshotItem], client: client, expectedEpoch: epoch, expectedSeq: nil)
+                }
             } else if read.state == "settled" || read.state == "gone" {
                 decidedItemIds.insert(itemId)
                 pendingAttempts.removeValue(forKey: itemId)
                 writeSeenByItemId.removeValue(forKey: itemId)
+                noticesByItemId.removeValue(forKey: itemId)
                 receiptsByItemId[itemId] = receiptForTerminalRead(read)
             }
         } catch {
             guard epoch == pairingEpoch else { return }
+            if let snapshotItem {
+                retainedItemsById[itemId] = snapshotItem
+            }
             receiptsByItemId[itemId] = TodoTransientReceipt(
                 text: t("mailboxV2Copy.unconfirmedRead"),
                 isError: true,
-                isUnconfirmed: true
+                isUnconfirmed: true,
+                mailboxAction: priorMailboxAction
             )
         }
     }
@@ -728,31 +886,40 @@ final class TodoStore {
     /// Judges truth strictly from the host's by-id read, never from HTTP 2xx or local intent.
     private func applyItemRead(_ read: OwnerAttentionItemReadV1, itemId: String, itemSnapshot: OwnerAttentionItem) {
         let seen = writeSeenByItemId[itemId]
-        let previouslyUnconfirmed = receiptsByItemId[itemId]?.isUnconfirmed == true
+        let prior = receiptsByItemId[itemId]
+        let previouslyUnconfirmed = prior?.isUnconfirmed == true
+        let ownAction = previouslyUnconfirmed && prior?.mailboxAction != nil
         let lost = seen?.lost == true || previouslyUnconfirmed
 
         switch read.state {
         case "settled":
             pendingAttempts.removeValue(forKey: itemId)
             writeSeenByItemId.removeValue(forKey: itemId)
+            noticesByItemId.removeValue(forKey: itemId)
             decidedItemIds.insert(itemId)
+            retainedItemsById[itemId] = itemSnapshot
             receiptsByItemId[itemId] = receiptForTerminalRead(read)
             return
 
         case "gone":
             pendingAttempts.removeValue(forKey: itemId)
             writeSeenByItemId.removeValue(forKey: itemId)
+            noticesByItemId.removeValue(forKey: itemId)
             decidedItemIds.insert(itemId)
+            retainedItemsById[itemId] = itemSnapshot
             let reasonKey = read.reason.map { "mailboxV2Copy.gone.\($0)" } ?? "mailboxV2Copy.gone.missing"
             let text = copyStore.hasKey(reasonKey) ? t(reasonKey) : t("mailboxV2Copy.gone.missing")
             receiptsByItemId[itemId] = TodoTransientReceipt(text: text, isError: false)
             return
 
         case "unknown":
+            retainedItemsById[itemId] = itemSnapshot
+            noticesByItemId.removeValue(forKey: itemId)
             receiptsByItemId[itemId] = TodoTransientReceipt(
                 text: t("mailboxV2Copy.unconfirmedRead"),
                 isError: true,
-                isUnconfirmed: true
+                isUnconfirmed: true,
+                mailboxAction: prior?.mailboxAction
             )
             return
 
@@ -766,6 +933,8 @@ final class TodoStore {
         }
         if let judged = read.attempt {
             if judged.outcome == "unconfirmed" {
+                retainedItemsById[itemId] = read.item ?? itemSnapshot
+                noticesByItemId.removeValue(forKey: itemId)
                 receiptsByItemId[itemId] = TodoTransientReceipt(
                     text: t("mailboxV2Copy.unconfirmedWrite"),
                     isError: true,
@@ -774,30 +943,29 @@ final class TodoStore {
                 return
             }
             if judged.outcome == "done" {
-                pendingAttempts.removeValue(forKey: itemId)
-                writeSeenByItemId.removeValue(forKey: itemId)
-                receiptsByItemId[itemId] = TodoTransientReceipt(
-                    text: t("mailboxV2Copy.decisionNotice.partly_done"),
-                    isError: false
-                )
+                clearStillOpen(itemId: itemId, noticeText: t("mailboxV2Copy.decisionNotice.partly_done"))
                 return
             }
             if judged.outcome == "not_done" {
-                pendingAttempts.removeValue(forKey: itemId)
-                writeSeenByItemId.removeValue(forKey: itemId)
-                let noticeKey: String
+                let noticeKey: String?
                 if judged.reason == "changed" || judged.reason == "decided_otherwise" {
                     noticeKey = "mailboxV2Copy.decisionNotice.changed"
                 } else {
-                    noticeKey = decisionNoticeKey(for: seen)
+                    noticeKey = seen != nil ? decisionNoticeKey(for: seen) : nil
                 }
-                receiptsByItemId[itemId] = TodoTransientReceipt(text: t(noticeKey), isError: true)
+                clearStillOpen(itemId: itemId, noticeText: noticeKey.map { t($0) })
                 return
             }
         }
 
+        // No judgement (host-attention-decision-writes.ts:130-137):
+        // A lost producer write on the same version may still land -> keep unconfirmed read-only.
+        // A mailbox own action (mark_done / ignore / not_now / ...) is written before the host answers,
+        // so reading it back open on the same version means it did not land -> unlock immediately.
         let sameVersion = read.item == nil || read.item?.version == itemSnapshot.version
-        if sameVersion && lost {
+        if sameVersion && lost && !ownAction {
+            retainedItemsById[itemId] = read.item ?? itemSnapshot
+            noticesByItemId.removeValue(forKey: itemId)
             receiptsByItemId[itemId] = TodoTransientReceipt(
                 text: t("mailboxV2Copy.unconfirmedWrite"),
                 isError: true,
@@ -805,9 +973,23 @@ final class TodoStore {
             )
             return
         }
+        let noticeText: String? = (sameVersion && seen != nil) ? t(decisionNoticeKey(for: seen)) : nil
+        clearStillOpen(itemId: itemId, noticeText: noticeText)
+    }
+
+    private func clearStillOpen(itemId: String, noticeText: String?) {
         pendingAttempts.removeValue(forKey: itemId)
         writeSeenByItemId.removeValue(forKey: itemId)
-        receiptsByItemId[itemId] = TodoTransientReceipt(text: t(decisionNoticeKey(for: seen)), isError: true)
+        decidedItemIds.remove(itemId)
+        receiptsByItemId.removeValue(forKey: itemId)
+        if !mustKeep(itemId) {
+            retainedItemsById.removeValue(forKey: itemId)
+        }
+        if let noticeText, !noticeText.isEmpty {
+            noticesByItemId[itemId] = noticeText
+        } else {
+            noticesByItemId.removeValue(forKey: itemId)
+        }
     }
 
     private func receiptForTerminalRead(_ read: OwnerAttentionItemReadV1) -> TodoTransientReceipt {
@@ -866,22 +1048,27 @@ final class TodoStore {
     }
 
     private func replaceSnapshotItem(_ updated: OwnerAttentionItem) {
-        guard let current = snapshot,
-              let idx = current.items.firstIndex(where: { $0.id == updated.id })
-        else { return }
-        var nextItems = current.items
-        nextItems[idx] = updated
-        snapshot = OwnerAttentionSnapshotV1(
-            v: current.v,
-            ownerUserId: current.ownerUserId,
-            snapshotVersion: current.snapshotVersion,
-            generatedAt: current.generatedAt,
-            status: current.status,
-            sources: current.sources,
-            consistency: current.consistency,
-            counts: current.counts,
-            items: nextItems
-        )
+        if let current = snapshot,
+           let idx = current.items.firstIndex(where: { $0.id == updated.id }) {
+            var nextItems = current.items
+            nextItems[idx] = updated
+            snapshot = OwnerAttentionSnapshotV1(
+                v: current.v,
+                ownerUserId: current.ownerUserId,
+                snapshotVersion: current.snapshotVersion,
+                generatedAt: current.generatedAt,
+                status: current.status,
+                sources: current.sources,
+                consistency: current.consistency,
+                counts: current.counts,
+                items: nextItems
+            )
+            if retainedItemsById[updated.id] != nil {
+                retainedItemsById[updated.id] = updated
+            }
+        } else {
+            retainedItemsById[updated.id] = updated
+        }
     }
 
     func executeRoundApprove(roundKey: String, items: [OwnerAttentionItem], client: GatewayClient?) async {
@@ -910,6 +1097,8 @@ final class TodoStore {
                   eligibility(for: item, nowMs: nowMs).canApprove
             else { continue }
 
+            retainedItemsById[item.id] = item
+            noticesByItemId.removeValue(forKey: item.id)
             writingItemIds.insert(item.id)
             defer { writingItemIds.remove(item.id) }
 
@@ -1014,6 +1203,8 @@ final class TodoStore {
                   eligibility(for: item, nowMs: nowMs).canReject
             else { continue }
 
+            retainedItemsById[item.id] = item
+            noticesByItemId.removeValue(forKey: item.id)
             writingItemIds.insert(item.id)
             defer { writingItemIds.remove(item.id) }
 
@@ -1052,9 +1243,21 @@ final class TodoStore {
         client: GatewayClient?
     ) async {
         guard let client, !items.isEmpty else { return }
+        // Mirrors host-attention-store.ts:276-281: refuse duplicate in-flight writes and never re-write
+        // an unconfirmed or already-decided item (only undo_ignore / restore_decision bypass the unconfirmed lock).
+        let isUndoOrRestore = action == "undo_ignore" || action == "restore_decision"
+        if items.contains(where: { writingItemIds.contains($0.id) }) { return }
+        if !isUndoOrRestore && items.contains(where: {
+            receiptsByItemId[$0.id]?.isUnconfirmed == true || decidedItemIds.contains($0.id)
+        }) { return }
+
         let epoch = ensurePairingScope(for: client)
         let targets = items.map { OwnerAttentionActionTarget(id: $0.id, version: $0.version) }
-        for item in items { writingItemIds.insert(item.id) }
+        for item in items {
+            retainedItemsById[item.id] = item
+            noticesByItemId.removeValue(forKey: item.id)
+            writingItemIds.insert(item.id)
+        }
         defer { for item in items { writingItemIds.remove(item.id) } }
 
         do {
@@ -1062,7 +1265,7 @@ final class TodoStore {
             let res = try await client.performTodoAction(req)
             guard epoch == pairingEpoch else { return }
             applyAttentionActionResult(action: action, items: items, targets: targets, res: res)
-            if res.outcome == "done" {
+            if res.outcome == "done" || (res.outcome == "not_done" && res.reason == "changed") {
                 await refresh(client: client, fresh: false)
             }
         } catch {
@@ -1071,9 +1274,13 @@ final class TodoStore {
                 text: t("mailboxV2Copy.unconfirmedWrite"),
                 isError: true,
                 isUnconfirmed: true,
+                mailboxAction: action,
                 targets: targets
             )
-            for item in items { receiptsByItemId[item.id] = receipt }
+            for item in items {
+                retainedItemsById[item.id] = item
+                receiptsByItemId[item.id] = receipt
+            }
         }
     }
 
@@ -1091,10 +1298,13 @@ final class TodoStore {
                 text: t("mailboxV2Copy.unconfirmedWrite"),
                 isError: true,
                 isUnconfirmed: true,
+                mailboxAction: action,
                 targets: targets
             )
             for item in items {
                 decidedItemIds.remove(item.id)
+                noticesByItemId.removeValue(forKey: item.id)
+                retainedItemsById[item.id] = item
                 receiptsByItemId[item.id] = receipt
             }
             return
@@ -1122,12 +1332,7 @@ final class TodoStore {
                         replaceSnapshotItem(updated)
                     }
                 }
-                decidedItemIds.remove(item.id)
-                receiptsByItemId[item.id] = TodoTransientReceipt(
-                    text: t(noticeKey),
-                    isError: true,
-                    targets: targets
-                )
+                clearStillOpen(itemId: item.id, noticeText: t(noticeKey))
             }
             return
         }
@@ -1137,10 +1342,13 @@ final class TodoStore {
                 text: t("mailboxV2Copy.unconfirmedWrite"),
                 isError: true,
                 isUnconfirmed: true,
+                mailboxAction: action,
                 targets: targets
             )
             for item in items {
                 decidedItemIds.remove(item.id)
+                noticesByItemId.removeValue(forKey: item.id)
+                retainedItemsById[item.id] = item
                 receiptsByItemId[item.id] = receipt
             }
             return
@@ -1151,11 +1359,10 @@ final class TodoStore {
         }
         if action == "set_verdict" || action == "undo_ignore" || action == "restore_decision" {
             for item in items {
-                decidedItemIds.remove(item.id)
-                receiptsByItemId.removeValue(forKey: item.id)
                 if let read = readsById[item.id], read.state == "open", let updated = read.item {
                     replaceSnapshotItem(updated)
                 }
+                clearStillOpen(itemId: item.id, noticeText: nil)
             }
             return
         }
@@ -1165,12 +1372,15 @@ final class TodoStore {
         let receipt = TodoTransientReceipt(
             text: doneLabel,
             isError: false,
+            mailboxAction: action,
             undoId: res.undoId,
             undoAction: (action == "ignore" || action == "mark_done") ? "undo_ignore" : nil,
             targets: targets
         )
         for item in items {
             decidedItemIds.insert(item.id)
+            noticesByItemId.removeValue(forKey: item.id)
+            retainedItemsById[item.id] = item
             receiptsByItemId[item.id] = receipt
         }
         if res.undoId != nil {
@@ -1226,7 +1436,11 @@ final class TodoStore {
 
     static func historyRowKey(_ raw: JSONValue) -> String {
         let ref = raw["decisionRef"]?.stringValue ?? raw["id"]?.stringValue ?? ""
-        if let msgId = raw["userMention"]?["messageId"]?.stringValue, !msgId.isEmpty {
+        if let mention = raw["userMention"],
+           let msgId = mention["messageId"]?.stringValue, !msgId.isEmpty {
+            if let rev = mention["expectedRevision"]?.intValue {
+                return "\(ref)::\(msgId)::rev:\(rev)"
+            }
             return "\(ref)::\(msgId)"
         }
         return ref
@@ -1426,6 +1640,35 @@ final class TodoStore {
         }
     }
 
+    /// Clears local decided/receipt/retained/undo state for items explicitly restored back onto To-do.
+    private func clearLocalAttentionResult(for ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        for id in ids {
+            decidedItemIds.remove(id)
+            receiptsByItemId.removeValue(forKey: id)
+            retainedItemsById.removeValue(forKey: id)
+            pendingAttempts.removeValue(forKey: id)
+            writeSeenByItemId.removeValue(forKey: id)
+            noticesByItemId.removeValue(forKey: id)
+        }
+        if let banner = lastUndoBanner, banner.targets.contains(where: { ids.contains($0.id) }) {
+            let remaining = banner.targets.filter { !ids.contains($0.id) }
+            if remaining.isEmpty {
+                lastUndoBanner = nil
+            } else {
+                lastUndoBanner = TodoTransientReceipt(
+                    text: banner.text,
+                    isError: banner.isError,
+                    isUnconfirmed: banner.isUnconfirmed,
+                    mailboxAction: banner.mailboxAction,
+                    undoId: banner.undoId,
+                    undoAction: banner.undoAction,
+                    targets: remaining
+                )
+            }
+        }
+    }
+
     /// Put a handled `@` mention back on To-do via `POST /v1/todo/history/mentions/restore`.
     func restoreHandledMention(raw: JSONValue, client: GatewayClient?) async {
         guard let client,
@@ -1448,6 +1691,15 @@ final class TodoStore {
             )
             guard epoch == pairingEpoch else { return }
             restoredHistoryKeys.insert(key)
+            // Host `domains/home/requests.ts` uses stable `mention:<messageId>` ids: clear any prior local
+            // "handled" result/receipt/undo for this mention so the restored open item is immediately actionable.
+            var clearedIds: Set<String> = ["mention:\(messageId)"]
+            for candidate in (snapshot?.items ?? []) + Array(retainedItemsById.values) {
+                if candidate.mention?.messageId == messageId && (candidate.threadId == nil || candidate.threadId == threadId) {
+                    clearedIds.insert(candidate.id)
+                }
+            }
+            clearLocalAttentionResult(for: clearedIds)
             await refresh(client: client, fresh: false)
         } catch let error as GatewayError {
             guard epoch == pairingEpoch else { return }
@@ -1489,6 +1741,7 @@ final class TodoStore {
             if res.outcome == "done" || (res.outcome == nil && res.ok == true) {
                 restoredHistoryKeys.insert(key)
                 ignoredItems.removeAll { Self.historyRowKey($0) == key }
+                clearLocalAttentionResult(for: [itemId])
                 await refresh(client: client, fresh: false)
             } else {
                 historyActionError = t(res.outcome == "unconfirmed" ? "mailboxV2Copy.unconfirmedWrite" : "mailboxV2Copy.decisionNotice.still_open")

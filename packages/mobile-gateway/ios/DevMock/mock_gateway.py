@@ -2337,12 +2337,45 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, STATE.todo_action(body))
         if parts == ["v1", "todo", "history", "mentions", "restore"]:
             msg_id = body.get("messageId")
+            thread_id = body.get("threadId") or "thread_demo_main"
+            expected_rev = int(body.get("expectedRevision") or 1)
+            now = now_ms()
             with STATE.lock:
-                STATE.todo_handled_mentions = [
-                    x for x in STATE.todo_handled_mentions
-                    if (x.get("userMention") or {}).get("messageId") != msg_id
-                ]
-            return self.send_json(200, {"ok": True, "status": "restored", "messageId": msg_id})
+                found = None
+                remaining = []
+                for x in STATE.todo_handled_mentions:
+                    if found is None and (x.get("userMention") or {}).get("messageId") == msg_id:
+                        found = x
+                    else:
+                        remaining.append(x)
+                STATE.todo_handled_mentions = remaining
+                if found is not None:
+                    um = found.get("userMention") or {}
+                    item_id = f"mention:{msg_id}"
+                    if not any(it.get("id") == item_id for it in STATE.todo_items):
+                        STATE.todo_items.append({
+                            "id": item_id,
+                            "version": f"v{expected_rev + 1}",
+                            "group": "mentions",
+                            "threadId": um.get("threadId") or thread_id,
+                            "threadTitle": um.get("threadTitle") or "手机 App 第一版",
+                            "catId": um.get("catId") or "codex63-astra",
+                            "ask": um.get("content") or "",
+                            "at": um.get("timestamp") or now,
+                            "kind": "mention",
+                            "mention": {
+                                "messageId": msg_id,
+                                "content": um.get("content") or "",
+                                "expectedRevision": expected_rev + 1,
+                                "needsOwner": True,
+                            },
+                        })
+                    STATE.todo_snapshot_version += 1
+                    ver = STATE.todo_snapshot_version
+                else:
+                    ver = STATE.todo_snapshot_version
+            STATE.emit("attention", {"snapshotVersion": ver, "generatedAt": now})
+            return self.send_json(200, {"restored": True})
         if parts == ["v1", "proposals", "request-revision"]:
             return self.send_json(200, STATE.todo_request_revision(body.get("proposalIds") or [], body.get("instruction") or ""))
         if len(parts) == 4 and parts[:2] == ["v1", "proposals"]:

@@ -220,14 +220,14 @@ struct TodoPanelSheet: View {
                         Task { await todo.refresh(client: app.client, fresh: true) }
                     }
                     .padding(.top, 40)
-                } else if let snap = todo.snapshot {
-                    let decisions = snap.items(in: .decisions)
-                    let other = snap.items(in: .other)
-                    let mentions = snap.items(in: .mentions)
-                    let stale = snap.items(in: .staleMentions)
-                    let drafts = snap.items(in: .drafts)
-                    let reminders = snap.items(in: .reminders)
-                    let quiet = snap.items(in: .quiet)
+                } else if todo.snapshot != nil {
+                    let decisions = todo.visibleItems(in: .decisions)
+                    let other = todo.visibleItems(in: .other)
+                    let mentions = todo.visibleItems(in: .mentions)
+                    let stale = todo.visibleItems(in: .staleMentions)
+                    let drafts = todo.visibleItems(in: .drafts)
+                    let reminders = todo.visibleItems(in: .reminders)
+                    let quiet = todo.visibleItems(in: .quiet)
                     let allEmpty = decisions.isEmpty && other.isEmpty && mentions.isEmpty && stale.isEmpty && drafts.isEmpty && reminders.isEmpty && quiet.isEmpty
 
                     if allEmpty {
@@ -356,6 +356,11 @@ struct TodoPanelSheet: View {
             }
 
             if !stale.isEmpty {
+                let waiting = stale.filter { todo.receiptsByItemId[$0.id] == nil && !todo.decidedItemIds.contains($0.id) }
+                let unconfirmed = stale.filter { todo.receiptsByItemId[$0.id]?.isUnconfirmed == true }
+                let waitingBusy = waiting.contains { todo.writingItemIds.contains($0.id) }
+                let rereadingAny = unconfirmed.contains { todo.rereadingItemIds.contains($0.id) }
+
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
                         Button {
@@ -368,21 +373,44 @@ struct TodoPanelSheet: View {
                                 Text(todo.t("mailboxV2Copy.staleGroupTitle"))
                                     .font(.system(size: 13, weight: .semibold))
                                     .foregroundStyle(Palette.muted)
-                                Text(todo.t("mailboxV2Copy.staleCount", args: [.int(stale.count)]))
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(Palette.faint)
+                                if !waiting.isEmpty {
+                                    Text(todo.t("mailboxV2Copy.staleCount", args: [.int(waiting.count)]))
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Palette.faint)
+                                }
                             }
                         }
                         .buttonStyle(.plain)
                         Spacer()
-                        Button {
-                            Task { await todo.performAttentionAction("ignore", items: stale, client: app.client) }
-                        } label: {
-                            Text(todo.t("mailboxV2Copy.ignoreAll"))
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(Palette.muted)
+                        if !waiting.isEmpty {
+                            Button {
+                                Task { await todo.performAttentionAction("ignore", items: waiting, client: app.client) }
+                            } label: {
+                                Text(todo.t("mailboxV2Copy.ignoreAll"))
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(Palette.muted)
+                                    .opacity(waitingBusy ? 0.45 : 1)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(waitingBusy)
+                            .accessibilityIdentifier("todoStaleIgnoreAll")
+                        } else if !unconfirmed.isEmpty {
+                            Button {
+                                Task {
+                                    for item in unconfirmed {
+                                        await todo.rereadItem(item.id, client: app.client)
+                                    }
+                                }
+                            } label: {
+                                Text(todo.t("mailboxV2Copy.reread"))
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(Palette.primary)
+                                    .opacity(rereadingAny ? 0.45 : 1)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(rereadingAny)
+                            .accessibilityIdentifier("todoStaleRereadAll")
                         }
-                        .buttonStyle(.plain)
                     }
                     .padding(.vertical, 4)
 

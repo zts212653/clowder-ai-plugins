@@ -648,23 +648,22 @@ public struct HostCatMetadata: Codable, Sendable, Hashable, Identifiable {
         let options: [String]? = {
             switch provider {
             case "anthropic":
-                if let slug, (slug.contains("haiku") || slug.contains("3-5") || slug.contains("3.5") || slug.contains("sonnet-4") || slug.contains("opus-4")) {
-                    return ["low", "medium", "high", "max"]
-                }
-                return ["low", "medium", "high", "xhigh", "max"]
+                return Self.anthropicModelPredatesXhigh(slug)
+                    ? ["low", "medium", "high", "max"]
+                    : ["low", "medium", "high", "xhigh", "max"]
             case "openai":
-                guard let slug else { return ["low", "medium", "high", "xhigh"] }
-                if slug.contains("luna") { return ["low", "medium", "high", "xhigh", "max"] }
-                if slug.hasPrefix("gpt-6.1") || slug.hasPrefix("gpt-6.2") || slug.hasPrefix("gpt-6.3") {
+                if slug == "gpt-6.3-astra" {
                     return ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
                 }
-                if slug == "gpt-5.6" || slug == "gpt-5.6-sol" || slug == "gpt-5.6-terra" || slug == "gpt-6-astra" || slug == "gpt-6-sol" {
+                if let slug, Self.openAiMaxUltraModels.contains(slug) {
                     return ["low", "medium", "high", "xhigh", "max", "ultra"]
+                }
+                if let slug, Self.openAiMaxModels.contains(slug) {
+                    return ["low", "medium", "high", "xhigh", "max"]
                 }
                 return ["low", "medium", "high", "xhigh"]
             case "kimi":
-                guard let slug, slug.hasPrefix("k3") else { return nil }
-                return ["low", "high", "max"]
+                return Self.isKimiEffortCapableModel(slug) ? ["low", "high", "max"] : nil
             case "google", "antigravity":
                 return Self.googleEffortOptions(for: slug)
             default:
@@ -673,7 +672,7 @@ public struct HostCatMetadata: Codable, Sendable, Hashable, Identifiable {
         }()
         guard let options else { return nil }
         let cliEffort = cli?["effort"]?.stringValue
-        let inferredGoogle = (provider == "google" || provider == "antigravity") ? Self.inferGoogleEffort(slug: slug, options: options) : nil
+        let inferredGoogle = (provider == "google") ? Self.inferGoogleEffort(slug: slug, options: options) : nil
         let providerDefault: String = {
             if configurationSource == "native_tool" { return "" }
             switch provider {
@@ -687,11 +686,55 @@ public struct HostCatMetadata: Codable, Sendable, Hashable, Identifiable {
         return CatEffortOptions(inherited: inherited, options: options)
     }
 
+    private static let openAiMaxModels: Set<String> = ["gpt-5.6-luna", "gpt-6-luna"]
+    private static let openAiMaxUltraModels: Set<String> = [
+        "gpt-5.6", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-6-astra", "gpt-6-sol",
+    ]
+
     private static func normalizeModelSlug(_ model: String?) -> String? {
         guard let model else { return nil }
         let parts = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().split(separator: "/").filter { !$0.isEmpty }
         guard let last = parts.last else { return nil }
-        return String(last)
+        let raw = String(last)
+        if let regex = try? NSRegularExpression(pattern: #"^(gemini\s+[0-9.]+(?:\s+[a-z0-9]+)+?)(?:\s*\((low|medium|high|xhigh|max)\))?$"#),
+           let match = regex.firstMatch(in: raw, range: NSRange(raw.startIndex..., in: raw)),
+           let nameRange = Range(match.range(at: 1), in: raw) {
+            let slug = raw[nameRange]
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: #"\s+"#, with: "-", options: .regularExpression)
+            if let tierRange = Range(match.range(at: 2), in: raw) {
+                return "\(slug)-\(raw[tierRange])"
+            }
+            return slug
+        }
+        return raw
+    }
+
+    /// Mirrors `anthropicModelPredatesXhigh` in `packages/shared/src/cli-effort.ts`:
+    /// Opus < 4.7 and Sonnet/Haiku < 5 stop at low/medium/high/max; Sonnet/Haiku 5+, Opus 4.7+, Fable/Mythos include xhigh.
+    private static func anthropicModelPredatesXhigh(_ slug: String?) -> Bool {
+        guard let slug,
+              let regex = try? NSRegularExpression(pattern: #"^claude-(opus|sonnet|haiku)-(\d+)(?:-(\d{1,2})(?!\d))?"#),
+              let match = regex.firstMatch(in: slug, range: NSRange(slug.startIndex..., in: slug)),
+              let familyRange = Range(match.range(at: 1), in: slug),
+              let majorRange = Range(match.range(at: 2), in: slug),
+              let major = Int(slug[majorRange])
+        else { return false }
+        let minor: Int = {
+            if let minorRange = Range(match.range(at: 3), in: slug), let v = Int(slug[minorRange]) {
+                return v
+            }
+            return 0
+        }()
+        if slug[familyRange] == "opus" {
+            return major < 4 || (major == 4 && minor < 7)
+        }
+        return major < 5
+    }
+
+    private static func isKimiEffortCapableModel(_ slug: String?) -> Bool {
+        guard let slug else { return false }
+        return slug.range(of: #"^k3(?:-|$)"#, options: .regularExpression) != nil
     }
 
     private static func googleEffortOptions(for slug: String?) -> [String]? {
@@ -702,13 +745,15 @@ public struct HostCatMetadata: Codable, Sendable, Hashable, Identifiable {
             base = String(base.dropLast(s.count))
             break
         }
-        if base.hasPrefix("gemini-4-hydrogen") || base.hasPrefix("gemini-4-neon") || base.hasPrefix("gemini-helium") {
+        if base.hasPrefix("gemini-4-hydrogen") || base.hasPrefix("gemini-4-neon") {
             return ["low", "medium", "high", "xhigh"]
         }
         if base.hasPrefix("gemini-3.1-pro") {
             return ["low", "high"]
         }
-        if base.hasPrefix("gemini-4-carbon") || base.hasPrefix("gemini-4-argon") || base.hasPrefix("gemini-3.") {
+        if base.hasPrefix("gemini-4-carbon")
+            || base.hasPrefix("gemini-4-argon")
+            || base.range(of: #"^gemini-3\.(?:5|6|7|8)-flash(?:-|$)"#, options: .regularExpression) != nil {
             return ["low", "medium", "high"]
         }
         return nil

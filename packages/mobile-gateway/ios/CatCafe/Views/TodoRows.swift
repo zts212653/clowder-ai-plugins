@@ -134,6 +134,13 @@ struct TodoMentionRowView: View {
                 }
             }
 
+            if let openNotice = todo.noticesByItemId[item.id], !openNotice.isEmpty {
+                Text(openNotice)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Palette.warningText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             if let receipt {
                 HStack(spacing: 8) {
                     Text(receipt.text)
@@ -147,8 +154,11 @@ struct TodoMentionRowView: View {
                             Text(todo.t("mailboxV2Copy.reread"))
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(Palette.primary)
+                                .opacity(todo.rereadingItemIds.contains(item.id) ? 0.45 : 1)
                         }
                         .buttonStyle(.plain)
+                        .disabled(todo.rereadingItemIds.contains(item.id))
+                        .accessibilityIdentifier("todoReread-\(item.id)")
                     }
                 }
             }
@@ -157,6 +167,7 @@ struct TodoMentionRowView: View {
                     actionChip(todo.t("mailboxV2Copy.markDone"), emphasized: true, disabled: busy) {
                         Task { await todo.performAttentionAction("mark_done", items: [item], client: app.client) }
                     }
+                    .accessibilityIdentifier("todoMentionDone-\(item.id)")
                     actionChip(todo.t("mailboxV2Copy.notNow"), disabled: busy) {
                         Task { await todo.performAttentionAction("not_now", items: [item], client: app.client) }
                     }

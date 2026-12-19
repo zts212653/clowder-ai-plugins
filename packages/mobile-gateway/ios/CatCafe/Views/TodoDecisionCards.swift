@@ -66,6 +66,21 @@ struct TodoDecisionCardView: View {
                 .background(Palette.surface2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
 
+            if let openNotice = todo.noticesByItemId[item.id], !openNotice.isEmpty {
+                Text(openNotice)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(Palette.warningText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Palette.warningSoft, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
+            if let receipt = todo.receiptsByItemId[item.id] {
+                receiptPill(receipt.text, isError: receipt.isError, isUnconfirmed: receipt.isUnconfirmed)
+            }
+
             // Mobile-only fallback notice: zero write buttons on unknown/mismatched contracts.
             HStack(spacing: 6) {
                 Image(systemName: "desktopcomputer")
@@ -129,6 +144,17 @@ struct TodoDecisionCardView: View {
                 .padding(.vertical, 7)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Palette.warningSoft, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
+            if let openNotice = todo.noticesByItemId[item.id], !openNotice.isEmpty {
+                Text(openNotice)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(Palette.warningText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Palette.warningSoft, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
 
             if let receipt = todo.receiptsByItemId[item.id] {
@@ -392,16 +418,20 @@ struct TodoDecisionCardView: View {
             }
 
             // Per-member reasoning effort selector (matches desktop MemberEffortSelect).
-            if !assignedIds.isEmpty {
+            let effortRows = assignedIds.filter { catId in
+                todo.catsMetadata.first(where: { $0.id == catId })?.effortOptions != nil
+                    || !(activeEfforts[catId] ?? "").isEmpty
+            }
+            if !effortRows.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(todo.t("effortCopy.title"))
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(Palette.muted)
-                    ForEach(assignedIds, id: \.self) { catId in
+                    ForEach(effortRows, id: \.self) { catId in
                         let catMeta = todo.catsMetadata.first(where: { $0.id == catId })
                         let catName = todo.catDisplayName(catId, fallbackCats: app.mentionCats)
                         let effortInfo = catMeta?.effortOptions
-                        let options = effortInfo?.options ?? ["low", "medium", "high", "xhigh", "max"]
+                        let options = effortInfo?.options ?? []
                         let inherited = effortInfo?.inherited ?? ""
                         let current = activeEfforts[catId] ?? ""
                         HStack(spacing: 8) {
@@ -415,10 +445,10 @@ struct TodoDecisionCardView: View {
                                 set: { next in
                                     var d = todo.f128Drafts[proposalId] ?? ThreadApproveDraft()
                                     var updated = d.memberEfforts ?? baseEfforts
-                                    if next.isEmpty {
-                                        updated.removeValue(forKey: catId)
-                                    } else {
+                                    if options.contains(next) {
                                         updated[catId] = next
+                                    } else {
+                                        updated.removeValue(forKey: catId)
                                     }
                                     d.memberEfforts = updated
                                     todo.f128Drafts[proposalId] = d
@@ -1054,8 +1084,10 @@ struct TodoDecisionCardView: View {
                     Text(todo.t("mailboxV2Copy.reread"))
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Palette.primary)
+                        .opacity(todo.rereadingItemIds.contains(item.id) ? 0.45 : 1)
                 }
                 .buttonStyle(.plain)
+                .disabled(todo.rereadingItemIds.contains(item.id))
                 .accessibilityIdentifier("todoReread-\(item.id)")
             }
         }
