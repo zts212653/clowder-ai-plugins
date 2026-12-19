@@ -104,6 +104,7 @@ struct TodoMentionRowView: View {
                     let replyBinding = Binding<String>(
                         get: { todo.mentionDrafts[item.id] ?? "" },
                         set: { next in
+                            guard !todo.writingItemIds.contains(item.id) else { return }
                             todo.setMentionDraft(item.id, text: next)
                             let hasText = !next.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             todo.setEditing(item.id, editing: replyFocused || hasText)
@@ -114,7 +115,9 @@ struct TodoMentionRowView: View {
                             .font(.system(size: 13.5))
                             .lineLimit(1...4)
                             .focused($replyFocused)
+                            .disabled(busy)
                             .onChange(of: replyFocused) { _, focused in
+                                guard !todo.writingItemIds.contains(item.id) else { return }
                                 let hasText = !(todo.mentionDrafts[item.id] ?? "")
                                     .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                 todo.setEditing(item.id, editing: focused || hasText)

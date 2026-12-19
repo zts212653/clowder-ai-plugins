@@ -228,18 +228,27 @@ final class PhoneTodoBilingualUITests: XCTestCase {
             "Typed mention reply draft must remain intact after full snapshot recovers"
         )
 
-        // 2a-ii. Send the unavailable `@cat-retired` reply: gateway returns 409 target_unavailable.
-        //        Mention must stay open with its To-do draft intact, warning notice visible, and NO "Replied" receipt.
+        // 2a-ii. Send the unavailable `@cat-retired` reply with a 2.5s gateway delay:
+        //        1) Input and send button must be disabled while awaiting the gateway response.
+        //        2) After 409 target_unavailable lands, mention stays open with draft intact, NO "Replied" receipt,
+        //           and input immediately re-enables and accepts follow-up edits.
         let seqBeforeRefusedReply = mock.lastSeq()
+        mock.call("POST", "dev/send-delay", body: ["ms": 2500])
         let replySendBtn = app.buttons["todoMentionReplySend-mention:msg_demo_mention_1"]
         must(replySendBtn, 6, tag: "mention-reply-send-refused")
         replySendBtn.tap()
+        let disabledWhileRefusedInFlight = waitUntilDisabled(replyField, timeout: 2.0)
+        XCTAssertTrue(
+            disabledWhileRefusedInFlight,
+            "Reply TextField must be disabled while awaiting delayed gateway response"
+        )
         let refusedNotice = element("todoMentionNotice-mention:msg_demo_mention_1")
         must(refusedNotice, 8, tag: "mention-reply-refused-notice")
         XCTAssertFalse(
             element("todoMentionReceipt-mention:msg_demo_mention_1").exists,
             "Refused 409 reply must NOT mark mention as Replied"
         )
+        waitUntilEnabled(replyField, timeout: 5, message: "Reply TextField must re-enable after 409 refusal")
         XCTAssertEqual(
             replyField.value as? String,
             draftPhrase,
@@ -248,6 +257,14 @@ final class PhoneTodoBilingualUITests: XCTestCase {
         XCTAssertTrue(
             app.buttons["todoMentionDone-mention:msg_demo_mention_1"].exists,
             "Refused 409 reply must keep mention open and actionable"
+        )
+        // Prove the input genuinely accepts new edits right after refusal.
+        replyField.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        replyField.typeText(" retry")
+        XCTAssertEqual(
+            replyField.value as? String,
+            draftPhrase + " retry",
+            "Reply TextField must accept edits again after 409 refusal"
         )
         let refusedSendReq = mock.requests(since: seqBeforeRefusedReply).first {
             $0.method == "POST" && $0.path == "/v1/conversations/thread_demo_phone/messages"
@@ -306,9 +323,14 @@ final class PhoneTodoBilingualUITests: XCTestCase {
         plainField.tap()
         plainField.typeText("Got it, continue")
         let seqBeforePlainReply = mock.lastSeq()
+        mock.call("POST", "dev/send-delay", body: ["ms": 2000])
         let plainSendBtn = app.buttons["todoMentionReplySend-mention:msg_demo_mention_1"]
         must(plainSendBtn, 6, tag: "plain-reply-send-btn")
         plainSendBtn.tap()
+        XCTAssertTrue(
+            waitUntilDisabled(plainField, timeout: 2.0),
+            "Plain reply TextField must stay disabled while awaiting delayed 202 admission"
+        )
         let repliedReceipt = element("todoMentionReceipt-mention:msg_demo_mention_1")
         must(repliedReceipt, 8, tag: "plain-reply-replied-receipt")
         XCTAssertTrue(repliedReceipt.label.contains("Replied"), "Admitted inline reply must show Replied receipt, saw: \(repliedReceipt.label)")
@@ -439,6 +461,15 @@ final class PhoneTodoBilingualUITests: XCTestCase {
             usleep(150_000)
         }
         XCTAssertTrue(el.isEnabled, message, file: file, line: line)
+    }
+
+    private func waitUntilDisabled(_ el: XCUIElement, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if el.exists && !el.isEnabled { return true }
+            usleep(100_000)
+        }
+        return el.exists && !el.isEnabled
     }
 
     private func waitForTodoRefresh(since seq: Int, timeout: TimeInterval, file: StaticString = #filePath, line: UInt = #line) {

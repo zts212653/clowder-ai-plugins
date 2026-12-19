@@ -369,6 +369,7 @@ final class TodoStore {
 
     /// Mirrors `setMentionDraft` in desktop `host-attention-store.ts:247-253`.
     func setMentionDraft(_ itemId: String, text: String) {
+        guard !writingItemIds.contains(itemId) else { return }
         if text.isEmpty {
             mentionDrafts.removeValue(forKey: itemId)
         } else {

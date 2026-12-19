@@ -259,9 +259,14 @@ struct TodoDecisionCardView: View {
                 if !todo.revisionSentProposalIds.contains(proposalId) {
                     let catName = todo.catDisplayName(approval.requesterCatId, fallbackCats: app.mentionCats)
                     let askPlaceholder = todo.t("proposalCardCopy.askPrefix") + catName + todo.t("proposalCardCopy.askSuffix")
+                    let revisionDisabled = todo.writingItemIds.contains(item.id)
+                        || todo.revisionSendingProposalIds.contains(proposalId)
                     let binding = Binding<String>(
                         get: { todo.f128Instructions[proposalId] ?? "" },
                         set: { next in
+                            guard !todo.writingItemIds.contains(item.id),
+                                  !todo.revisionSendingProposalIds.contains(proposalId)
+                            else { return }
                             todo.f128Instructions[proposalId] = next
                             let hasInstruction = !next.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             todo.setEditing(item.id, editing: showEditFields || hasInstruction)
@@ -270,6 +275,7 @@ struct TodoDecisionCardView: View {
                     TextField(askPlaceholder, text: binding, axis: .vertical)
                         .font(.system(size: 13.5))
                         .lineLimit(1...4)
+                        .disabled(revisionDisabled)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
                         .background(Palette.surface1, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -1276,7 +1282,10 @@ struct TodoRoundCardView: View {
                         let placeholder = todo.t(revision.copyKey, args: [.string(catName), .int(revision.count)])
                         let binding = Binding<String>(
                             get: { todo.roundInstructions[roundKey] ?? "" },
-                            set: { todo.roundInstructions[roundKey] = $0 }
+                            set: { next in
+                                guard !revision.inputDisabled else { return }
+                                todo.roundInstructions[roundKey] = next
+                            }
                         )
                         VStack(alignment: .leading, spacing: 8) {
                             TextField(placeholder, text: binding, axis: .vertical)
