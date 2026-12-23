@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "plugins": [
+    {
+      "pluginId": "dev.clowder.genoffice-docx",
+      "enabled": true
+    },
+    {
+      "pluginId": "official.quick-phrases",
+      "enabled": true
+    },
+    {
+      "pluginId": "official.memory",
+      "enabled": true
+    },
+    {
+      "pluginId": "official.feedback",
+      "enabled": true
+    },
+    {
+      "pluginId": "official.storage-governance",
+      "enabled": true
+    },
+    {
+      "pluginId": "official.github-operations",
+      "enabled": true
+    },
+    {
+      "pluginId": "official.wechat-visible-reader",
+      "enabled": true,
+      "platforms": [
+        "darwin"
+      ]
+    }
+  ]
+}
