@@ -1,0 +1,16 @@
+{
+  "name": "clowder-plugin-checks",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build-plugin.mjs --all",
+    "test": "node --test --test-concurrency=2 plugins/codearts/tests/*.test.mjs plugins/quick-phrases/tests/*.test.js plugins/genoffice/tests/*.test.js scripts/tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "@fontsource-variable/noto-sans-sc": "^5.2.5",
+    "ajv": "^8.17.1",
+    "fflate": "^0.8.2",
+    "playwright-core": "^1.56.0",
+    "subset-font": "^2.10.0",
+    "vite": "^7.3.0"
+  }
+}

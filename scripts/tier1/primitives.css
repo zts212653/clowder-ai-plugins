@@ -1,0 +1,207 @@
+.icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-2);
+  flex-shrink: 0;
+}
+
+.icon-btn:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.icon-btn.is-active {
+  background: var(--selected);
+  color: var(--ink-strong);
+}
+.btn {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--r-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 500;
+  background: var(--paper);
+  color: var(--ink-strong);
+  box-shadow: 0 1px 2px rgba(15, 15, 15, 0.06);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.btn:hover {
+  background: var(--subtle);
+}
+
+.btn.subtle {
+  background: var(--hover);
+  color: var(--ink);
+  box-shadow: none;
+}
+
+.btn.subtle:hover {
+  background: var(--selected);
+  color: var(--ink-strong);
+}
+
+.btn.ghost {
+  background: transparent;
+  color: var(--ink-2);
+  box-shadow: none;
+}
+
+.btn.ghost:hover {
+  background: var(--hover);
+  color: var(--ink-strong);
+}
+
+.btn.primary {
+  background: var(--blue);
+  color: #ffffff;
+  box-shadow: none;
+}
+
+.btn.primary:hover {
+  background: var(--blue-hover);
+}
+
+.btn.danger {
+  background: var(--danger-tint);
+  color: var(--danger);
+  box-shadow: none;
+}
+
+.btn.danger:hover {
+  background: color-mix(in srgb, var(--danger) 10%, var(--danger-tint));
+}
+
+.btn.btn-sm {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.btn.btn-icon {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 8px;
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.theme-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--hover);
+  flex-shrink: 0;
+}
+
+.theme-seg-btn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.theme-seg-btn:hover {
+  color: var(--ink-strong);
+}
+
+.theme-seg-btn.is-active {
+  background: var(--paper);
+  color: var(--ink-strong);
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(15, 15, 15, 0.08);
+}
+.inset-group {
+  border-radius: 10px;
+  background: var(--subtle);
+}
+
+:root[data-theme="dark"] .inset-group,
+:root[data-theme="dark"] .field input,
+:root[data-theme="dark"] .field textarea,
+:root[data-theme="dark"] .field select {
+  background: rgba(255, 255, 255, 0.048);
+}
+
+.inset-row {
+  height: 40px;
+  padding: 0 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.inset-div {
+  height: 1px;
+  background: var(--hairline);
+  margin: 0 13px;
+}
+
+.inset-label {
+  font-size: 13px;
+  color: var(--ink-2);
+  flex-shrink: 0;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.field label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+.field input,
+.field textarea,
+.field select {
+  width: 100%;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: none;
+  background: var(--subtle);
+  font-size: 13px;
+  outline: none;
+  resize: none;
+}
+
+.field textarea {
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
+}
+
+.field input:hover,
+.field textarea:hover,
+.field select:hover {
+  background: var(--hover);
+}
+
+.field input:focus,
+.field textarea:focus,
+.field select:focus {
+  background: var(--paper);
+  box-shadow: 0 0 0 2px rgba(35, 131, 226, 0.22);
+}

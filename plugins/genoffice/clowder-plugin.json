@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 2,
+  "id": "genoffice",
+  "name": "GenOffice",
+  "description": "离线阅读 Word、PowerPoint 和 Excel，另存带修订的 DOCX 副本。",
+  "version": "1.0.1",
+  "kind": "extension",
+  "color": "#2563EB",
+  "icon": "assets/icon.png",
+  "contentProviders": [
+    {
+      "extensions": [
+        ".docx",
+        ".pptx",
+        ".xlsx"
+      ],
+      "entry": "dist/index.html",
+      "title": "GenOffice"
+    }
+  ],
+  "capabilities": [
+    "content-provider"
+  ]
+}

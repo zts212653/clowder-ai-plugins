@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "name": "Clowder Plugins",
+  "description": "Clowder Air CLI harnesses and standalone extension plugins.",
+  "plugins": [
+    {
+      "id": "codearts",
+      "path": "plugins/codearts",
+      "name": "CodeArts",
+      "description": "接入 CodeArts 协作成员。"
+    },
+    {
+      "id": "icode",
+      "path": "plugins/icode",
+      "name": "iCode",
+      "description": "接入 iCode 协作成员。"
+    },
+    {
+      "id": "quick-phrases",
+      "path": "plugins/quick-phrases",
+      "name": "快捷用语",
+      "description": "按分类管理和搜索常用语，插入当前草稿。"
+    },
+    {
+      "id": "genoffice",
+      "path": "plugins/genoffice",
+      "name": "GenOffice",
+      "description": "离线阅读 Word、PowerPoint 和 Excel，另存带修订的 DOCX 副本。"
+    },
+    {
+      "id": "hcloud",
+      "path": "plugins/hcloud",
+      "name": "华为云",
+      "description": "管理华为云资源。"
+    }
+  ]
+}

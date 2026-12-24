@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 2,
+  "id": "hcloud",
+  "version": "1.0.0",
+  "name": "华为云",
+  "description": "管理华为云资源。",
+  "author": "meow-club",
+  "homepage": "https://github.com/zts212653/clowder-ai-plugins/tree/main/plugins/hcloud",
+  "kind": "extension",
+  "color": "#C7000B",
+  "icon": "assets/icon.svg",
+  "skills": [
+    "skills/hcloud"
+  ],
+  "hook": {
+    "command": [
+      "node",
+      "hook.mjs"
+    ],
+    "timeoutSeconds": 120,
+    "actions": [
+      "install",
+      "update",
+      "uninstall"
+    ]
+  }
+}

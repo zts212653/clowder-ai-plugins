@@ -1,0 +1,662 @@
+/* GenOffice DOCX viewer: paper pages, comments/revisions aside, revision bar. */
+
+.docx-app {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--shell);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.58;
+  overflow-wrap: anywhere;
+}
+
+/* Revision toolbar */
+.docx-bar {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 16px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.docx-bar-main {
+  flex: 1 1 420px;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.docx-bar-end {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.docx-label {
+  flex: 0 0 auto;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.docx-input {
+  flex: 1 1 150px;
+  min-width: 0;
+  max-width: 280px;
+  height: 30px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: var(--subtle);
+  color: var(--ink-strong);
+  font-size: 13px;
+  outline: none;
+}
+
+.docx-input::placeholder {
+  color: var(--ink-2);
+}
+
+.docx-input:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.docx-input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.docx-hint {
+  flex: 1 1 100%;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.docx-status {
+  flex: 1 1 100%;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.docx-status.is-ok,
+.docx-status.is-error {
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
+  color: var(--ink-strong);
+}
+
+.docx-status.is-ok {
+  background: var(--green-tint);
+}
+
+.docx-status.is-error {
+  background: var(--danger-tint);
+}
+
+/* Layout */
+.docx-layout {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.docx-layout.has-side {
+  grid-template-columns: minmax(0, 1fr) minmax(248px, 300px);
+}
+
+.docx-pages {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  padding: 24px clamp(12px, 3vw, 36px) 40px;
+}
+
+/* Paper */
+.docx-page {
+  position: relative;
+  width: var(--docx-page-width, 793.7px);
+  max-width: 100%;
+  min-height: var(--docx-page-height, 1122.5px);
+  padding: var(--docx-page-mt, 96px) var(--docx-page-mr, 96px) var(--docx-page-mb, 96px) var(--docx-page-ml, 96px);
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: 3px;
+  box-shadow: var(--shadow-island);
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.docx-page-head,
+.docx-page-foot {
+  position: absolute;
+  left: var(--docx-page-ml, 96px);
+  right: var(--docx-page-mr, 96px);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.docx-page-head {
+  top: var(--docx-head-top, 48px);
+}
+
+.docx-page-foot {
+  bottom: var(--docx-foot-bottom, 48px);
+}
+
+.docx-page-head .docx-p,
+.docx-page-foot .docx-p {
+  margin-bottom: 2px;
+}
+
+.docx-page-head .docx-p:last-child,
+.docx-page-foot .docx-p:last-child {
+  margin-bottom: 0;
+}
+
+.docx-page-body {
+  min-width: 0;
+}
+
+.docx-empty {
+  padding: 48px 16px;
+  text-align: center;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+
+/* Paragraphs and inline text */
+.docx-p {
+  margin: 0 0 8px;
+  padding: 0;
+  min-width: 0;
+  font-size: inherit;
+  font-weight: inherit;
+  font-style: inherit;
+  color: inherit;
+  line-height: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.docx-p.is-empty {
+  min-height: 1.2em;
+}
+
+.docx-h1 { margin-top: 0.3em; font-size: 26px; font-weight: 700; line-height: 1.25; }
+.docx-h2 { margin-top: 0.3em; font-size: 22px; font-weight: 700; line-height: 1.28; }
+.docx-h3 { margin-top: 0.3em; font-size: 18px; font-weight: 700; line-height: 1.3; }
+.docx-h4 { margin-top: 0.25em; font-size: 16px; font-weight: 600; line-height: 1.35; }
+.docx-h5 { margin-top: 0.25em; font-size: 14.5px; font-weight: 600; }
+.docx-h6 { margin-top: 0.25em; font-size: 14px; font-weight: 600; }
+
+.docx-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.docx-tab {
+  white-space: pre;
+  tab-size: 4;
+}
+
+.docx-colored {
+  color: var(--docx-fg, inherit);
+}
+
+:root[data-theme="dark"] .docx-colored {
+  color: color-mix(in srgb, var(--docx-fg, var(--ink)) 40%, var(--ink));
+}
+
+.docx-link {
+  color: var(--ink-2);
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 2px;
+}
+
+.docx-field {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tracked changes */
+.docx-ins {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: var(--green-tint);
+  text-decoration-line: underline;
+  text-decoration-style: double;
+  text-decoration-color: var(--green);
+  text-underline-offset: 2px;
+}
+
+.docx-del {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: var(--danger-tint);
+  text-decoration-line: line-through;
+  text-decoration-color: var(--danger);
+  text-decoration-thickness: 2px;
+}
+
+/* Inline comments */
+.docx-comment-range {
+  border-bottom: 1px solid color-mix(in srgb, var(--amber) 55%, transparent);
+  border-radius: 2px;
+  background: var(--amber-tint);
+}
+
+.docx-comment-range.is-active {
+  border-bottom-color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 20%, transparent);
+}
+
+.docx-comment-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  margin: 0 2px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--amber-tint);
+  color: var(--ink-strong);
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  vertical-align: super;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--amber) 45%, transparent);
+  cursor: pointer;
+}
+
+.docx-comment-mark:hover {
+  background: color-mix(in srgb, var(--amber) 22%, transparent);
+}
+
+.docx-comment-mark.is-active {
+  box-shadow: 0 0 0 2px var(--amber);
+}
+
+/* Images and tables */
+.docx-image {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  vertical-align: middle;
+  border-radius: 2px;
+}
+
+.docx-image.is-block {
+  display: block;
+  margin: 6px auto;
+}
+
+.docx-image-placeholder {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  background: var(--subtle);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.docx-table-wrap {
+  max-width: 100%;
+  margin: 0 0 10px;
+  overflow-x: auto;
+  border-radius: 2px;
+}
+
+.docx-table-wrap:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.docx-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: inherit;
+  line-height: 1.5;
+}
+
+.docx-table :is(td, th) {
+  padding: 4px 8px;
+  vertical-align: top;
+  text-align: left;
+  font-weight: inherit;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+
+.docx-table :is(td, th):empty::after {
+  content: '\00a0';
+}
+
+.docx-table :is(td, th) > .docx-p:last-child,
+.docx-table :is(td, th) > .docx-table-wrap:last-child {
+  margin-bottom: 0;
+}
+
+/* Aside: comments and tracked changes */
+.docx-side {
+  min-width: 0;
+  margin: 24px 16px 32px 0;
+  padding: 14px;
+  border-radius: var(--r-md);
+  background: var(--paper);
+  box-shadow: var(--shadow-island);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.docx-side[hidden] {
+  display: none;
+}
+
+.docx-side-section {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.docx-side-title {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink-strong);
+}
+
+.docx-side-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--subtle);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.docx-comment-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.docx-comment-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-radius: var(--r-sm);
+  background: var(--subtle);
+}
+
+.docx-comment-card.is-active {
+  background: var(--amber-tint);
+}
+
+.docx-comment-head,
+.docx-rev-head {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+
+.docx-comment-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink-strong);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.docx-comment-author,
+.docx-rev-author {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-strong);
+  overflow-wrap: anywhere;
+}
+
+.docx-meta {
+  font-size: 11.5px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.docx-comment-body {
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.docx-comment-body .docx-p {
+  margin-bottom: 4px;
+}
+
+.docx-comment-body .docx-p:last-child {
+  margin-bottom: 0;
+}
+
+.docx-locate {
+  align-self: flex-start;
+}
+
+.docx-rev-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.docx-rev-item {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.docx-rev-item:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.docx-rev-kind {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-strong);
+}
+
+.docx-rev-kind.is-insert {
+  background: var(--green-tint);
+}
+
+.docx-rev-kind.is-delete {
+  background: var(--danger-tint);
+}
+
+.docx-rev-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.docx-side-more {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+/* States and focus */
+.docx-app :is(button, input, [tabindex]):focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.docx-app .docx-comment-mark:focus-visible {
+  outline-offset: 1px;
+}
+
+.docx-app button:disabled {
+  cursor: not-allowed;
+}
+
+/* Responsive: narrow screens */
+@media (max-width: 1060px) {
+  .docx-layout.has-side {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .docx-side {
+    margin: 0 clamp(12px, 3vw, 36px) 32px;
+  }
+}
+
+@media (max-width: 760px) {
+  .docx-bar {
+    gap: 6px 8px;
+    padding: 8px 10px;
+  }
+
+  .docx-bar-main {
+    flex-basis: 100%;
+    gap: 6px;
+  }
+
+  .docx-bar-end {
+    flex: 1 1 100%;
+  }
+
+  .docx-input {
+    max-width: none;
+  }
+
+  .docx-pages {
+    gap: 14px;
+    padding: 14px 10px 28px;
+  }
+
+  .docx-page {
+    width: 100%;
+    min-height: 0;
+    padding: 22px 16px;
+    border-radius: 2px;
+  }
+
+  .docx-page-head,
+  .docx-page-foot {
+    position: static;
+    left: auto;
+    right: auto;
+  }
+
+  .docx-page-head {
+    margin-bottom: 10px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  .docx-page-foot {
+    margin-top: 18px;
+    padding-top: 8px;
+    border-top: 1px solid var(--hairline);
+  }
+
+  .docx-side {
+    margin: 0 10px 28px;
+    padding: 12px;
+  }
+
+  .docx-table-wrap {
+    margin-bottom: 8px;
+  }
+}
+
+@media (max-width: 380px) {
+  .docx-bar-main .btn {
+    flex: 1 1 auto;
+  }
+
+  .docx-bar-end .btn {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .docx-app *,
+  .docx-app *::before,
+  .docx-app *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

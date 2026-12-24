@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 1,
+  "id": "codearts",
+  "version": "1.1.1",
+  "name": "CodeArts",
+  "description": "接入 CodeArts 协作成员。",
+  "author": "liu-zhengdong",
+  "homepage": "https://github.com/zts212653/clowder-ai-plugins",
+  "kind": "cli-harness",
+  "color": "#1677FF",
+  "icon": "assets/icon.png",
+  "catCafe": {
+    "nickname": "道道",
+    "breed": "蓝双布偶猫",
+    "avatar": "assets/cat-avatar.jpg",
+    "accentColor": "#1677FF"
+  },
+  "binary": {
+    "name": "codearts",
+    "extraDirs": {
+      "unix": ["~/.codeartsdoer/installers", "~/.codeartsdoer/installers/bin", "~/.local/bin"],
+      "windows": ["~/.codeartsdoer/installers", "~/.codeartsdoer/installers/bin"]
+    }
+  },
+  "runtime": {
+    "protocol": "acp",
+    "defaultEffortLevels": ["low", "medium", "high", "max"],
+    "acp": {
+      "initTimeoutSeconds": 35
+    }
+  },
+  "auth": {
+    "methods": [
+      { "id": "oauth", "label": "华为云浏览器登录", "args": ["auth", "login"] }
+    ],
+    "manualHint": "运行 codearts auth login 登录华为云，或在「API 服务商」勾选同步外部模型到 CodeArts。"
+  },
+  "library": {
+    "configDir": {
+      "env": "KERNEL_CONFIG_DIR",
+      "unix": "~/.codeartsdoer",
+      "windows": "~/.codeartsdoer"
+    },
+    "instructions": "AGENTS.md",
+    "mcpPath": "codearts_cli.json",
+    "mcpFormat": "opencode",
+    "skillsDir": "skills",
+    "project": {
+      "instructions": ["AGENTS.md", "CLAUDE.md"],
+      "mcpPath": "codearts_cli.json",
+      "mcpFormat": "opencode",
+      "skillsDir": ".codeartsdoer/skills"
+    }
+  },
+  "accounts": {
+    "kind": "account",
+    "acceptsApiProviders": true,
+    "providerConfigHint": "~/.codeartsdoer/codearts_cli.json（同步时自动注册白名单复活插件，重启不丢失）",
+    "canOAuthAdd": true,
+    "canTokenAdd": true,
+    "tokenLabel": "CodeArts auth.json / 华为云凭据 JSON",
+    "tokenPlaceholder": "{\"access_key_id\":\"...\",\"secret_access_key\":\"...\",\"security_token\":\"...\"}",
+    "tokenHint": "支持浏览器登录新增隔离账号、粘贴 auth.json 或华为云 OAuth 凭据 JSON，也支持在「API 服务商」勾选同步外部模型。",
+    "supportsQuota": true,
+    "supportsAutoSwitch": true,
+    "configDir": {
+      "env": "KERNEL_CONFIG_DIR",
+      "unix": "~/.codeartsdoer",
+      "windows": "~/.codeartsdoer"
+    },
+    "configDirEnv": "KERNEL_CONFIG_DIR",
+    "credentialFile": "cli-data/auth.json",
+    "symlinkHostItems": ["codearts_cli.json", "AGENTS.md", "skills", "agents", "rule"]
+  },
+  "usage": {
+    "mode": "direct",
+    "delegatedNote": "通过华为云 CodeArts 官方积分与免费池接口读取真实剩余额度"
+  },
+  "cliUpdate": {
+    "nativeSource": "huaweicloud.com",
+    "installScript": {
+      "unix": "sh -c \"$(curl -L https://cnnorth4-cloudide-marketplace.obs.cn-north-4.myhuaweicloud.com/codearts/cli_tui/install_script/install.sh)\"",
+      "windows": "irm https://cnnorth4-cloudide-marketplace.obs.cn-north-4.myhuaweicloud.com/codearts/cli_tui/install_script/install.ps1 | iex",
+      "source": "huaweicloud.com"
+    },
+    "selfUpdate": {
+      "pathContains": [".codeartsdoer", "codearts"],
+      "args": ["upgrade"]
+    }
+  },
+  "hook": {
+    "command": ["node", "hook.mjs"],
+    "timeoutSeconds": 300,
+    "actions": [
+      "install",
+      "update",
+      "uninstall",
+      "check_latest",
+      "install_cli",
+      "update_cli",
+      "resolve_launch",
+      "check_auth",
+      "probe_models",
+      "read_live",
+      "write_live",
+      "parse_account",
+      "prepare_runtime",
+      "sync_providers",
+      "prepare_provider_runtime",
+      "probe_quota",
+      "fetch_usage"
+    ]
+  }
+}

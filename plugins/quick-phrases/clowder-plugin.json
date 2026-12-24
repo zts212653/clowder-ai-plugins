@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 2,
+  "id": "quick-phrases",
+  "name": "快捷用语",
+  "description": "按分类管理和搜索常用语，插入当前草稿。",
+  "version": "1.0.1",
+  "kind": "extension",
+  "color": "#0F766E",
+  "icon": "assets/icon.png",
+  "uiSlots": [
+    {
+      "slot": "composer_toolbar",
+      "entry": "dist/index.html",
+      "title": "快捷用语"
+    }
+  ],
+  "capabilities": [
+    "ui-slot"
+  ]
+}

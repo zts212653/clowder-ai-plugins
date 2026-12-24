@@ -1,0 +1,15 @@
+#app { height: 100%; display: flex; flex-direction: column; }
+.office-header {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 8px 14px; min-height: 46px; border-bottom: 1px solid var(--hairline);
+}
+.office-header strong {
+  min-width: 0; font-weight: 600; color: var(--ink-strong);
+  text-overflow: ellipsis; overflow: hidden; white-space: nowrap;
+}
+.office-header span { flex: none; font-size: 13px; color: var(--ink-2); }
+#viewer { flex: 1; min-height: 0; overflow: auto; background: var(--shell); }
+.office-error {
+  display: grid; justify-items: center; text-align: center;
+  padding: 32px 16px; gap: 16px; overflow-wrap: anywhere;
+}

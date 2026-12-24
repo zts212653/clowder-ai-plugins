@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "id": "icode",
+  "version": "1.0.0",
+  "name": "iCode",
+  "description": "接入 iCode 协作成员。",
+  "author": "liu-zhengdong",
+  "homepage": "https://github.com/zts212653/clowder-ai-plugins",
+  "kind": "cli-harness",
+  "color": "#8B5CF6",
+  "icon": "assets/icon.png",
+  "catCafe": {
+    "nickname": "小艾",
+    "breed": "银渐层英短",
+    "avatar": "assets/cat-avatar.jpg",
+    "accentColor": "#8B5CF6"
+  },
+  "binary": {
+    "name": "icode",
+    "extraDirs": {
+      "unix": ["~/.local/bin"],
+      "windows": ["%LOCALAPPDATA%/chrys/bin", "~/.local/bin"]
+    }
+  },
+  "runtime": {
+    "protocol": "acp",
+    "args": ["acp", "--approval", "bypass"],
+    "acp": {
+      "mode": "bypass"
+    }
+  },
+  "auth": {
+    "manualHint": "请在终端运行 icode 或在「设置 → 账号 → API 服务商」中配置模型档案"
+  },
+  "library": {
+    "configDir": {
+      "unix": "~/.chrys",
+      "windows": "%APPDATA%/chrys"
+    },
+    "instructions": "AGENTS.md",
+    "mcpPath": "mcp.json",
+    "mcpFormat": "claude",
+    "skillsDir": "~/.agents/skills",
+    "project": {
+      "instructions": ["AGENTS.md"],
+      "mcpPath": ".chrys/mcp.json",
+      "mcpFormat": "claude",
+      "skillsDir": ".agents/skills"
+    }
+  },
+  "accounts": {
+    "kind": "byok",
+    "acceptsApiProviders": true,
+    "providerConfigHint": "~/.chrys/models/ (Windows: %APPDATA%\\chrys\\models\\)",
+    "canTokenAdd": true,
+    "tokenLabel": "模型档案 YAML / Bundle JSON",
+    "tokenPlaceholder": "id: my-model\nprovider: openai\nmodel_id: ...\napi_key: ...",
+    "tokenHint": "支持粘贴单个 iCode 模型 YAML 档案，或在「API 服务商」勾选同步到 iCode。",
+    "manualAddHint": "可在终端运行 icode 配置模型档案，或在「API 服务商」中添加密钥并勾选同步到 iCode。",
+    "supportsAutoSwitch": false,
+    "configDir": {
+      "unix": "~/.chrys",
+      "windows": "%APPDATA%/chrys"
+    },
+    "symlinkHostItems": ["settings.yaml", "hooks", "mcp.json", "AGENTS.md"]
+  },
+  "usage": {
+    "mode": "delegated",
+    "delegatedNote": "iCode 是多供应商 BYOK CLI，无独立官方配额接口；具体模型额度归属其配置的模型档案供应商",
+    "invalidateProviders": ["deepseek", "kimi", "zai"]
+  },
+  "cliUpdate": {
+    "installHint": "请通过 iCode 官方安装器或 chrys-mgr 安装与升级 icode CLI"
+  },
+  "hook": {
+    "command": ["node", "hook.mjs"],
+    "timeoutSeconds": 15,
+    "actions": [
+      "check_auth",
+      "probe_models",
+      "read_live",
+      "write_live",
+      "parse_account",
+      "prepare_runtime",
+      "sync_providers",
+      "prepare_provider_runtime"
+    ]
+  }
+}
