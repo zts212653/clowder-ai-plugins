@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "id": "mcode",
+  "version": "1.1.0",
+  "name": "MiniMax Code",
+  "description": "接入 MiniMax Code（mcode acp）协作成员。",
+  "author": "08mamba24",
+  "homepage": "https://github.com/zts212653/clowder-ai-plugins/tree/main/plugins/mcode",
+  "kind": "cli-harness",
+  "binary": {
+    "name": "mcode",
+    "extraDirs": {
+      "unix": [
+        "~/.local/bin",
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "/home/linuxbrew/.linuxbrew/bin"
+      ],
+      "windows": [
+        "%APPDATA%/npm"
+      ]
+    }
+  },
+  "runtime": {
+    "protocol": "acp",
+    "args": [
+      "acp"
+    ],
+    "defaultEffortLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  "auth": {
+    "methods": [
+      {
+        "id": "login",
+        "label": "MiniMax 账号登录",
+        "args": [
+          "login"
+        ]
+      },
+      {
+        "id": "login-global",
+        "label": "MiniMax 账号登录（Global）",
+        "args": [
+          "login",
+          "--region",
+          "global"
+        ]
+      }
+    ],
+    "manualHint": "请在终端运行 mcode login 登录 MiniMax 账号（Global 账号用 mcode login --region global），或用 mcode provider 配置自定义模型服务商。"
+  },
+  "usage": {
+    "mode": "direct",
+    "delegatedNote": "读取 MiniMax Token Plan 官方 coding_plan/remains 接口（5 小时与每周窗口）；自定义服务商模型的额度归其服务商。"
+  },
+  "cliUpdate": {
+    "installHint": "curl -fsSL https://filecdn.minimax.chat/public/install.sh | bash（也可 npm install -g @minimax-ai/code）",
+    "installUrl": "https://code.minimax.cn/docs/cli/quick-start",
+    "installScript": {
+      "unix": "curl -fsSL https://filecdn.minimax.chat/public/install.sh | bash",
+      "windows": "irm https://filecdn.minimax.chat/public/install.ps1 | iex",
+      "source": "filecdn.minimax.chat"
+    },
+    "npm": [
+      "@minimax-ai/code"
+    ]
+  },
+  "color": "#E5484D",
+  "icon": "assets/icon.png",
+  "accounts": {
+    "kind": "account",
+    "supportsQuota": true,
+    "configDir": {
+      "unix": "~/.minimax",
+      "windows": "~/.minimax"
+    },
+    "credentialFile": "auth/prod/cn/mcode-public/auth.json"
+  },
+  "hook": {
+    "command": [
+      "node",
+      "hook.mjs"
+    ],
+    "timeoutSeconds": 30,
+    "actions": [
+      "resolve_launch",
+      "check_auth",
+      "probe_quota",
+      "fetch_usage"
+    ]
+  }
+}

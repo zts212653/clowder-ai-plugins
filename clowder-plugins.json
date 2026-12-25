@@ -16,6 +16,12 @@
       "description": "接入 iCode 协作成员。"
     },
     {
+      "id": "mcode",
+      "path": "plugins/mcode",
+      "name": "MiniMax Code",
+      "description": "接入 MiniMax Code（mcode acp）协作成员。"
+    },
+    {
       "id": "quick-phrases",
       "path": "plugins/quick-phrases",
       "name": "快捷用语",
