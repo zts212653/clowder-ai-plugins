@@ -1,6 +1,6 @@
 # MiniMax Code Plugin for Clowder AI v2
 
-[MiniMax Code](https://code.minimax.cn/docs/cli/quick-start) CLI（命令 `mcode`）的零代码 ACP 接入插件：只有 `clowder-plugin.json`，不含任何脚本。Clowder 通过标准 ACP（`mcode acp`）把它接为协作成员；模型列表与思考强度档位由 Clowder 在 `session/new` 时自动探测。
+[MiniMax Code](https://code.minimax.cn/docs/cli/quick-start) CLI（命令 `mcode`）的ACP 接入插件：`clowder-plugin.json` + 一个轻量 `hook.mjs`。Clowder 通过标准 ACP（`mcode acp`）把它接为协作成员；模型列表与思考强度档位由 Clowder 在 `session/new` 时自动探测。
 
 ## 前置条件
 
@@ -23,7 +23,9 @@ clowder plugin install zts212653/clowder-ai-plugins --only mcode
 | `runtime.defaultEffortLevels` | `low` / `medium` / `high` / `xhigh` / `max` | mcode 0.8.8 在 `session/new`、`session/set_config_option` 回包的 `configOptions` 里按模型公布 `thinkingEffort`（category `thought_level`）的档位；实测 GLM 系为 `low` / `high` / `max`，`MiniMax-M4` 为 `low` / `medium` / `high` / `xhigh` / `max` / `default`，这里取并集，不含哨兵值 `default` |
 | `auth.methods` | `mcode login`、`mcode login --region global` | 官方登录命令，在浏览器里完成 |
 | `cliUpdate` | 官方安装器脚本、`npm: @minimax-ai/code` | [官方快速开始](https://code.minimax.cn/docs/cli/quick-start)（中国区文档） |
-| `usage.mode` | `delegated` | 没有独立的官方配额接口；额度归属登录账号的套餐，或成员所用模型对应的服务商 |
+| `usage.mode` | `direct` | `fetch_usage` / `probe_quota` 只读 `~/.minimax/auth` 共享登录态，请求官方 `coding_plan/remains`，展示 5 小时与每周窗口；令牌不落日志、不写盘；登录过期时卡片提示 `mcode login` |
+| `hook.resolve_launch` | 探测可加载 `better-sqlite3` 的 Node | 本机默认 Node 与 mcode 原生模块 ABI 不匹配时，自动改用 `node@24` 等可用 Node 直跑 `cli.js acp`，找不到回退 `mcode acp` |
+| `hook.check_auth` | 读登录态有效期 | 官方登录过期但配置了自定义服务商时仍判为可用 |
 
 档位表随模型变化，所以不声明固定的 `runtime.defaultEffort`，由 Clowder 探测当前模型的默认值。
 
