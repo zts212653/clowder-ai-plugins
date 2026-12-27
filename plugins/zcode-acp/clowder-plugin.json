@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "id": "zcode-acp",
+  "version": "1.0.1",
+  "name": "ZCode",
+  "description": "接入 ZCode 协作成员（当前支持 macOS）。",
+  "author": "TERRYYYC",
+  "homepage": "https://github.com/zts212653/clowder-ai-plugins",
+  "kind": "cli-harness",
+  "color": "#18181B",
+  "icon": "assets/icon.png",
+  "catCafe": {
+    "nickname": "挠头",
+    "breed": "狸花猫",
+    "avatar": "assets/cat-avatar.jpg",
+    "accentColor": "#B7793E"
+  },
+  "binary": {
+    "name": "zcode.cjs",
+    "extraDirs": {
+      "unix": [
+        "/Applications/ZCode.app/Contents/Resources/glm",
+        "~/Applications/ZCode.app/Contents/Resources/glm"
+      ]
+    }
+  },
+  "runtime": {
+    "protocol": "acp",
+    "acp": {
+      "initTimeoutSeconds": 60
+    }
+  },
+  "auth": {
+    "manualHint": "在「设置 → 账号」给 ZCode 粘贴智谱 Coding Plan API Key，或在「API 服务商」勾选同步到 ZCode。ZCode 桌面端的登录态不能复用。"
+  },
+  "library": {
+    "configDir": {
+      "unix": "~/.zcode-acp"
+    },
+    "instructions": ".zcode/AGENTS.md",
+    "mcpPath": ".zcode/cli/config.json",
+    "mcpFormat": "zcode",
+    "skillsDir": ".zcode/skills",
+    "project": {
+      "instructions": ["AGENTS.md"],
+      "mcpPath": ".zcode/config.json",
+      "mcpFormat": "zcode",
+      "skillsDir": ".agents/skills"
+    }
+  },
+  "accounts": {
+    "kind": "byok",
+    "acceptsApiProviders": true,
+    "providerConfigHint": "~/.zcode-acp/clowder-providers.json",
+    "canTokenAdd": true,
+    "tokenLabel": "API Key 或服务商 JSON",
+    "tokenPlaceholder": "智谱 API Key",
+    "tokenHint": "直接粘贴 Key 按国内 BigModel Coding Plan 处理。其他套餐粘贴 JSON，例如 {\"template\":\"zai-api\",\"apiKey\":\"...\"}（国际 Z.ai Coding Plan）；template 可用 ZCode 内置的任一服务商模板。",
+    "manualAddHint": "粘贴 API Key，或在「API 服务商」中添加密钥并勾选同步到 ZCode。",
+    "supportsAutoSwitch": false,
+    "configDir": {
+      "unix": "~/.zcode-acp"
+    }
+  },
+  "usage": {
+    "mode": "delegated",
+    "delegatedNote": "ZCode 使用你配置的 API Key，额度归属对应的模型服务商",
+    "invalidateProviders": ["zai", "deepseek", "kimi"]
+  },
+  "cliUpdate": {
+    "installHint": "请先安装 ZCode 桌面端；插件使用它自带的命令行，升级随桌面端进行",
+    "installUrl": "https://zcode.z.ai",
+    "installUrlLabel": "下载 ZCode"
+  },
+  "hook": {
+    "command": ["node", "hook.mjs"],
+    "timeoutSeconds": 15,
+    "actions": [
+      "resolve_launch",
+      "check_auth",
+      "probe_models",
+      "read_live",
+      "write_live",
+      "parse_account",
+      "prepare_runtime",
+      "sync_providers",
+      "prepare_provider_runtime"
+    ]
+  }
+}

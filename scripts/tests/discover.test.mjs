@@ -54,4 +54,11 @@ test('v2 discovery never invents an ACP capability or accepts unsafe entry paths
   for (const cap of ['CLI 运行 (ACP)', '资源库写回', 'API 服务商同步', '用量管理', '一键安装', '版本升级', '工具生命周期']) {
     assert.ok(parsedCodearts.capabilities.includes(cap), `expected codearts capability ${cap}, got ${parsedCodearts.capabilities.join(', ')}`)
   }
+
+  // ZCode ships inside a desktop app: an outbound link only, so no install or upgrade capability.
+  const zcode = JSON.parse(readFileSync(new URL('../../plugins/zcode-acp/clowder-plugin.json', import.meta.url), 'utf8'))
+  const parsedZcode = validateManifest(zcode)
+  assert.equal(parsedZcode.kind, 'cli-harness')
+  for (const cap of ['CLI 运行 (ACP)', '资源库写回', 'API 服务商同步']) assert.ok(parsedZcode.capabilities.includes(cap), cap)
+  for (const cap of ['一键安装', '版本升级']) assert.equal(parsedZcode.capabilities.includes(cap), false, cap)
 })
