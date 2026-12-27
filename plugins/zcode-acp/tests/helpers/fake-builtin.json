@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "revision": 1,
+  "config": {
+    "providerConfigRules": {
+      "templateRules": [
+        {
+          "templateId": "anthropic",
+          "templateNameMap": { "en-US": "Anthropic" },
+          "config": {
+            "access": { "type": "api-key" },
+            "api": { "type": "anthropic-messages", "baseUrl": "https://api.anthropic.com/v1" },
+            "builtinModelIds": ["fake-model"]
+          }
+        }
+      ],
+      "providerRules": []
+    },
+    "modelConfigRules": {}
+  }
+}

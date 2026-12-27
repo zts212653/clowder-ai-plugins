@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "build": "node scripts/build-plugin.mjs --all",
-    "test": "node --test --test-concurrency=2 plugins/codearts/tests/*.test.mjs plugins/quick-phrases/tests/*.test.js plugins/genoffice/tests/*.test.js scripts/tests/*.test.mjs"
+    "test": "node --test --test-concurrency=2 plugins/codearts/tests/*.test.mjs plugins/zcode-acp/tests/*.test.mjs plugins/quick-phrases/tests/*.test.js plugins/genoffice/tests/*.test.js scripts/tests/*.test.mjs"
   },
   "devDependencies": {
     "@fontsource-variable/noto-sans-sc": "^5.2.5",

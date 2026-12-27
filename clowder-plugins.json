@@ -16,6 +16,12 @@
       "description": "接入 iCode 协作成员。"
     },
     {
+      "id": "zcode-acp",
+      "path": "plugins/zcode-acp",
+      "name": "ZCode",
+      "description": "接入 ZCode 协作成员。"
+    },
+    {
       "id": "quick-phrases",
       "path": "plugins/quick-phrases",
       "name": "快捷用语",
