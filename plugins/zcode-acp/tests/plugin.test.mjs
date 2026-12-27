@@ -6,11 +6,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BridgeConfigError, DEFAULT_ZCODE_CLI, collectProviderRules, prepareDataDir, readProviderFile } from '../src/zcode-runtime.mjs';
+import { BridgeConfigError, DEFAULT_ZCODE_CLI, collectProviderRules, prepareDataDir, readProviderFile, writePrivateJson } from '../src/zcode-runtime.mjs';
 import { startBridge, textOf } from './helpers/acp-client.mjs';
 import { startFakeModel } from './helpers/fake-model.mjs';
 
 const HOOK = fileURLToPath(new URL('../hook.mjs', import.meta.url));
+const ACCOUNT_HOME = fileURLToPath(new URL('./helpers/account-home.mjs', import.meta.url));
 const STUB_MCP = fileURLToPath(new URL('./helpers/stub-mcp-server.mjs', import.meta.url));
 
 function callHook(request) {
@@ -91,11 +92,45 @@ describe('hook', () => {
     assert.equal(readProviderFile(join(dir, 'clowder-providers.json'))[0].template, undefined);
   });
 
-  test('a provider ZCode cannot use is reported; the usable ones are still synced', () => {
-    const reply = callHook({ action: 'sync_providers', configDir: dir, payload: { providers: [provider({ name: 'Empty', models: [] }), provider({ id: 'ok' })] } });
-    assert.equal(reply.ok, false);
-    assert.match(reply.error, /Empty/);
-    assert.deepEqual(readProviderFile(join(dir, 'clowder-providers.json')).map((entry) => entry.id), ['clowder-ok']);
+  test('a provider ZCode cannot use fails the whole sync and changes nothing, as Clowder then discards the save', () => {
+    const file = join(dir, 'clowder-providers.json');
+    hook('sync_providers', dir, { providers: [provider({ id: 'kept' })] });
+    const before = readFileSync(file, 'utf8');
+    for (const providers of [[provider({ id: 'kept', name: 'Empty', models: [] })], [provider({ name: 'Empty', models: [] }), provider({ id: 'fine' })]]) {
+      const reply = callHook({ action: 'sync_providers', configDir: dir, payload: { providers } });
+      assert.equal(reply.ok, false);
+      assert.match(reply.error, /Empty/);
+      assert.equal(readFileSync(file, 'utf8'), before);
+    }
+  });
+
+  test('no key is written when the data directory leads into the desktop data', () => {
+    const home = join(root, `home-${count}`);
+    mkdirSync(join(home, '.zcode'), { recursive: true });
+    const linked = join(root, `linked-${count}`);
+    symlinkSync(join(home, '.zcode'), linked);
+    const account = { auth: { apiKey: 'SECRET', template: 'zai-api' } };
+    for (const [action, payload] of [['write_live', { account }], ['sync_providers', { providers: [provider()] }]]) {
+      const run = spawnSync(process.execPath, ['--import', ACCOUNT_HOME, HOOK], {
+        input: JSON.stringify({ action, configDir: linked, payload }),
+        encoding: 'utf8',
+        env: { ...process.env, ZCODE_ACP_TEST_ACCOUNT_HOME: home },
+      });
+      assert.equal(JSON.parse(run.stdout).ok, false, action);
+      assert.deepEqual(readdirSync(join(home, '.zcode')), [], `${action} wrote nothing`);
+    }
+  });
+
+  test('a planted link next to a private file is not written through', () => {
+    const file = join(dir, 'private.json');
+    const victim = join(dir, 'victim');
+    writeFileSync(victim, 'untouched');
+    symlinkSync(victim, `${file}.${process.pid}.tmp`);
+    symlinkSync(victim, file);
+    writePrivateJson(file, { secret: 1 });
+    assert.equal(readFileSync(victim, 'utf8'), 'untouched');
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { secret: 1 });
+    assert.equal(statSync(file).mode & 0o777, 0o600);
   });
 
   test('a bound member uses only its own key, which stays out of the environment', () => {

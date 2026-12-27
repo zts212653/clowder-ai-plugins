@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "id": "zcode-acp",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "name": "ZCode",
-  "description": "接入 ZCode 协作成员。",
+  "description": "接入 ZCode 协作成员（当前支持 macOS）。",
   "author": "TERRYYYC",
   "homepage": "https://github.com/zts212653/clowder-ai-plugins",
   "kind": "cli-harness",

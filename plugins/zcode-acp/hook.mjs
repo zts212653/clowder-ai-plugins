@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { NdjsonPeer } from "./src/rpc.mjs";
-import { writePrivateJson } from "./src/zcode-runtime.mjs";
+import { prepareDataDir, writePrivateJson } from "./src/zcode-runtime.mjs";
 
 const BRIDGE = fileURLToPath(new URL("./bin/zcode-acp.mjs", import.meta.url));
 
@@ -117,6 +117,11 @@ function bindToProfile(profileDir, spec) {
   return { extraEnv: { ZCODE_ACP_PROVIDER_FILE: file }, stripEnv: ["ZCODE_ACP_API_KEY"] };
 }
 
+/** For writing keys: refuses a directory that leads into the desktop ZCode data, like the bridge does. */
+function writableConfigDir(req) {
+  return prepareDataDir(requireConfigDir(req));
+}
+
 function requireConfigDir(req) {
   if (!req.configDir) throw new Error("未找到 ZCode 插件数据目录");
   return req.configDir;
@@ -203,7 +208,7 @@ function handle(req) {
     case "write_live": {
       const spec = normalizeSpec(payload.account?.auth);
       if (!spec) throw new Error("账号里缺少 API Key");
-      writePrivateJson(path.join(requireConfigDir(req), ACCOUNT_FILE), { providers: [spec] });
+      writePrivateJson(path.join(writableConfigDir(req), ACCOUNT_FILE), { providers: [spec] });
       return { ok: true };
     }
 
@@ -214,7 +219,7 @@ function handle(req) {
       return bindToProfile(payload.profileDir, payload.key?.apiKey ? providerSpec(payload.provider ?? {}, payload.key.apiKey) : null);
 
     case "sync_providers": {
-      const file = path.join(requireConfigDir(req), PROVIDERS_FILE);
+      const file = path.join(writableConfigDir(req), PROVIDERS_FILE);
       const specs = [];
       const problems = [];
       for (const provider of payload.providers ?? []) {
@@ -228,10 +233,11 @@ function handle(req) {
           problems.push(error.message);
         }
       }
+      // Clowder discards the whole save when a sync fails, so nothing may change here either.
+      if (problems.length) throw new Error(problems.join("；"));
       // The file belongs to this plugin alone, so it is rewritten (or removed) as a whole.
       if (specs.length) writePrivateJson(file, { providers: specs });
       else fs.rmSync(file, { force: true });
-      if (problems.length) throw new Error(problems.join("；"));
       return { owned: specs.map((spec) => spec.id) };
     }
 

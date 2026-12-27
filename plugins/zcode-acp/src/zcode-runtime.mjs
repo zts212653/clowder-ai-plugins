@@ -1,7 +1,7 @@
 // Locating, configuring and starting the ZCode CLI app-server.
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import {
-  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -93,14 +93,6 @@ function landing(path, hops = { count: 0 }) {
   return landing(isAbsolute(text) ? text : `${parent}/${text}`, hops);
 }
 
-const isDirectory = (path) => {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-};
-
 /** Identities of the real directories from where `path` lands up to the file system root. */
 function ancestorIds(path) {
   const ids = [];
@@ -111,145 +103,26 @@ function ancestorIds(path) {
   }
 }
 
-/** Without a desktop ~/.zcode yet: would a write to `path` create it? */
-function createsDesktopData(path, home) {
+/** Does `path` land at or below where `root` lands? Also decided for directories that do not exist yet. */
+function isWithin(path, root) {
+  const target = locate(landing(root));
+  if (target.tail.length === 0) return ancestorIds(path).includes(identity(target.real));
   const { real, tail } = locate(landing(path));
-  return identity(real) === identity(home) && tail[0]?.toLowerCase() === '.zcode';
+  return identity(real) === identity(target.real) && target.tail.every((name, index) => tail[index]?.toLowerCase() === name.toLowerCase());
 }
 
-/**
- * Everything reachable from `root` with symlinks followed (cycles skipped): the real
- * directories reached, every symlink met on the way, and each file handed to
- * `onFile(path, viaLink)`.
- */
-function walkTree(root, { limit, onFile, skip = new Set() }) {
-  const directories = [];
-  const links = [];
-  const ids = new Set();
-  const pending = [root];
-  let entries = 0;
-  while (pending.length > 0) {
-    const dir = pending.pop();
-    const id = identity(dir);
-    if (!id || ids.has(id)) continue;
-    ids.add(id);
-    directories.push({ path: dir, id });
-    let list;
-    try {
-      list = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    entries += list.length;
-    if (entries > limit) return { directories, links, ids, truncated: true };
-    for (const entry of list) {
-      const path = join(dir, entry.name);
-      if (skip.has(path)) continue;
-      if (entry.isDirectory()) {
-        pending.push(path);
-      } else if (entry.isSymbolicLink()) {
-        links.push(path);
-        if (isDirectory(path)) pending.push(path);
-        else onFile?.(path, true);
-      } else if (entry.isFile()) {
-        onFile?.(path, false);
-      }
-    }
-  }
-  return { directories, links, ids, truncated: false };
-}
+/** Top-level directories a ZCode home stores its sessions, logs and state in. */
+const zcodeStorage = (home) => [join(home, '.zcode'), join(home, '.zcode', 'cli'), join(home, '.zcode', 'v2')];
 
 /**
- * User content a ZCode home only reads. Clowder's library links the same skill (and may link the
- * same instructions) into both homes on purpose, so sharing it is not sharing session storage.
- */
-const sharedContent = (home) => new Set([join(home, '.zcode', 'skills'), join(home, '.zcode', 'AGENTS.md')]);
-
-/** Upper bound for either walk; the measured desktop data had ~58k entries. */
-const SCAN_LIMIT = 1_000_000;
-
-/**
- * The storage the bridge's ZCode writes to (the whole data dir, links followed) and the
- * storage the desktop ZCode uses (everything reachable from home/.zcode, links followed)
- * must not overlap, whichever side moved its data where: no directory reached from both,
- * no bridge write location or link landing inside a desktop directory (nor the reverse), no
- * file reached from both (through hard or symbolic links), and no not-yet-created file both
- * sides link to. Returns the first shared path and how.
+ * The bridge's ZCode and the desktop ZCode must not store data in each other's directories,
+ * whichever side was moved or linked where. Only these fixed directories are compared, along
+ * their real paths: the bridge starts once per turn, so the cost may not grow with the data.
+ * Skills and AGENTS.md are not storage; Clowder's library links the same ones into both homes.
  */
 function sharedWithDesktop(dir, home) {
-  const desktopRoot = join(home, '.zcode');
-  const writeRoots = [dir, join(dir, '.zcode'), join(dir, 'zcode-acp')];
-  // Files: a file both sides reach is shared however each side reaches it. Plainly on both
-  // sides means a hard link (nlink > 1); otherwise at least one side goes through a symlink.
-  const bridgeFiles = new Map(); // identity -> path, every file the bridge reaches
-  const bridgeSpecial = new Set(); // identities with several names or reached through a link
-  const bridge = walkTree(dir, {
-    skip: sharedContent(dir),
-    limit: SCAN_LIMIT,
-    onFile: (path, viaLink) => {
-      try {
-        const stats = statSync(path);
-        const id = `${stats.dev}:${stats.ino}`;
-        bridgeFiles.set(id, path);
-        if (viaLink || stats.nlink > 1) bridgeSpecial.add(id);
-      } catch {
-        // vanished or dangling while walking
-      }
-    },
-  });
-  if (bridge.truncated) {
-    throw new BridgeConfigError(`--data-dir ${dir} reaches more than ${SCAN_LIMIT} entries; use a dedicated directory`);
-  }
-  if (!identity(desktopRoot)) {
-    const path = [...writeRoots, ...bridge.links].find((candidate) => createsDesktopData(candidate, home));
-    return path ? { path, via: 'would create the desktop data' } : undefined;
-  }
-  const desktopLinked = new Set(); // files the desktop reaches through a link (always cheap)
-  const desktopAll = new Set(); // every desktop file, only when the bridge has special files
-  const wantAll = bridgeSpecial.size > 0;
-  const desktop = walkTree(desktopRoot, {
-    skip: sharedContent(home),
-    limit: SCAN_LIMIT,
-    onFile: (path, viaLink) => {
-      if (!viaLink && !wantAll) return;
-      const id = identity(path);
-      if (!id) return;
-      if (viaLink) desktopLinked.add(id);
-      if (wantAll) desktopAll.add(id);
-    },
-  });
-  if (desktop.truncated) {
-    throw new BridgeConfigError(
-      `Cannot verify that --data-dir ${dir} is separate from the desktop ZCode data: ${desktopRoot} reaches more than ${SCAN_LIMIT} entries`,
-    );
-  }
-  const inDesktop = (path) => ancestorIds(path).some((id) => desktop.ids.has(id));
-  const root = writeRoots.find(inDesktop);
-  if (root) return { path: root, via: 'lies in the desktop data' };
-  const directory = bridge.directories.find(({ id }) => desktop.ids.has(id));
-  if (directory) return { path: directory.path, via: 'directory also used by the desktop' };
-  const link = bridge.links.find(inDesktop);
-  if (link) return { path: link, via: 'symbolic link into the desktop data' };
-  for (const [id, path] of bridgeFiles) {
-    if (desktopLinked.has(id) || (bridgeSpecial.has(id) && desktopAll.has(id))) {
-      return { path, via: 'file also used by the desktop' };
-    }
-  }
-  // Links may point at files or directories that do not exist yet; the first write creates
-  // them. A desktop link may not land inside the bridge storage (existing or not), and links
-  // on both sides may not share a future landing.
-  const desktopIntoBridge = desktop.links.find((path) => ancestorIds(path).some((id) => bridge.ids.has(id)));
-  if (desktopIntoBridge) return { path: desktopIntoBridge, via: 'desktop link into the bridge data' };
-  const desktopFutures = new Set(desktop.links.map(futureKey).filter(Boolean));
-  const sharedFuture = bridge.links.find((path) => desktopFutures.has(futureKey(path)));
-  if (sharedFuture) return { path: sharedFuture, via: 'link to a not yet created file the desktop links to as well' };
-  return undefined;
-}
-
-/** For a link whose target does not exist yet: where the first write creates it. */
-function futureKey(path) {
-  const { real, tail } = locate(landing(path));
-  return tail.length > 0 ? `${identity(real)}/${tail.join('/').toLowerCase()}` : undefined;
+  const desktop = zcodeStorage(home);
+  return [dir, ...zcodeStorage(dir), join(dir, 'zcode-acp')].find((path) => desktop.some((root) => isWithin(path, root) || isWithin(root, path)));
 }
 
 // ─── Locating ZCode ───────────────────────────────────────────────────────────
@@ -309,7 +182,7 @@ export function prepareDataDir(dataDir, { home = realHome() } = {}) {
   const shared = sharedWithDesktop(dir, home);
   if (shared) {
     throw new BridgeConfigError(
-      `--data-dir ${dir} would share storage with the desktop ZCode data in ${join(home, '.zcode')}: ${shared.path} (${shared.via}); choose a separate directory.`,
+      `--data-dir ${dir} would share storage with the desktop ZCode data in ${join(home, '.zcode')} (at ${shared}); choose a separate directory.`,
     );
   }
   mkdirSync(join(dir, 'zcode-acp'), { recursive: true, mode: 0o700 });
@@ -485,19 +358,24 @@ export function personalProviderConfig(rules) {
 /** Atomic, owner-only write; concurrent bridges sharing a data dir write identical content. */
 export function writePrivateJson(path, value) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const temp = `${path}.${process.pid}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
-  chmodSync(temp, 0o600);
-  renameSync(temp, path);
+  const temp = `${path}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: 'wx' }); // never through an existing file or link
+    renameSync(temp, path);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
 }
 
 // ─── Process ──────────────────────────────────────────────────────────────────
 
 /**
- * Start `zcode.cjs app-server` and wait until its storage is ready.
+ * Start `zcode.cjs app-server` and wait until its storage is ready. `onSpawn` gets the process
+ * right away, so the caller can stop it (see stopAppServer) while it is still starting.
  * @returns {Promise<{ peer: NdjsonPeer, child: import('node:child_process').ChildProcess, capabilities: object, stderrTail: () => string }>}
  */
-export async function startAppServer({ nodePath, zcodeCli, cwd, env, onRequest, onNotification, log, startupTimeoutMs = 120_000 }) {
+export async function startAppServer({ nodePath, zcodeCli, cwd, env, onRequest, onNotification, onSpawn, log, startupTimeoutMs = 120_000 }) {
   const child = spawn(nodePath, [zcodeCli, 'app-server', '--cwd', cwd], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
   let stderr = '';
   child.stderr.setEncoding('utf8');
@@ -531,6 +409,7 @@ export async function startAppServer({ nodePath, zcodeCli, cwd, env, onRequest, 
       resolveExit({ code: null, signal: null, error });
     });
   });
+  onSpawn?.({ child, exited });
   let timer;
   const timeout = new Promise((resolveTimeout) => {
     timer = setTimeout(() => resolveTimeout('timeout'), startupTimeoutMs);

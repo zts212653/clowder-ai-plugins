@@ -19,7 +19,7 @@
       "id": "zcode-acp",
       "path": "plugins/zcode-acp",
       "name": "ZCode",
-      "description": "接入 ZCode 协作成员。"
+      "description": "接入 ZCode 协作成员（当前支持 macOS）。"
     },
     {
       "id": "quick-phrases",

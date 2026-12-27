@@ -2,7 +2,9 @@
 // Stand-in for `zcode.cjs app-server` (used via --zcode-cli) to inject faults the real
 // one does not produce on demand. Speaks the ZCode Protocol subset the bridge uses.
 //   FAKE_ZCODE_FAULTS  comma list: close-error-once | crash-on-send | subscribe-error:<n> (fail the nth subscribe)
-//                      | close-delay:<ms> (answer session/close late)
+//                      | close-delay:<ms> (answer session/close late) | never-ready (no storage-ready notice,
+//                      ignores a closed stdin) | hang-plugins (never answers plugins/list)
+//   FAKE_ZCODE_DELTAS  JSON [[kind, delta], ...] streamed instead of the default reply
 //   FAKE_ZCODE_LOG     file that receives one line per request method
 import { appendFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
@@ -40,7 +42,7 @@ function handle(method, params) {
     case 'runtime/capabilities':
       return {};
     case 'plugins/list':
-      return { plugins: [] };
+      return faults.has('hang-plugins') ? new Promise(() => {}) : { plugins: [] };
     case 'session/create': {
       sessions += 1;
       return snapshot(`sess_fake_${sessions}`);
@@ -68,7 +70,8 @@ function handle(method, params) {
       const { sessionId } = params;
       setImmediate(() => {
         notify('state.updated', { type: 'state.updated', scope: 'session', sessionId, revision: seq, reason: 'prompt_started', patch: { status: 'running' } });
-        event(sessionId, 'model.streaming', { kind: 'text_delta', delta: 'fake reply', done: false });
+        const deltas = JSON.parse(process.env.FAKE_ZCODE_DELTAS ?? '[["text_delta","fake reply"]]');
+        for (const [kind, delta] of deltas) event(sessionId, 'model.streaming', { kind, delta, done: false });
         event(sessionId, 'turn.completed', { response: 'fake reply', resultType: 'success' });
         notify('state.updated', { type: 'state.updated', scope: 'session', sessionId, revision: seq, reason: 'prompt_completed', patch: {} });
       });
@@ -79,7 +82,9 @@ function handle(method, params) {
   }
 }
 
-notify('startup/storageState', { schemaVersion: 1, phase: 'ready' });
+if (process.env.FAKE_ZCODE_LOG) appendFileSync(process.env.FAKE_ZCODE_LOG, `pid ${process.pid}\n`);
+if (faults.has('never-ready')) setInterval(() => {}, 1000);
+else notify('startup/storageState', { schemaVersion: 1, phase: 'ready' });
 createInterface({ input: process.stdin }).on('line', (line) => {
   let message;
   try {

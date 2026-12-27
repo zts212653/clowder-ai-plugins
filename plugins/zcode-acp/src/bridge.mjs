@@ -125,6 +125,8 @@ function requireCwd(params) {
   return params.cwd;
 }
 
+/** A streamed piece may be nothing but spaces or newlines, which are part of the text. */
+const isChunk = (value) => typeof value === 'string' && value.length > 0;
 const workspaceRef = (cwd) => ({ workspacePath: cwd, workspaceKey: cwd });
 /** mcpServers are already rebuilt by toZcodeMcpServers, so equal bindings serialize equally. */
 const bindingOf = (cwd, mcpServers) => JSON.stringify({ cwd, mcpServers });
@@ -138,6 +140,8 @@ export class ZcodeAcpBridge {
   /** @type {NdjsonPeer} */
   #acp;
   #server;
+  /** The app-server process from the moment it is spawned; #server is set once it is usable. */
+  #serverProcess;
   #serverStarting;
   #located;
   #setupHint;
@@ -563,6 +567,7 @@ export class ZcodeAcpBridge {
     const located = runtime.locateZcode({ zcodeCli: options.zcodeCli, builtinProviderConfig: options.builtinProviderConfig });
     const nodePath = options.zcodeNode ?? process.execPath;
     await runtime.assertNodeCanRunZcode(nodePath);
+    if (this.#shuttingDown) throw new RpcError(RPC.CLOSED, 'zcode-acp is shutting down');
     const dataDir = runtime.prepareDataDir(options.dataDir);
     runtime.sweepStaleProviderConfigs(dataDir);
     const builtinConfig = JSON.parse(readFileSync(located.builtinProviderConfig, 'utf8'));
@@ -585,6 +590,7 @@ export class ZcodeAcpBridge {
       log: this.#log,
       onRequest: (method, params) => this.#onZcodeRequest(method, params),
       onNotification: (method, params) => this.#onZcodeNotification(method, params),
+      onSpawn: (spawned) => (this.#serverProcess = spawned),
     });
     void server.exited.then(({ code, signal }) => this.#onServerExit(code, signal));
     if (!options.keepZcodePlugins) await this.#disableZcodePlugins(server, dataDir);
@@ -775,10 +781,10 @@ export class ZcodeAcpBridge {
   }
 
   #onStreaming(session, turn, payload) {
-    if (payload.kind === 'text_delta' && nonEmpty(payload.delta)) {
+    if (payload.kind === 'text_delta' && isChunk(payload.delta)) {
       turn.sawText = true;
       this.#update(session, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: payload.delta } });
-    } else if (payload.kind === 'reasoning_delta' && nonEmpty(payload.delta)) {
+    } else if (payload.kind === 'reasoning_delta' && isChunk(payload.delta)) {
       this.#update(session, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: payload.delta } });
     } else if (payload.kind === 'tool_call') {
       // Announce before the tool runs so the Host's idle watchdog treats silence as tool work.
@@ -860,7 +866,7 @@ export class ZcodeAcpBridge {
       session.turn?.markEnded();
     }
     try {
-      await runtime.stopAppServer(this.#server);
+      await runtime.stopAppServer(this.#serverProcess);
     } catch (error) {
       this.#log(`stopping app-server failed: ${error.message}`);
     }

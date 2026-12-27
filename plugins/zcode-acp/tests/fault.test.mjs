@@ -1,6 +1,6 @@
 // Fault handling against a fake app-server (test/helpers/fake-app-server.mjs); no ZCode.app needed.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -22,21 +22,22 @@ describe('fault handling (fake app-server)', { timeout: 120_000 }, () => {
   });
   after(() => rmSync(base, { recursive: true, force: true }));
 
-  const launch = (name, faults = '') => {
+  const launch = (name, faults = '', env = {}) => {
     const log = join(base, `${name}.methods`);
     const bridge = startBridge({
       args: ['--zcode-cli', FAKE_APP_SERVER, '--builtin-provider-config', FAKE_BUILTIN, '--data-dir', join(base, name), '--provider-template', 'anthropic'],
-      env: { ZCODE_ACP_API_KEY: 'sk-fault-0000', FAKE_ZCODE_FAULTS: faults, FAKE_ZCODE_LOG: log },
+      env: { ZCODE_ACP_API_KEY: 'sk-fault-0000', FAKE_ZCODE_FAULTS: faults, FAKE_ZCODE_LOG: log, ...env },
       accountHome: join(base, 'desktop-home'),
     });
     const methods = () => {
       try {
-        return readFileSync(log, 'utf8').trim().split('\n');
+        return readFileSync(log, 'utf8').trim().split('\n').filter((line) => !line.startsWith('pid '));
       } catch {
         return [];
       }
     };
-    return { bridge, methods };
+    const appServerPid = () => (existsSync(log) ? Number(/^pid (\d+)$/m.exec(readFileSync(log, 'utf8'))?.[1]) || undefined : undefined);
+    return { bridge, methods, appServerPid };
   };
   const open = async (bridge) => {
     await bridge.request('initialize', { protocolVersion: 1 });
@@ -55,6 +56,42 @@ describe('fault handling (fake app-server)', { timeout: 120_000 }, () => {
       await bridge.close();
     }
   });
+
+  test('whitespace-only chunks of text and reasoning are forwarded unchanged', async () => {
+    const pieces = ['hello', ' ', 'world', '\n', '    ', 'code', '\n\n'];
+    const deltas = ['reasoning_delta', 'text_delta'].flatMap((kind) => ['', ...pieces].map((piece) => [kind, piece]));
+    const { bridge } = launch('whitespace', '', { FAKE_ZCODE_DELTAS: JSON.stringify(deltas) });
+    try {
+      const sessionId = await open(bridge);
+      await bridge.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'hi' }] });
+      for (const kind of ['agent_thought_chunk', 'agent_message_chunk']) {
+        const chunks = bridge.updatesFor(sessionId).filter((update) => update.sessionUpdate === kind).map((update) => update.content.text);
+        assert.deepEqual(chunks, pieces, kind);
+      }
+    } finally {
+      await bridge.close();
+    }
+  });
+
+  for (const fault of ['never-ready', 'hang-plugins']) {
+    test(`stdin closed while the app-server is still starting (${fault}) leaves no process and no key file`, async () => {
+      const { bridge, methods, appServerPid } = launch(`early-${fault}`, fault);
+      bridge.request('initialize', { protocolVersion: 1 }).catch(() => {});
+      const started = () => (fault === 'never-ready' ? appServerPid() : methods().includes('plugins/list'));
+      for (let i = 0; i < 250 && !started(); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+      const pid = appServerPid();
+      assert.ok(pid, 'the app-server was spawned');
+      try {
+        await bridge.close();
+        assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }, 'the app-server is gone with the bridge');
+        assert.deepEqual(readdirSync(join(base, `early-${fault}`, 'zcode-acp', 'run')), []);
+      } finally {
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch {}
+      }
+    });
+  }
 
   test('a prompt cancelled in the same write never reaches ZCode', async () => {
     const { bridge, methods } = launch('cancel');
