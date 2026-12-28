@@ -325,6 +325,48 @@ test("a turn goes out, comes back, and leaves Clowder's private context behind",
   client.close();
 });
 
+test("during a summon, dot can consult a selected cat and bring its answer back to the caller", async (t) => {
+  behave(t, { reads: false });
+  const messages = [];
+  const host = http.createServer(async (request, response) => {
+    const say = (data) => response.end(JSON.stringify(data));
+    if (request.url === "/api/v1/agents") return say({ agents: [{ id: "tutor", displayName: "老师", available: true, adapter: "mock" }] });
+    if (request.url === "/api/v1/ingress/sources") return say({ sources: [{ id: "chatgpt-dot-ask", enabled: true, defaultMode: "wake", defaultTargets: ["tutor"] }] });
+    if (request.url === "/api/v1/local/events") {
+      let body = "";
+      for await (const chunk of request) body += chunk;
+      const event = JSON.parse(body);
+      const meta = { topicId: "discussion", channel: "public", status: "complete" };
+      messages.push({ ...meta, id: "msg", senderType: "event", eventMeta: { sourceId: event.source, externalId: request.headers["idempotency-key"], topicKey: event.topicKey } });
+      messages.push({ ...meta, id: "answer", senderType: "agent", agentId: "tutor", triggerMessageId: "msg", content: "先做访谈。" });
+      return say({ accepted: true, targets: event.targets, topicId: "discussion", messageId: "msg", action: "woken" });
+    }
+    if (request.url.startsWith("/api/v1/topics/discussion/messages?")) return say({ messages });
+    response.writeHead(404).end();
+  }).listen(0, "127.0.0.1");
+  t.after(() => { host.close(); host.closeAllConnections(); });
+  await once(host, "listening");
+  fs.writeFileSync(server, JSON.stringify({ addr: "127.0.0.1:" + host.address().port }));
+  const client = acp();
+  t.after(() => client.close());
+  const before = events().length;
+  const result = client.call("session/prompt", { sessionId: "consult", prompt: ask("问问老师应该先做什么") });
+  await until(() => events().length > before);
+  const event_id = events().at(-1);
+  const call = async (name, args) => (await rpc("tools/call", { name, arguments: args })).body.result.structuredContent;
+  const params = { connection: event_id, targets: ["老师"], question: "先做什么？" };
+  assert.equal((await call("dot_ask", params)).delivered, false, "not read yet");
+  await call("dot_read_source", { event_id });
+  const { question_id } = await call("dot_ask", params);
+  const get = () => call("dot_get_answers", { connection: event_id, question_id });
+  const { answers } = await get();
+  await call("dot_reply", { event_id, content: answers[0].cat + "建议" + answers[0].text });
+  assert.equal((await result).result.stopReason, "end_turn");
+  assert.equal(client.answer(), "老师建议先做访谈。");
+  assert.equal((await get()).delivered, false, "the original turn ended");
+  assert.equal(messages.length, 2);
+});
+
 test("waiting shows progress, and cancelling closes the summon", async () => {
   const client = acp();
   const turn = client.call("session/prompt", { sessionId: "s", prompt: ask("SILENT") });

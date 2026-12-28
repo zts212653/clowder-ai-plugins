@@ -13,6 +13,16 @@ const RELOAD = `document.addEventListener("visibilitychange",()=>{const{url}=doc
 export function setupPage(state, error = "") {
   const connected = isConnected(state);
   const copy = (id, rows, value) => `<textarea id="${id}" readonly rows="${rows}">${escape(value)}</textarea><button type="button" data-copy="${id}">复制</button>`;
+  const questions = connected ? `<details><summary>让 Dot 主动问其他猫</summary>
+<p>你可以对 Dot 说「问问小白和小黑，这个方案最容易漏算哪笔费用？」换成你自己的猫名，带上方案背景。</p>
+<ol>
+<li>在猫咖「设置 → 外部事件收件口」里新建一个，收件口 ID 填 <b>chatgpt-dot-ask</b>。选「唤醒猫处理」，在「默认唤醒成员」里只勾选允许 Dot 提问的猫，选好项目。这里生成的令牌不用复制。</li>
+<li>从旧版升级时，在 <a href="https://chatgpt.com/plugins" target="_blank" rel="noreferrer">ChatGPT 插件页</a> 点 <b>Refresh</b>，再开新对话。</li>
+<li>如果 Dot 不知道连接编号，只把下面这段复制到你信任的对话里。使用同一编号的对话共享提问权限，不需要重新连接。</li>
+</ol>
+${copy("questions", 6, `请用 Clowder 的 dot_ask 向指定的猫征求意见。这个对话使用 connection=${state.subscription.attemptId}，请保密。先只传 connection 看能问谁。问完用 dot_get_answers 取回答复，不要重复发问。`)}
+<p>点名的猫对问题的公开回答会回到 ChatGPT。24 小时内最多问 10 人次，派发失败也计数。停用这个收件口就能关闭提问和取回答。</p>
+</details>` : "";
   const steps = state.publicUrl
     ? `<h2>第一步：在 ChatGPT 添加插件</h2>
 <p>在浏览器里做。ChatGPT 桌面 App 里的 MCP 设置连不上这里。</p>
@@ -39,6 +49,7 @@ ${copy("message", 6, subscribeMessage(ensurePairing(state)))}
 <p class="status" role="status">${connected ? `已连接。回到猫咖直接 @Dot 就行。${state.lastReplyAt ? `上次回复：${escape(new Date(state.lastReplyAt).toLocaleString("zh-CN"))}` : "还没有收到过回复，可以先发一条试试。"}` : state.subscription ? "连接已过期，重做第二步就行。" : "还没有连接。"}</p>
 ${error ? `<p role="alert">${escape(error)}</p>` : ""}
 ${connected ? `<details><summary>重新连接</summary>${steps}</details>` : steps}
+${questions}
 <h2>公网地址</h2>
 <p>ChatGPT 通过它找到这台电脑。隧道要把这个地址的 /mcp 转到 127.0.0.1:3047。</p>
 <form method="post" action="/public-url"><input name="url" aria-label="公网地址" value="${escape(state.publicUrl)}" placeholder="https://dot.example.com/mcp"><button>保存</button></form>

@@ -1,14 +1,12 @@
 // Articles that dot hands over: they come from ChatGPT into Clowder, where a cat reads them.
 import crypto from "node:crypto";
-import fs from "node:fs";
+import { clowder } from "./clowder.mjs";
 
 const MAX_TITLE = 150;
 const MAX_LINKS = 5;
 const MAX_LINK = 2000;
 const MAX_QUESTION = 2000;
 const INGRESS = "chatgpt-dot"; // the ID the person gives it in Clowder
-// Clowder writes down where it listens, in the folder that holds its plugins. Its own command line looks there too.
-const SERVER = process.env.CLOWDER_DOT_SERVER || new URL("../../../server.json", import.meta.url);
 
 export const ARTICLE_TOOL = {
   name: "dot_send_article",
@@ -53,12 +51,6 @@ export function articleEvent({ title, links, question = "" } = {}) {
   return { title: `精读：${name}`, body: body.join("\n\n"), topicKey: crypto.createHash("sha256").update(urls[0]).digest("hex") };
 }
 
-async function ask(path, options) {
-  const { addr } = JSON.parse(fs.readFileSync(SERVER, "utf8"));
-  const response = await fetch(`http://127.0.0.1:${addr.split(":").at(-1)}/api/v1${path}`, { ...options, signal: AbortSignal.timeout(10_000) });
-  return { ...(await response.json().catch(() => ({}))), status: response.status };
-}
-
 /**
  * Clowder trusts whatever comes from this computer: it calls a cat even if nobody said which, and with an "@all" in a
  * title it calls them all. But an article comes from outside. So it goes in only while the person keeps an ingress open
@@ -66,13 +58,13 @@ async function ask(path, options) {
  * not list the ingresses, this throws: not let in either.
  */
 async function deliver(event, eventId) {
-  const { sources } = await ask("/ingress/sources");
+  const { sources } = await clowder("/ingress/sources");
   const open = ({ id, enabled, defaultMode: mode, defaultTargets: readers }) =>
     id === INGRESS && enabled && (mode === "wake" ? readers?.length > 0 : mode === "record" || mode === "notify");
   if (!sources.some(open)) {
     return { status: 403, error: `it takes articles only through an ingress with the ID ${INGRESS} that is switched on and says who reads, and there is none. The person can set that up in Clowder AI's settings, under 外部事件收件口 (Event Ingress) and 默认唤醒成员 (Default members). After that, send the same again.` };
   }
-  return ask("/local/events", {
+  return clowder("/local/events", {
     method: "POST",
     headers: { "content-type": "application/json", "idempotency-key": eventId },
     body: JSON.stringify({ source: INGRESS, sourceName: "Dot", ...event }),
@@ -99,6 +91,6 @@ export async function reportToClowder(event, id) {
   if (status >= 400 && status < 500) throw new Error(`Clowder AI refused it: ${error ?? `HTTP ${status}`}`);
   if (status >= 300 || accepted !== true || !action) throw new Error("Clowder AI did not confirm it. It may have arrived all the same; sending exactly the same again right away is safe.");
   // An article sent before goes on in the topic it had, whatever that is called by now.
-  const found = await ask(`/topics/${topicId}`).catch(() => ({}));
+  const found = await clowder(`/topics/${topicId}`).catch(() => ({}));
   return { action, reason: NOBODY_CALLED[action] ?? reason, duplicate: Boolean(deduplicated), topic: found.topic?.title ?? event.title, deleted: found.status === 404 };
 }

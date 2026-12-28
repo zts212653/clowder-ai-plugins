@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export const VERSION = "0.4.1";
+export const VERSION = "0.5.0";
 export const DATA_DIR = process.env.CLOWDER_DOT_HOME || path.join(os.homedir(), ".clowder-dot");
 export const SOCKET = path.join(DATA_DIR, "control.sock");
 export const DISABLED = path.join(DATA_DIR, "disabled"); // exists while the plugin is disabled
