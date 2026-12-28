@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "id": "chatgpt-dot",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "name": "ChatGPT Dot",
-  "description": "把 ChatGPT 云端的 dot 接成猫咖成员：@ 它，它读取消息，回复直接回到话题（支持 macOS 和 Linux，需要一条 https 隧道）。",
+  "description": "把 ChatGPT 云端的 dot 接成猫咖成员。@ 它就能在话题里对话，也可允许它向选定的猫提问、取回答复或转来文章精读。支持 macOS 和 Linux，需要 https 隧道。",
   "author": "TERRYYYC",
   "homepage": "https://github.com/zts212653/clowder-ai-plugins/tree/main/plugins/chatgpt-dot",
   "kind": "cli-harness",

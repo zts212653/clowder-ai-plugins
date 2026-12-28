@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { ARTICLE_TOOL, articleEvent, reportToClowder } from "./article.mjs";
+import { ASK_TOOL, ANSWERS_TOOL, Questions } from "./questions.mjs";
 import { isConnected, sameSecret, saveState, VERSION } from "./state.mjs";
 import { assertCallbackUrl, sendWebhook, signedHeaders, verifyCallback } from "./webhook.mjs";
 
@@ -37,6 +38,8 @@ export const TOOLS = [
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   ARTICLE_TOOL,
+  ASK_TOOL,
+  ANSWERS_TOOL,
 ];
 
 export const EVENT = {
@@ -62,6 +65,7 @@ class RpcError extends Error {
 export class DotService {
   constructor(state, { send = sendWebhook, report = reportToClowder, now = Date.now, retryMs = 1000 } = {}) {
     Object.assign(this, { state, send, report, now, retryMs, summons: new Map(), answered: new Map() });
+    this.questions = new Questions(state, now, this.summons);
   }
 
   /**
@@ -227,6 +231,8 @@ export class DotService {
       return { delivered: true, duplicate };
     }
     if (name === ARTICLE_TOOL.name) return this.#sendArticle(args);
+    if (name === ASK_TOOL.name) return this.questions.call(ASK_TOOL, args);
+    if (name === ANSWERS_TOOL.name) return this.questions.call(ANSWERS_TOOL, args);
     throw new RpcError(-32602, "unknown_tool");
   }
 
