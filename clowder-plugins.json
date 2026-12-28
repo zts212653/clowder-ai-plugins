@@ -34,6 +34,12 @@
       "description": "使用国际版 Qoder CLI（qoder.com）的 ACP 入口接入协作成员，与 Qoder CN 相互独立。"
     },
     {
+      "id": "qoder-cn",
+      "path": "plugins/qoder-cn",
+      "name": "Qoder CN",
+      "description": "使用官方 Qoder CN CLI（qoder.com.cn）的 ACP 入口接入协作成员，与 Qoder 国际版相互独立。"
+    },
+    {
       "id": "quick-phrases",
       "path": "plugins/quick-phrases",
       "name": "快捷用语",
