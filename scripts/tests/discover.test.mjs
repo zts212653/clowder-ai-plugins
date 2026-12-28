@@ -61,4 +61,14 @@ test('v2 discovery never invents an ACP capability or accepts unsafe entry paths
   assert.equal(parsedZcode.kind, 'cli-harness')
   for (const cap of ['CLI 运行 (ACP)', '资源库写回', 'API 服务商同步']) assert.ok(parsedZcode.capabilities.includes(cap), cap)
   for (const cap of ['一键安装', '版本升级']) assert.equal(parsedZcode.capabilities.includes(cap), false, cap)
+
+  // MiniMax Code is a zero-code ACP harness with hook-based login tracking and direct quota.
+  const mcode = JSON.parse(readFileSync(new URL('../../plugins/mcode/clowder-plugin.json', import.meta.url), 'utf8'))
+  const parsedMcode = validateManifest(mcode)
+  assert.equal(parsedMcode.kind, 'cli-harness')
+  assert.equal(parsedMcode.hasHook, true)
+  assert.deepEqual(parsedMcode.capabilities, ['CLI 运行 (ACP)', '多账号隔离', '用量管理', '一键安装', '版本升级'])
+  assert.equal(validateManifest({ ...mcode, binary: {} }), null)
+  const collection = JSON.parse(readFileSync(new URL('../../clowder-plugins.json', import.meta.url), 'utf8'))
+  assert.ok(collection.plugins.some((entry) => entry.id === 'mcode' && entry.path === 'plugins/mcode'))
 })
