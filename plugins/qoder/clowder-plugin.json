@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "id": "qoder",
+  "version": "1.0.0",
+  "name": "Qoder",
+  "description": "使用国际版 Qoder CLI（qoder.com）的 ACP 入口接入协作成员，与 Qoder CN 相互独立。",
+  "author": "08mamba24",
+  "homepage": "https://docs.qoder.com/cli/acp",
+  "color": "#4F46E5",
+  "kind": "cli-harness",
+  "binary": {
+    "name": "qodercli",
+    "aliases": [
+      "qoder"
+    ],
+    "extraDirs": {
+      "unix": [
+        "~/.qoder/entry",
+        "~/.local/bin",
+        "/opt/homebrew/bin"
+      ]
+    }
+  },
+  "runtime": {
+    "protocol": "acp",
+    "args": [
+      "--acp"
+    ],
+    "fallbackModels": [
+      "auto",
+      "ultimate",
+      "fast",
+      "efficient",
+      "smodel",
+      "cmodel",
+      "qmodel_latest",
+      "qmodel_38max",
+      "qfmodel",
+      "jmodel",
+      "gmodel_latest",
+      "gmodel",
+      "gfmodel",
+      "kmodel_latest",
+      "kmodel",
+      "dmodel",
+      "dfmodel",
+      "mmodel_latest",
+      "mmodel",
+      "xmodel"
+    ]
+  },
+  "auth": {
+    "manualHint": "先在终端运行 qodercli login 完成国际版（qoder.com）浏览器登录；与 Qoder CN（qodercn，qoder.com.cn）账号及额度池相互独立。"
+  },
+  "usage": {
+    "mode": "delegated",
+    "delegatedNote": "使用国际版 Qoder CLI 当前登录账户（qoder.com）及所选模型的积分池；与 Qoder CN（qoder.com.cn）不共用额度。"
+  }
+}
