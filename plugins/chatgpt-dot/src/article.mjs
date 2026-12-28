@@ -62,17 +62,19 @@ async function ask(path, options) {
 /**
  * Clowder trusts whatever comes from this computer: it calls a cat even if nobody said which, and with an "@all" in a
  * title it calls them all. But an article comes from outside. So it goes in only while the person keeps an ingress open
- * for it, and has chosen there who reads. If Clowder does not list the ingresses, this throws: not let in.
+ * for it, and has chosen there who reads. A mode that this version does not know is not let in, and if Clowder does
+ * not list the ingresses, this throws: not let in either.
  */
-async function deliver(event, id) {
+async function deliver(event, eventId) {
   const { sources } = await ask("/ingress/sources");
-  const open = ({ id, enabled, defaultMode, defaultTargets }) => id === INGRESS && enabled && (defaultMode !== "wake" || defaultTargets?.length > 0);
+  const open = ({ id, enabled, defaultMode: mode, defaultTargets: readers }) =>
+    id === INGRESS && enabled && (mode === "wake" ? readers?.length > 0 : mode === "record" || mode === "notify");
   if (!sources.some(open)) {
     return { status: 403, error: `it takes articles only through an ingress with the ID ${INGRESS} that is switched on and says who reads, and there is none. The person can set that up in Clowder AI's settings, under 外部事件收件口 (Event Ingress) and 默认唤醒成员 (Default members). After that, send the same again.` };
   }
   return ask("/local/events", {
     method: "POST",
-    headers: { "content-type": "application/json", "idempotency-key": id },
+    headers: { "content-type": "application/json", "idempotency-key": eventId },
     body: JSON.stringify({ source: INGRESS, sourceName: "Dot", ...event }),
   });
 }

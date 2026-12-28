@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "chatgpt-dot",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "name": "ChatGPT Dot",
   "description": "把 ChatGPT 云端的 dot 接成猫咖成员：@ 它，它读取消息，回复直接回到话题（支持 macOS 和 Linux，需要一条 https 隧道）。",
   "author": "TERRYYYC",

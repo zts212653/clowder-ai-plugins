@@ -79,6 +79,9 @@ async function launch() {
  * so this looks again after every step.
  */
 export async function ensureDaemon() {
+  if (process.platform === "win32" || !AbortSignal.any) { // Windows has no Unix sockets
+    throw new Error(`Dot 插件只支持 macOS 和 Linux，并且需要 Node 20.3 以上（现在是 ${process.platform}，Node ${process.versions.node}）。`);
+  }
   let pause = 0; // rounds until starting one again: the one being replaced may still have held the port
   for (let i = 0; i < 60; i++) {
     if (fs.existsSync(DISABLED)) throw new Error("Dot 插件已停用。");
