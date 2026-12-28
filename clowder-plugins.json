@@ -28,6 +28,12 @@
       "description": "接入 ZCode 协作成员（当前支持 macOS）。"
     },
     {
+      "id": "qoder",
+      "path": "plugins/qoder",
+      "name": "Qoder",
+      "description": "使用国际版 Qoder CLI（qoder.com）的 ACP 入口接入协作成员，与 Qoder CN 相互独立。"
+    },
+    {
       "id": "quick-phrases",
       "path": "plugins/quick-phrases",
       "name": "快捷用语",

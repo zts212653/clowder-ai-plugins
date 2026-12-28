@@ -71,4 +71,12 @@ test('v2 discovery never invents an ACP capability or accepts unsafe entry paths
   assert.equal(validateManifest({ ...mcode, binary: {} }), null)
   const collection = JSON.parse(readFileSync(new URL('../../clowder-plugins.json', import.meta.url), 'utf8'))
   assert.ok(collection.plugins.some((entry) => entry.id === 'mcode' && entry.path === 'plugins/mcode'))
+  // Qoder is a manifest-only ACP CLI harness.
+  const manifest = JSON.parse(readFileSync(new URL('../../plugins/qoder/clowder-plugin.json', import.meta.url), 'utf8'))
+  const parsed = validateManifest(manifest)
+  assert.equal(parsed.kind, 'cli-harness')
+  assert.equal(parsed.hasHook, false)
+  assert.deepEqual(parsed.capabilities, ['CLI 运行 (ACP)'])
+  const qoderCollection = JSON.parse(readFileSync(new URL('../../clowder-plugins.json', import.meta.url), 'utf8'))
+  assert.ok(qoderCollection.plugins.some((entry) => entry.id === 'qoder' && entry.path === 'plugins/qoder'))
 })
