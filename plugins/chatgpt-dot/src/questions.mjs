@@ -50,7 +50,7 @@ const hash = (text) => crypto.createHash("sha256").update(text).digest("hex");
 const validId = (id) => typeof id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(id);
 const label = (cat) => cat.displayName || cat.name || cat.id;
 const normalize = (text) => text.trim().replace(/^@/, "").toLowerCase();
-const openHint = "In Clowder AI settings, enable a separate 外部事件收件口 (Event Ingress) with ID chatgpt-dot-ask in wake mode and choose the cats under 默认唤醒成员.";
+const openHint = "In Clowder AI, enable the chatgpt-dot-ask ingress in wake mode. Choose specific cats under 默认唤醒成员 or allow all current and future members in the ChatGPT Dot plugin settings.";
 const retryHint = "Clowder AI did not confirm the question. It may have arrived. Retry exactly the same request within ten minutes.";
 class Notice extends Error {}
 
@@ -59,10 +59,17 @@ const available = (cat) => cat.available === true && !cat.runtimeUnavailable;
 async function allowedCats() {
   const { agents, status } = await clowder("/agents");
   if (status !== 200 || !Array.isArray(agents)) throw new Notice("Clowder AI could not list the available cats.");
-  const sourceList = await clowder("/ingress/sources");
+  // Only the local plugin setting can expand the list. Read it again when returning a reply.
+  const [sourceList, settings] = await Promise.all([
+    clowder("/ingress/sources"),
+    clowder("/plugins/chatgpt-dot/settings").catch(() => null),
+  ]);
   const source = sourceList.status === 200 && sourceList.sources?.find((item) => item.id === SOURCE);
-  if (source?.enabled !== true || source.defaultMode !== "wake" || !Array.isArray(source.defaultTargets) || !source.defaultTargets.length) throw new Notice(openHint);
-  return agents.filter((cat) => validId(cat.id) && cat.available === true && source.defaultTargets.includes(cat.id) &&
+  if (source?.enabled !== true || source.defaultMode !== "wake") throw new Notice(openHint);
+  const any = settings?.status === 200 && settings.pluginId === "chatgpt-dot" && settings.values?.allowAnyCat === true;
+  const selected = Array.isArray(source.defaultTargets) ? source.defaultTargets : [];
+  if (!any && !selected.length) throw new Notice(openHint);
+  return agents.filter((cat) => validId(cat.id) && cat.available === true && (any || selected.includes(cat.id)) &&
     cat.adapter && cat.adapter !== "chatgpt-dot" && cat.id.toLowerCase() !== "all");
 }
 

@@ -16,8 +16,9 @@ export function setupPage(state, error = "") {
   const questions = connected ? `<details><summary>让 Dot 主动问其他猫</summary>
 <p>你可以对 Dot 说「问问小白和小黑，这个方案最容易漏算哪笔费用？」换成你自己的猫名，带上方案背景。</p>
 <ol>
-<li>在猫咖「设置 → 外部事件收件口」里新建一个，收件口 ID 填 <b>chatgpt-dot-ask</b>。选「唤醒猫处理」，在「默认唤醒成员」里只勾选允许 Dot 提问的猫，选好项目。这里生成的令牌不用复制。</li>
-<li>从旧版升级时，在 <a href="https://chatgpt.com/plugins" target="_blank" rel="noreferrer">ChatGPT 插件页</a> 点 <b>Refresh</b>，再开新对话。</li>
+<li>在猫咖「设置 → 外部事件收件口」里新建 <b>chatgpt-dot-ask</b>，选「唤醒猫处理」。可按需绑定项目，不用复制这里生成的令牌。</li>
+<li>默认只能问「默认唤醒成员」里勾选的猫。想让以后加入的猫也能被点名，到猫咖「设置 → 插件 → 已安装」，点 ChatGPT Dot 的「配置」，打开「允许 Dot 点名所有成员」并保存。开启后不受勾选名单限制，每次仍只叫实际点名的猫。</li>
+<li>如果还看不到 dot_ask 和 dot_get_answers，在 <a href="https://chatgpt.com/plugins" target="_blank" rel="noreferrer">ChatGPT 插件页</a> 点 <b>Refresh</b>，再开新对话。只改成员范围不用刷新。</li>
 <li>如果 Dot 不知道连接编号，只把下面这段复制到你信任的对话里。使用同一编号的对话共享提问权限，不需要重新连接。</li>
 </ol>
 ${copy("questions", 6, `请用 Clowder 的 dot_ask 向指定的猫征求意见。这个对话使用 connection=${state.subscription.attemptId}，请保密。先只传 connection 看能问谁。问完用 dot_get_answers 取回答复，不要重复发问。`)}

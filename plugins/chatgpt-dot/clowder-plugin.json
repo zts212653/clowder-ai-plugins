@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "chatgpt-dot",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "name": "ChatGPT Dot",
   "description": "把 ChatGPT 云端的 dot 接成猫咖成员。@ 它就能在话题里对话，也可允许它向选定的猫提问、取回答复或转来文章精读。支持 macOS 和 Linux，需要 https 隧道。",
   "author": "TERRYYYC",
@@ -14,6 +14,15 @@
   "runtime": { "protocol": "acp", "acp": { "initTimeoutSeconds": 30 } },
   "auth": { "manualHint": "在话题里 @Dot 一次，它会给出设置页的地址，在那里按步骤连接 ChatGPT。" },
   "usage": { "mode": "delegated", "delegatedNote": "用量计入你的 ChatGPT 套餐" },
+  "settings": [
+    {
+      "key": "allowAnyCat",
+      "type": "boolean",
+      "label": "允许 Dot 点名所有成员，包括以后加入的猫",
+      "description": "开启后，Dot 可向任意可用成员提问并取回回答，只叫实际点名的猫。关闭后只允许提问收件口勾选的成员。两种方式都需要启用 chatgpt-dot-ask 收件口并选择「唤醒猫处理」。",
+      "default": false
+    }
+  ],
   "hook": {
     "command": ["node", "hook.mjs"],
     "timeoutSeconds": 20,
