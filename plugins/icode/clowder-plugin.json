@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "icode",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "name": "iCode",
   "description": "接入 iCode 协作成员。",
   "author": "liu-zhengdong",

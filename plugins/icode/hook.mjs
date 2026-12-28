@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 function shortHash(text) {
   return crypto.createHash("sha256").update(String(text || "")).digest("hex").slice(0, 8);
@@ -64,6 +65,12 @@ function scanModelProfiles(configDir) {
   return out;
 }
 
+function summarizeNames(names) {
+  const clean = names.map((s) => String(s || "").trim()).filter(Boolean);
+  if (clean.length === 0) return "";
+  return clean.length > 2 ? `${clean[0]}, ${clean[1]} +${clean.length - 2}` : clean.join(", ");
+}
+
 function parseModelsJSON(raw) {
   try {
     const doc = JSON.parse(String(raw || ""));
@@ -78,12 +85,14 @@ function parseModelsJSON(raw) {
       if (!id || seen.has(id)) continue;
       seen.add(id);
       const label = String(m.name || "").trim() || id;
+      const resolvedModel = String(m.modelId || m.model_id || "").trim() || undefined;
       const isDefault = Boolean(m.active) || (activeId !== "" && id === activeId);
       options.push({
         id,
         label,
         group: String(m.provider || "").trim() || undefined,
-        description: String(m.modelId || "").trim() || undefined,
+        description: resolvedModel,
+        resolvedModel,
         isDefault: isDefault || undefined,
       });
       if (isDefault && !defaultModel) {
@@ -126,11 +135,12 @@ function summarizeBundle(rawInput) {
     const base = path.basename(k);
     if (!base) continue;
     cleanFiles[base] = v;
-    names.push(base.replace(/\.(ya?ml)$/i, ""));
+    const fallbackId = base.replace(/\.(ya?ml)$/i, "");
+    names.push(parseModelYAML(v, fallbackId).name || fallbackId);
   }
   names.sort();
   if (names.length === 0) return null;
-  const label = names.length > 2 ? `${names[0]}, ${names[1]} +${names.length - 2}` : names.join(", ");
+  const label = summarizeNames(names);
   return { files: cleanFiles, label };
 }
 
@@ -188,9 +198,7 @@ function handle(req) {
     case "check_auth": {
       const profiles = scanModelProfiles(cfgDir);
       if (profiles.length > 0) {
-        const names = profiles.map((p) => p.id);
-        const acct = names.length > 2 ? `${names[0]}, ${names[1]} +${names.length - 2}` : names.join(", ");
-        return { state: "logged_in", account: acct };
+        return { state: "logged_in", account: summarizeNames(profiles.map((p) => p.name)) };
       }
       if (req.binPath) {
         try {
@@ -232,6 +240,7 @@ function handle(req) {
           label: p.name,
           group: p.provider || undefined,
           description: p.modelId || undefined,
+          resolvedModel: p.modelId || undefined,
         })),
       };
     }
@@ -244,8 +253,7 @@ function handle(req) {
       const authObj = { models: files };
       const rawStr = JSON.stringify(authObj);
       const user = `icode-${shortHash(rawStr)}`;
-      const names = profiles.map((p) => p.id);
-      const label = names.length > 2 ? `${names[0]}, ${names[1]} +${names.length - 2}` : names.join(", ");
+      const label = summarizeNames(profiles.map((p) => p.name));
       return {
         accounts: [{ user, alias: label, plan: "BYOK", authKind: "profile", source: "live", auth: authObj }],
         activeId: user,
@@ -356,6 +364,8 @@ function handle(req) {
   }
 }
 
+export { handle, parseModelsJSON };
+
 async function main() {
   const chunks = [];
   for await (const chunk of process.stdin) chunks.push(chunk);
@@ -364,7 +374,9 @@ async function main() {
   process.stdout.write(JSON.stringify({ ok: true, result }) + "\n");
 }
 
-main().catch((err) => {
-  process.stdout.write(JSON.stringify({ ok: false, error: err?.message || String(err) }) + "\n");
-  process.exit(0);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  main().catch((err) => {
+    process.stdout.write(JSON.stringify({ ok: false, error: err?.message || String(err) }) + "\n");
+    process.exit(0);
+  });
+}
