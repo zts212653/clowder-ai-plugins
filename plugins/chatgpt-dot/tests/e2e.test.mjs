@@ -9,6 +9,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { SECRET } from "./fake-chatgpt.mjs";
 
+if (process.platform === "win32") process.exit(0); // the plugin does not run there, and whoever tests the whole repository should not see it fail
 const root = fileURLToPath(new URL("..", import.meta.url));
 const home = fs.mkdtempSync("/tmp/dot-");
 const MCP = 39047;
@@ -29,6 +30,8 @@ function behave(t, behaviour) {
 }
 const events = () => fs.existsSync(path.join(home, "events.log")) ? fs.readFileSync(path.join(home, "events.log"), "utf8").trim().split("\n") : [];
 const ask = (text, before = "") => [{ type: "text", text: `${before}[小明]\n${text}` }];
+/** Another computer, on which nobody has used the plugin yet. */
+const unused = (name) => ({ CLOWDER_DOT_HOME: path.join(home, name), CLOWDER_DOT_MCP_PORT: String(MCP + 2), CLOWDER_DOT_SETUP_PORT: String(SETUP + 2) });
 const clients = [];
 let daemon;
 let sessionBeforeConnecting;
@@ -113,8 +116,20 @@ test("before connecting, dot can be called and explains where to connect", async
   client.close();
 });
 
+test("where it cannot run, dot says at once what it needs, and starts nothing", async (t) => {
+  for (const [name, change] of [["windows", "Object.defineProperty(process,'platform',{value:'win32'})"], ["old-node", "delete(AbortSignal.any)"]]) {
+    const computer = { ...unused(name), NODE_OPTIONS: `--import=data:text/javascript,${change}` };
+    t.after(() => hook("disable", root, computer));
+    const client = acp(computer);
+    const { error } = await client.call("session/prompt", { sessionId: "s", prompt: ask("在吗") });
+    assert.match(error?.message ?? client.answer(), /只支持 macOS 和 Linux，并且需要 Node 20\.3 以上/, name);
+    assert.equal(fs.existsSync(computer.CLOWDER_DOT_HOME), false);
+    client.close();
+  }
+});
+
 test("installing the plugin starts nothing, and nor does Clowder: the first @Dot does", async (t) => {
-  const fresh = { CLOWDER_DOT_HOME: path.join(home, "fresh"), CLOWDER_DOT_MCP_PORT: String(MCP + 2), CLOWDER_DOT_SETUP_PORT: String(SETUP + 2) };
+  const fresh = unused("fresh");
   const running = () => fetch(`http://127.0.0.1:${MCP + 2}/mcp`).then(() => true, () => false);
   t.after(() => hook("disable", root, fresh));
   assert.equal((await hook("install", root, fresh)).ok, true);
@@ -245,6 +260,8 @@ test("an article goes from ChatGPT to the Clowder that is running, if the person
     [{ ...open, enabled: false }],
     [{ ...open, defaultTargets: undefined }], // Clowder would choose, and an "@all" in the title would call everyone
     [{ ...open, defaultTargets: [] }],
+    [{ ...open, defaultMode: "" }],
+    [{ ...open, defaultMode: "added later" }], // nobody knows yet whom it would call
   ]) {
     sources = closed;
     assert.match((await send()).reason, /^Clowder AI refused it: .*chatgpt-dot.*外部事件收件口.*默认唤醒成员/, "only the person can let it in, and dot can say how");
