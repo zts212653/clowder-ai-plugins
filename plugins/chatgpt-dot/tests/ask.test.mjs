@@ -25,13 +25,18 @@ function desk(t) {
   const agents = [agent("a", "甲"), agent("b", "乙"), agent("c", "未授权"), agent("off", "离线", { runtimeUnavailable: true }), agent("dot", "云猫", { adapter: "chatgpt-dot" })];
   const posts = new Map();
   const messages = [];
-  const api = { source, agents, posts, messages, calls: 0, action: "woken", now: Date.now() };
+  const settings = { pluginId: "chatgpt-dot", values: { allowAnyCat: false } };
+  const api = { source, agents, posts, messages, settings, calls: 0, action: "woken", now: Date.now() };
   const say = (body, status = 200) => new Response(JSON.stringify(body), { status });
   t.mock.method(globalThis, "fetch", async (url, init) => {
     api.calls++;
     assert.ok(url.startsWith("http://127.0.0.1:39211/api/v1/"));
     const path = new URL(url).pathname.slice(7);
     if (path === "/ingress/sources") return say({ sources: [source] });
+    if (path === "/plugins/chatgpt-dot/settings") {
+      if (api.settingsOffline) throw new Error("settings unavailable");
+      return say(settings, api.settingsStatus);
+    }
     if (path === "/agents") {
       await api.onAgents?.();
       return say({ agents });
@@ -133,6 +138,77 @@ test("only the chosen cats, by name or ID, can be addressed. No fallback or call
   assert.match(event.body, /外部|来自 ChatGPT/);
   assert.match(event.body, /授权/);
   assert.doesNotMatch(JSON.stringify(event), new RegExp(connection));
+});
+
+test("the optional all-members setting follows new arrivals without broadcasting or including Dot", async (t) => {
+  const manifest = JSON.parse(fs.readFileSync(new URL("../clowder-plugin.json", import.meta.url), "utf8"));
+  const field = manifest.settings?.find((f) => f.key === "allowAnyCat");
+  assert.equal(field?.type, "boolean");
+  assert.equal(field.default, false);
+  const d = desk(t);
+  d.source.defaultTargets = ["a"];
+  d.agents[2].displayName = "丙";
+  assert.deepEqual((await d.list()).cats, ["甲"]);
+  d.settings.values.allowAnyCat = true;
+  assert.deepEqual((await d.list()).cats, ["甲", "乙", "丙"]);
+  d.agents.push(agent("new", "新猫"), agent("disabled", "停用", { available: false }), agent("otherdot", "另一只", { adapter: "chatgpt-dot" }));
+  assert.deepEqual((await d.list()).cats, ["甲", "乙", "丙", "新猫"]);
+  for (const target of ["@all", "停用", "离线", "云猫", "另一只"]) {
+    assert.equal((await d.ask({ targets: [target] })).delivered, false);
+  }
+  assert.equal(d.posts.size, 0);
+  const result = await d.ask({ targets: ["新猫"], question: "你怎么看？" });
+  assert.ok(result.delivered);
+  assert.deepEqual([...d.posts.values()][0].event.targets, ["new"]);
+  d.answer("new", "新成员的回答");
+  assert.deepEqual((await d.answers(result.question_id)).answers, [{ cat: "新猫", text: "新成员的回答" }]);
+  d.agents.splice(d.agents.findIndex((a) => a.id === "new"), 1);
+  assert.equal((await d.ask({ targets: ["新猫"] })).delivered, false);
+  assert.equal((await d.answers(result.question_id)).delivered, false);
+  assert.equal(d.posts.size, 1);
+});
+
+test("only an explicit host opt-in can expand the original list, and revocation takes effect on pending reads", async (t) => {
+  const d = desk(t);
+  d.settings.values.allowAnyCat = true;
+  const sent = await d.ask({ targets: ["c"] });
+  assert.ok(sent.delivered);
+  d.answer("c", "这条不应传回");
+  d.onRead = () => { d.settings.values.allowAnyCat = false; };
+  const closed = await d.answers(sent.question_id);
+  assert.equal(closed.delivered, false);
+  assert.doesNotMatch(JSON.stringify(closed), /不应传回/);
+  assert.equal((await d.ask({ targets: ["c"], allowAnyCat: true })).delivered, false);
+  for (const flag of [false, null, "true", 1, undefined]) {
+    d.settings.values.allowAnyCat = flag;
+    assert.deepEqual((await d.list()).cats, ["甲", "乙"]);
+  }
+  d.settings.values.allowAnyCat = true;
+  d.settings.pluginId = "other-plugin";
+  assert.deepEqual((await d.list()).cats, ["甲", "乙"]);
+  d.settings.pluginId = "chatgpt-dot";
+  d.settingsStatus = 500;
+  assert.deepEqual((await d.list()).cats, ["甲", "乙"]);
+  d.settingsOffline = true;
+  assert.deepEqual((await d.list()).cats, ["甲", "乙"]);
+});
+
+test("any-member mode still needs the enabled question ingress in wake mode and explicit targets", async (t) => {
+  const d = desk(t);
+  d.settings.values.allowAnyCat = true;
+  const open = { ...d.source, defaultTargets: undefined };
+  for (const closed of [{ enabled: false }, { id: "chatgpt-dot" }, { defaultMode: "record" }, { defaultMode: "notify" }, { defaultMode: "future" }]) {
+    Object.assign(d.source, open, closed);
+    assert.equal((await d.ask()).delivered, false);
+  }
+  Object.assign(d.source, open);
+  assert.equal((await d.ask({ targets: [] })).delivered, false);
+  assert.equal((await d.ask({ targets: undefined })).delivered, false);
+  assert.equal(d.posts.size, 0);
+  assert.equal((await d.ask({ targets: ["乙"] })).delivered, true);
+  assert.deepEqual([...d.posts.values()][0].event.targets, ["b"]);
+  d.settings.values.allowAnyCat = false;
+  assert.equal((await d.ask()).delivered, false);
 });
 
 test("the permission check runs at dispatch and at the point of returning answers", async (t) => {

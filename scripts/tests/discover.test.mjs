@@ -93,6 +93,6 @@ test('v2 discovery never invents an ACP capability or accepts unsafe entry paths
   const parsedDot = validateManifest(dot)
   assert.equal(parsedDot.kind, 'cli-harness')
   assert.equal(parsedDot.hasHook, true)
-  assert.deepEqual(parsedDot.capabilities, ['CLI 运行 (ACP)', '猫咖主题', '工具生命周期'])
+  assert.deepEqual(parsedDot.capabilities, ['CLI 运行 (ACP)', '猫咖主题', '工具生命周期', '配置表单'])
   assert.ok(collection.plugins.some((entry) => entry.id === 'chatgpt-dot' && entry.path === 'plugins/chatgpt-dot'))
 })
