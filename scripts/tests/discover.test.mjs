@@ -87,4 +87,12 @@ test('v2 discovery never invents an ACP capability or accepts unsafe entry paths
   assert.ok(qoderCollection.plugins.some((entry) => entry.id === 'qoder' && entry.path === 'plugins/qoder'))
   const qoderCnCollection = JSON.parse(readFileSync(new URL('../../clowder-plugins.json', import.meta.url), 'utf8'))
   assert.ok(qoderCnCollection.plugins.some((entry) => entry.id === 'qoder-cn' && entry.path === 'plugins/qoder-cn'))
+
+  // ChatGPT Dot runs in ChatGPT's cloud: there is nothing to install or upgrade here, and usage counts towards the ChatGPT plan.
+  const dot = JSON.parse(readFileSync(new URL('../../plugins/chatgpt-dot/clowder-plugin.json', import.meta.url), 'utf8'))
+  const parsedDot = validateManifest(dot)
+  assert.equal(parsedDot.kind, 'cli-harness')
+  assert.equal(parsedDot.hasHook, true)
+  assert.deepEqual(parsedDot.capabilities, ['CLI 运行 (ACP)', '猫咖主题', '工具生命周期'])
+  assert.ok(collection.plugins.some((entry) => entry.id === 'chatgpt-dot' && entry.path === 'plugins/chatgpt-dot'))
 })

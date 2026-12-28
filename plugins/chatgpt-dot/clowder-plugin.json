@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "chatgpt-dot",
+  "version": "0.4.0",
+  "name": "ChatGPT Dot",
+  "description": "把 ChatGPT 云端的 dot 接成猫咖成员：@ 它，它读取消息，回复直接回到话题（支持 macOS 和 Linux，需要一条 https 隧道）。",
+  "author": "TERRYYYC",
+  "homepage": "https://github.com/zts212653/clowder-ai-plugins/tree/main/plugins/chatgpt-dot",
+  "kind": "cli-harness",
+  "color": "#0D0D0D",
+  "icon": "assets/icon.svg",
+  "catCafe": { "nickname": "Dot", "breed": "云端来客", "avatar": "assets/icon.svg", "accentColor": "#0D0D0D" },
+  "binary": { "name": "node", "skipVersionProbe": true },
+  "runtime": { "protocol": "acp", "acp": { "initTimeoutSeconds": 30 } },
+  "auth": { "manualHint": "在话题里 @Dot 一次，它会给出设置页的地址，在那里按步骤连接 ChatGPT。" },
+  "usage": { "mode": "delegated", "delegatedNote": "用量计入你的 ChatGPT 套餐" },
+  "hook": {
+    "command": ["node", "hook.mjs"],
+    "timeoutSeconds": 20,
+    "actions": ["resolve_launch", "probe_models", "check_auth", "install", "enable", "disable", "uninstall"]
+  }
+}

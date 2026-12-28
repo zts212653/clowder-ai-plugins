@@ -17,6 +17,7 @@ External CLI harnesses and standalone extensions for [Clowder AI](https://github
 | **[ZCode](plugins/zcode-acp)** | `zcode-acp` | ACP Bridge (`zcode.cjs app-server`) | 接入 ZCode 协作成员 |
 | **[Qoder](plugins/qoder)** | `qoder` | ACP (`qodercli --acp`) | 接入 Qoder（国际版）协作成员 |
 | **[Qoder CN](plugins/qoder-cn)** | `qoder-cn` | ACP (`qodercn --acp`) | 接入 Qoder CN 协作成员 |
+| **[ChatGPT Dot](plugins/chatgpt-dot)** | `chatgpt-dot` | ACP Bridge (MCP server + https tunnel) | 接入 ChatGPT 云端的 dot 协作成员 |
 | [快捷用语](plugins/quick-phrases) | `quick-phrases` | Manifest v2 · composer_toolbar | 按分类管理和搜索常用语，插入当前草稿 |
 | [GenOffice](plugins/genoffice) | `genoffice` | Manifest v2 · content provider | 离线阅读 Word、PowerPoint 和 Excel，另存带修订的 DOCX 副本 |
 | **[华为云](plugins/hcloud)** | `hcloud` | Manifest v2 · lifecycle + skill | 管理华为云资源 |
