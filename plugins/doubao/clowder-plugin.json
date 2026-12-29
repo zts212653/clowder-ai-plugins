@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "id": "doubao",
+  "version": "1.0.0",
+  "name": "Doubao CLI",
+  "description": "接入豆包 CLI（@bytedance/doubao-cli，doubao acp serve，ACP v1）协作成员。",
+  "author": "wayno9386",
+  "homepage": "https://doubao.com/work/docs/zh-cn/doubao-cli",
+  "color": "#00B2FF",
+  "kind": "cli-harness",
+  "catCafe": {
+    "nickname": "豆豆",
+    "breed": "橘猫",
+    "accentColor": "#00B2FF"
+  },
+  "binary": {
+    "name": "doubao",
+    "extraDirs": {
+      "windows": ["%USERPROFILE%/.workbuddy/binaries/node/versions/22.23.4-6"]
+    }
+  },
+  "runtime": {
+    "protocol": "acp",
+    "args": ["acp", "serve"],
+    "fallbackModels": [
+      "seed-2-2-preview",
+      "person-deepseek-v4-1-flash-261017",
+      "person-deepseek-v4-pro-ga-260813",
+      "person-kimi-k3-2-flash",
+      "person-kimi-k3-1-pro-highspeed-261111",
+      "person-kimi-k3-1-pro-261111",
+      "person-kimi-k3-261111",
+      "person-qwen4-max",
+      "person-qwen3-8-max",
+      "person-qwen3-8-flash",
+      "person-glm-5-4",
+      "person-glm-5-3-261111",
+      "person-glm-5-3-flash-261111",
+      "person-minimax-m4",
+      "person-minimax-m4-highspeed",
+      "person-mimo-v2-6-pro",
+      "person-mimo-v2-6-flash",
+      "person-step-5",
+      "seed-lite-7b"
+    ],
+    "defaultEffortLevels": ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+    "defaultEffort": "medium",
+    "acp": {
+      "initTimeoutSeconds": 35
+    }
+  },
+  "auth": {
+    "manualHint": "首次请在终端运行 doubao login 完成登录；登录或切换账号后需重启 ACP 连接。账号资格以豆包官方订阅要求为准。"
+  },
+  "usage": {
+    "mode": "delegated",
+    "delegatedNote": "使用豆包 CLI 当前登录账户及其所选模型的积分池；与火山引擎 Ark API Key 独立计费。"
+  }
+}
