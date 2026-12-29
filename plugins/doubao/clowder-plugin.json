@@ -14,10 +14,7 @@
     "accentColor": "#00B2FF"
   },
   "binary": {
-    "name": "doubao",
-    "extraDirs": {
-      "windows": ["%USERPROFILE%/.workbuddy/binaries/node/versions/22.23.4-6"]
-    }
+    "name": "doubao"
   },
   "runtime": {
     "protocol": "acp",
