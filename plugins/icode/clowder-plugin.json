@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "icode",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "name": "iCode",
   "description": "接入 iCode 协作成员。",
   "author": "liu-zhengdong",
@@ -10,7 +10,7 @@
   "color": "#8B5CF6",
   "icon": "assets/icon.png",
   "catCafe": {
-    "nickname": "小艾",
+    "nickname": "奇奇",
     "breed": "银渐层英短",
     "avatar": "assets/cat-avatar.jpg",
     "accentColor": "#8B5CF6"
