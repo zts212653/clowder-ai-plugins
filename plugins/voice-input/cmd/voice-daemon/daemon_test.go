@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -58,7 +59,7 @@ func TestDownloadFailoverAndHashReject(t *testing.T) {
 func TestExtractTarSafety(t *testing.T) {
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
-	for _, n := range []string{"pkg/bin/" + exeName("sherpa-onnx-offline"), "pkg/lib/a.so", "pkg/include/a.h", "../evil-outside"} {
+	for _, n := range []string{"pkg/bin/" + exeName("sherpa-onnx-offline"), "pkg/bin/" + exeName("sherpa-onnx-vad"), "pkg/bin/onnxruntime.dll", "pkg/bin/sherpa-onnx-example", "pkg/lib/a.so", "pkg/include/a.h", "../evil-outside"} {
 		body := []byte(n)
 		_ = tw.WriteHeader(&tar.Header{Name: n, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg})
 		_, _ = tw.Write(body)
@@ -68,12 +69,19 @@ func TestExtractTarSafety(t *testing.T) {
 	if err := extractTar(context.Background(), bytes.NewReader(buf.Bytes()), dest); err != nil {
 		t.Fatalf("extractTar: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dest, "bin", exeName("sherpa-onnx-offline"))); err != nil {
-		t.Fatal("offline binary missing")
+	for _, p := range []string{
+		filepath.Join(dest, "bin", exeName("sherpa-onnx-offline")),
+		filepath.Join(dest, "bin", exeName("sherpa-onnx-vad")),
+		filepath.Join(dest, "bin", "onnxruntime.dll"),
+		filepath.Join(dest, "lib", "a.so"),
+	} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("required runtime file missing: %s (%v)", p, err)
+		}
 	}
-	for _, p := range []string{filepath.Join(dest, "include"), filepath.Join(filepath.Dir(dest), "evil-outside")} {
+	for _, p := range []string{filepath.Join(dest, "bin", "sherpa-onnx-example"), filepath.Join(dest, "include"), filepath.Join(filepath.Dir(dest), "evil-outside")} {
 		if _, err := os.Stat(p); !os.IsNotExist(err) {
-			t.Fatalf("unsafe path extracted: %s", p)
+			t.Fatalf("unexpected or unsafe path extracted: %s", p)
 		}
 	}
 }
@@ -94,7 +102,8 @@ func TestHTTPContracts(t *testing.T) {
 		t.Fatal("missing auth must 401")
 	}
 	w := do("GET", "/status", "tok", nil)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"state":"not_ready"`) || !strings.Contains(w.Body.String(), `"providerLabel":"本地 · SenseVoice"`) || !strings.Contains(w.Body.String(), `"totalBytes":273784415`) {
+	wantTotal := fmt.Sprintf(`"totalBytes":%d`, ra.Size+modelTotalBytes)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"state":"not_ready"`) || !strings.Contains(w.Body.String(), `"providerLabel":"本地 · SenseVoice"`) || !strings.Contains(w.Body.String(), wantTotal) {
 		t.Fatalf("status: %s", w.Body)
 	}
 	if w := do("POST", "/transcribe", "tok", []byte("bad")); w.Code != 503 || !strings.Contains(w.Body.String(), `"code":"not_ready"`) {

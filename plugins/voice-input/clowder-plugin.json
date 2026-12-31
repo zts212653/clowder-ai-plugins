@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "voice-input",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "name": "语音听写",
   "description": "离线本地语音识别：本机离线处理、不保存听写历史、处理后清理临时文件（SenseVoice 模型按需下载）。",
   "kind": "extension",
