@@ -210,15 +210,26 @@ func extractTar(ctx context.Context, r io.Reader, dest string) error {
 		name := strings.ReplaceAll(h.Name, "\\", "/")
 		parts := strings.SplitN(name, "/", 3)
 		safe := len(parts) == 3 && (parts[1] == "bin" || parts[1] == "lib") && h.Typeflag == tar.TypeReg && !strings.Contains("/"+name+"/", "/../") && !filepath.IsAbs(name)
-		if safe {
-			data, err := io.ReadAll(tr)
+		want := safe && (parts[1] == "lib" ||
+			parts[2] == "sherpa-onnx-offline" || parts[2] == "sherpa-onnx-offline.exe" ||
+			parts[2] == "sherpa-onnx-vad" || parts[2] == "sherpa-onnx-vad.exe" ||
+			strings.HasSuffix(strings.ToLower(parts[2]), ".dll"))
+		if want {
+			target := filepath.Join(dest, filepath.FromSlash(parts[1]+"/"+parts[2]))
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return err
+			}
+			f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
 			if err != nil {
 				return err
 			}
-			target := filepath.Join(dest, filepath.FromSlash(parts[1]+"/"+parts[2]))
-			_ = os.MkdirAll(filepath.Dir(target), 0o755)
-			if err := os.WriteFile(target, data, 0o755); err != nil {
-				return err
+			_, copyErr := io.Copy(f, tr)
+			closeErr := f.Close()
+			if copyErr != nil {
+				return copyErr
+			}
+			if closeErr != nil {
+				return closeErr
 			}
 		}
 	}
@@ -474,7 +485,8 @@ func main() {
 	_, _ = rand.Read(tb)
 	d := &daemon{stateDir: stateDir, platform: goruntime.GOOS + "/" + goruntime.GOARCH, token: hex.EncodeToString(tb), state: "unsupported", message: "当前平台暂不支持本地语音识别"}
 	if ra, ok := runtimeAssets[d.platform]; ok {
-		d.asset, d.state, d.message, d.total = ra, "not_ready", "本地语音尚未准备（需下载约 261 MB 运行库与模型）", ra.Size+modelTotalBytes
+		total := ra.Size + modelTotalBytes
+		d.asset, d.state, d.message, d.total = ra, "not_ready", fmt.Sprintf("本地语音尚未准备（需下载约 %d MB 运行库与模型）", (total+524288)/1048576), total
 		if rt, miss := d.missing(); rt && len(miss) == 0 {
 			d.state, d.message, d.done = "ready", "本地语音模型已就绪", d.total
 		}
