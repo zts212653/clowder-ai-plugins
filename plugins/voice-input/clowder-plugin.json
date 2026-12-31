@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 2,
+  "id": "voice-input",
+  "version": "1.0.0",
+  "name": "语音听写",
+  "description": "离线本地语音识别：本机离线处理、不保存听写历史、处理后清理临时文件（SenseVoice 模型按需下载）。",
+  "kind": "extension",
+  "color": "#0F766E",
+  "icon": "assets/icon.svg",
+  "speech": { "maxAudioBytes": 8388608, "maxDurationSeconds": 120 },
+  "service": {
+    "commandByOs": {
+      "windows": ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "bootstrap/run.ps1"],
+      "unix": ["sh", "bootstrap/run.sh"]
+    }
+  },
+  "hook": {
+    "commandByOs": {
+      "windows": ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "bootstrap/install.ps1"],
+      "unix": ["sh", "bootstrap/install.sh"]
+    },
+    "actions": ["install", "update"]
+  },
+  "settings": [
+    { "key": "language", "type": "select", "label": "识别语言", "description": "自动识别中英日韩粤混说。", "default": "auto", "options": [{ "value": "auto", "label": "自动" }, { "value": "zh", "label": "中文" }, { "value": "en", "label": "英语" }, { "value": "ja", "label": "日语" }, { "value": "ko", "label": "韩语" }, { "value": "yue", "label": "粤语" }] },
+    { "key": "downloadSource", "type": "select", "label": "模型下载源", "description": "自动：3 秒并发探测 Hugging Face 与 hf-mirror，快者优先、大文件失败自动换源；手动：只用所选源。", "default": "auto", "options": [{ "value": "auto", "label": "自动" }, { "value": "hf-mirror", "label": "hf-mirror.com" }, { "value": "huggingface", "label": "huggingface.co" }] }
+  ]
+}
