@@ -68,6 +68,12 @@
       "path": "plugins/hcloud",
       "name": "华为云",
       "description": "管理华为云资源。"
+    },
+    {
+      "id": "voice-input",
+      "path": "plugins/voice-input",
+      "name": "语音听写",
+      "description": "离线本地语音识别，把说的话变成文字插入当前输入框（SenseVoice，按需下载模型）。"
     }
   ]
 }
