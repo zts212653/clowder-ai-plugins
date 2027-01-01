@@ -411,6 +411,7 @@ func main() {
 		d.asset, d.state, d.message, d.total = ra, "not_ready", fmt.Sprintf("本地语音尚未准备（需下载约 %d MB 运行库与模型）", (total+524288)/1048576), total
 		if rt, miss := d.missing(); rt && len(miss) == 0 {
 			d.state, d.message, d.done = "ready", "本地语音模型已就绪", d.total
+			_ = os.RemoveAll(filepath.Join(stateDir, "runtime", strings.ReplaceAll(d.platform, "/", "-"), "bin"))
 		}
 	}
 	ep, _ := json.Marshal(map[string]any{"port": ln.Addr().(*net.TCPAddr).Port, "token": d.token, "pid": os.Getpid()})
@@ -418,6 +419,5 @@ func main() {
 	must(os.Rename(filepath.Join(stateDir, "endpoint.json.tmp"), filepath.Join(stateDir, "endpoint.json")))
 	go func() { _ = (&http.Server{Handler: d.server(), ReadHeaderTimeout: 5 * time.Second}).Serve(ln) }()
 	d.emit(d.message)
-	go cleanupOnSignal()
 	select {}
 }

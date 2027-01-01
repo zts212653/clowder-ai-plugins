@@ -4,12 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unsafe"
 
@@ -120,19 +118,17 @@ func sherpaLibName() string {
 		return "sherpa-onnx-c-api.dll"
 	case "darwin":
 		return "libsherpa-onnx-c-api.dylib"
-	default:
-		return "libsherpa-onnx-c-api.so"
 	}
+	return "libsherpa-onnx-c-api.so"
 }
 
 func loadSherpa(dir string) error {
 	apiMu.Lock()
 	defer apiMu.Unlock()
-	if api.ready() {
-		return nil
-	}
-	if err := loadSherpaPlatform(filepath.Join(dir, "lib"), &api); err != nil {
-		return fmt.Errorf("加载语音运行库失败: %w", err)
+	if !api.ready() {
+		if err := loadSherpaPlatform(filepath.Join(dir, "lib"), &api); err != nil {
+			return fmt.Errorf("加载语音运行库失败: %w", err)
+		}
 	}
 	return nil
 }
@@ -178,28 +174,13 @@ func ensureEngineLocked(stateDir, lang string) error {
 }
 
 func idleDuration() time.Duration {
-	if s := os.Getenv("CLOWDER_VOICE_IDLE"); s != "" {
-		if d, e := time.ParseDuration(s); e == nil {
-			return d
-		}
+	if d, e := time.ParseDuration(os.Getenv("CLOWDER_VOICE_IDLE")); e == nil {
+		return d
 	}
 	return 60 * time.Second
 }
 
 func runtimePlatform() string { return runtime.GOOS + "/" + runtime.GOARCH }
-
-func cleanupOnSignal() {
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
-	<-sig
-	engine.Lock()
-	if engine.timer != nil {
-		engine.timer.Stop()
-	}
-	destroyEngineLocked()
-	engine.Unlock()
-	os.Exit(0)
-}
 
 func transcribeNative(stateDir string, pcm []int16, lang string) (string, error) {
 	engine.Lock()
@@ -235,8 +216,8 @@ func transcribeNative(stateDir string, pcm []int16, lang string) (string, error)
 	}
 	api.vadFlush(engine.vad)
 	defer api.vadReset(engine.vad)
-	var out strings.Builder
-	segIndex := 0
+	var parts []string
+	prevEnd := 0
 	for api.vadEmpty(engine.vad) == 0 {
 		seg := api.vadFront(engine.vad)
 		if seg == nil {
@@ -246,10 +227,7 @@ func transcribeNative(stateDir string, pcm []int16, lang string) (string, error)
 		if s.N > 0 {
 			start := int(s.Start)
 			end := start + int(s.N)
-			if segIndex == 0 {
-				start = max(0, start-onsetCompSamples)
-			}
-			start = max(0, start)
+			start = max(prevEnd, start-onsetCompSamples)
 			end = min(len(f), end)
 			samples, n := s.Samples, s.N
 			if start < end {
@@ -266,17 +244,39 @@ func transcribeNative(stateDir string, pcm []int16, lang string) (string, error)
 					Text string `json:"text"`
 				}
 				if err := json.Unmarshal([]byte(goString(j)), &r); err == nil {
-					out.WriteString(strings.TrimSpace(r.Text))
+					parts = append(parts, r.Text)
 				}
 				api.destroyJSON(j)
 			}
 			api.destroyStream(stream)
-			segIndex++
+			prevEnd = end
 		}
 		api.segmentDestroy(seg)
 		api.vadPop(engine.vad)
 	}
-	return out.String(), nil
+	return joinSegments(parts), nil
+}
+
+func joinSegments(parts []string) string {
+	var b strings.Builder
+	var last byte
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if b.Len() > 0 && asciiJoin(last, p[0]) {
+			b.WriteByte(' ')
+		}
+		b.WriteString(p)
+		last = p[len(p)-1]
+	}
+	return b.String()
+}
+
+func asciiJoin(prev, next byte) bool {
+	return (prev >= 'a' && prev <= 'z' || prev >= 'A' && prev <= 'Z' || prev >= '0' && prev <= '9' || strings.IndexByte(".,!?;:", prev) >= 0) &&
+		(next >= 'a' && next <= 'z' || next >= 'A' && next <= 'Z' || next >= '0' && next <= '9')
 }
 
 func goString(p unsafe.Pointer) string {

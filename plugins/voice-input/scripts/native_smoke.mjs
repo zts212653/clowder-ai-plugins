@@ -77,6 +77,8 @@ async function main() {
   }
   const tailPath = path.join(work, "zh-tail3s.wav");
   fs.writeFileSync(tailPath, wav(zhPcm, wav(3.0).subarray(44)));
+  const pausePath = path.join(work, "zh-pause1s-zh.wav");
+  fs.writeFileSync(pausePath, wav(zhPcm, Buffer.concat([wav(1.0).subarray(44), zhPcm])));
 
   const endpointPath = path.join(state, "endpoint.json");
   fs.rmSync(endpointPath, { force: true });
@@ -142,6 +144,11 @@ async function main() {
     assert(tail.json.text.includes("时间") && tail.json.text.includes("下午"), `tail zh inaccurate: ${tail.json.text}`);
     assert(!tail.json.text.includes("그.") && !tail.json.text.includes("그"), `tail silence artifact: ${tail.json.text}`);
     console.log("TAIL_SILENCE clean");
+
+    const pause = await transcribe(pausePath, "zh + 1s silence + zh");
+    assert((pause.json.text.match(/下午/g) || []).length >= 2, `pause zh missing second segment: ${pause.json.text}`);
+    assert(!pause.json.text.includes("派"), `pause zh clipped onset: ${pause.json.text}`);
+    console.log("PAUSE_ONSET clean");
 
     await sleep((args.idleSecs + 1) * 1000);
     const idle = await transcribe(zhPath, "zh after idle release");

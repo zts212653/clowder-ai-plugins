@@ -59,6 +59,24 @@ func TestABIStructLayout(t *testing.T) {
 	}
 }
 
+func TestJoinSegments(t *testing.T) {
+	cases := []struct {
+		in   []string
+		want string
+	}{
+		{[]string{"开饭时间早上9点至下午5点。", "派饭时间早上9点至下午5点。"}, "开饭时间早上9点至下午5点。派饭时间早上9点至下午5点。"},
+		{[]string{"the boy.", "The chief"}, "the boy. The chief"},
+		{[]string{"code", "50"}, "code 50"},
+		{[]string{"中文", "English"}, "中文English"},
+		{[]string{"hello,", "world!"}, "hello, world!"},
+	}
+	for _, c := range cases {
+		if got := joinSegments(c.in); got != c.want {
+			t.Errorf("joinSegments(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
 func TestDownloadFailoverAndHashReject(t *testing.T) {
 	data := []byte("voice-daemon-payload")
 	sum := sha256.Sum256(data)
