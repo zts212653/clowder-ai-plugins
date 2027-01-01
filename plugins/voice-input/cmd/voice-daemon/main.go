@@ -380,7 +380,7 @@ func (d *daemon) transcribe(ctx context.Context, raw []byte, lang string) (strin
 	_ = os.WriteFile(input, raw, 0o600)
 	args := []string{"--sense-voice-model=" + d.modelPath("model.int8.onnx"), "--tokens=" + d.modelPath("tokens.txt"), "--num-threads=2", "--sense-voice-language=" + lang, "--sense-voice-use-itn=true"}
 	paths := []string{input}
-	if float64(len(raw)-44)/32000 > 30 {
+	if len(raw) > 44 {
 		_, stderr, err := runHelper(ctx, filepath.Join(bin, exeName("sherpa-onnx-vad")), []string{"--silero-vad-model=" + d.modelPath("silero_vad.onnx"), "--silero-vad-max-speech-duration=20", input, filepath.Join(tmp, "vad.wav")})
 		if err != nil {
 			return "", fmt.Errorf("语音分段失败：%w", err)
