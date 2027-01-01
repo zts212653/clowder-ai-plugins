@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
-        with: { go-version: "1.22", cache-dependency-path: plugins/voice-input/go.mod }
+        with: { go-version-file: plugins/voice-input/go.mod, cache-dependency-path: plugins/voice-input/go.sum }
       - name: Build
         working-directory: plugins/voice-input
         env:

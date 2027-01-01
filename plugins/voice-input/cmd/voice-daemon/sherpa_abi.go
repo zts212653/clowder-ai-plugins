@@ -4,12 +4,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unsafe"
+
+	"github.com/ebitengine/purego"
 )
 
 type offlineConfig struct {
@@ -28,6 +32,7 @@ type offlineConfig struct {
 	Decoding   *byte
 	_          [88]byte
 }
+
 type vadConfig struct {
 	SileroModel *byte
 	Threshold   float32
@@ -42,6 +47,7 @@ type vadConfig struct {
 	Debug       int32
 	_           [36]byte
 }
+
 type speechSegment struct {
 	Start   int64
 	Samples *float32
@@ -56,17 +62,17 @@ type sherpaAPI struct {
 	destroyStream     func(uintptr)
 	acceptWaveform    func(uintptr, int32, *float32, int32)
 	decode            func(uintptr, uintptr)
-	resultJSON        func(uintptr) uintptr
-	destroyJSON       func(uintptr)
+	resultJSON        func(uintptr) unsafe.Pointer
+	destroyJSON       func(unsafe.Pointer)
 	vadCreate         func(*vadConfig, float32) uintptr
 	vadDestroy        func(uintptr)
 	vadAccept         func(uintptr, *float32, int32)
 	vadEmpty          func(uintptr) int32
-	vadFront          func(uintptr) uintptr
+	vadFront          func(uintptr) unsafe.Pointer
 	vadPop            func(uintptr)
 	vadFlush          func(uintptr)
 	vadReset          func(uintptr)
-	segmentDestroy    func(uintptr)
+	segmentDestroy    func(unsafe.Pointer)
 }
 
 var api sherpaAPI
@@ -77,18 +83,60 @@ var engine struct {
 	vad   uintptr
 	timer *time.Timer
 	dir   string
+	lang  string
+	gen   uint64
 }
 
 func cstr(s string) *byte        { b := append([]byte(s), 0); return &b[0] }
 func (a *sherpaAPI) ready() bool { return a.recognizer != nil && a.vadCreate != nil }
+
+func registerSherpa(h uintptr, a *sherpaAPI) error {
+	purego.RegisterLibFunc(&a.recognizer, h, "SherpaOnnxCreateOfflineRecognizer")
+	purego.RegisterLibFunc(&a.destroyRecognizer, h, "SherpaOnnxDestroyOfflineRecognizer")
+	purego.RegisterLibFunc(&a.createStream, h, "SherpaOnnxCreateOfflineStream")
+	purego.RegisterLibFunc(&a.destroyStream, h, "SherpaOnnxDestroyOfflineStream")
+	purego.RegisterLibFunc(&a.acceptWaveform, h, "SherpaOnnxAcceptWaveformOffline")
+	purego.RegisterLibFunc(&a.decode, h, "SherpaOnnxDecodeOfflineStream")
+	purego.RegisterLibFunc(&a.resultJSON, h, "SherpaOnnxGetOfflineStreamResultAsJson")
+	purego.RegisterLibFunc(&a.destroyJSON, h, "SherpaOnnxDestroyOfflineStreamResultJson")
+	purego.RegisterLibFunc(&a.vadCreate, h, "SherpaOnnxCreateVoiceActivityDetector")
+	purego.RegisterLibFunc(&a.vadDestroy, h, "SherpaOnnxDestroyVoiceActivityDetector")
+	purego.RegisterLibFunc(&a.vadAccept, h, "SherpaOnnxVoiceActivityDetectorAcceptWaveform")
+	purego.RegisterLibFunc(&a.vadEmpty, h, "SherpaOnnxVoiceActivityDetectorEmpty")
+	purego.RegisterLibFunc(&a.vadFront, h, "SherpaOnnxVoiceActivityDetectorFront")
+	purego.RegisterLibFunc(&a.vadPop, h, "SherpaOnnxVoiceActivityDetectorPop")
+	purego.RegisterLibFunc(&a.vadFlush, h, "SherpaOnnxVoiceActivityDetectorFlush")
+	purego.RegisterLibFunc(&a.vadReset, h, "SherpaOnnxVoiceActivityDetectorReset")
+	purego.RegisterLibFunc(&a.segmentDestroy, h, "SherpaOnnxDestroySpeechSegment")
+	if !a.ready() {
+		return fmt.Errorf("missing sherpa symbols")
+	}
+	return nil
+}
+
+func sherpaLibName() string {
+	switch runtime.GOOS {
+	case "windows":
+		return "sherpa-onnx-c-api.dll"
+	case "darwin":
+		return "libsherpa-onnx-c-api.dylib"
+	default:
+		return "libsherpa-onnx-c-api.so"
+	}
+}
+
 func loadSherpa(dir string) error {
 	apiMu.Lock()
 	defer apiMu.Unlock()
 	if api.ready() {
 		return nil
 	}
-	return loadSherpaPlatform(filepath.Join(dir, "lib"), &api)
+	if err := loadSherpaPlatform(filepath.Join(dir, "lib"), &api); err != nil {
+		return fmt.Errorf("加载语音运行库失败: %w", err)
+	}
+	return nil
 }
+
 func destroyEngineLocked() {
 	if engine.rec != 0 {
 		api.destroyRecognizer(engine.rec)
@@ -99,34 +147,36 @@ func destroyEngineLocked() {
 		engine.vad = 0
 	}
 }
-func ensureEngine(stateDir string) error {
-	engine.Lock()
-	defer engine.Unlock()
-	if engine.rec != 0 {
-		if engine.timer != nil {
-			engine.timer.Reset(idleDuration())
-		}
+
+func ensureEngineLocked(stateDir, lang string) error {
+	if lang == "" {
+		lang = "auto"
+	}
+	if engine.rec != 0 && engine.vad != 0 && engine.dir == stateDir && engine.lang == lang {
 		return nil
 	}
+	destroyEngineLocked()
 	if err := loadSherpa(filepath.Join(stateDir, "runtime", strings.ReplaceAll(runtimePlatform(), "/", "-"))); err != nil {
 		return err
 	}
 	model := filepath.Join(stateDir, "models")
-	cfg := offlineConfig{SampleRate: 16000, FeatureDim: 80, Tokens: cstr(filepath.Join(model, "tokens.txt")), NumThreads: 2, Provider: cstr("cpu"), SVModel: cstr(filepath.Join(model, "model.int8.onnx")), SVLanguage: cstr("auto"), SVUseITN: 1, Decoding: cstr("greedy_search")}
+	cfg := offlineConfig{SampleRate: 16000, FeatureDim: 80, Tokens: cstr(filepath.Join(model, "tokens.txt")), NumThreads: 2, Provider: cstr("cpu"), SVModel: cstr(filepath.Join(model, "model.int8.onnx")), SVLanguage: cstr(lang), SVUseITN: 1, Decoding: cstr("greedy_search")}
 	engine.rec = api.recognizer(&cfg)
+	runtime.KeepAlive(&cfg)
 	if engine.rec == 0 {
 		return fmt.Errorf("create recognizer failed")
 	}
 	vc := vadConfig{SileroModel: cstr(filepath.Join(model, "silero_vad.onnx")), Threshold: .25, MinSilence: .5, MinSpeech: .1, WindowSize: 512, MaxSpeech: 20, SampleRate: 16000, NumThreads: 1, Provider: cstr("cpu")}
 	engine.vad = api.vadCreate(&vc, 30)
+	runtime.KeepAlive(&vc)
 	if engine.vad == 0 {
 		destroyEngineLocked()
 		return fmt.Errorf("create VAD failed")
 	}
-	engine.dir = stateDir
-	engine.timer = time.AfterFunc(idleDuration(), func() { engine.Lock(); defer engine.Unlock(); destroyEngineLocked() })
+	engine.dir, engine.lang = stateDir, lang
 	return nil
 }
+
 func idleDuration() time.Duration {
 	if s := os.Getenv("CLOWDER_VOICE_IDLE"); s != "" {
 		if d, e := time.ParseDuration(s); e == nil {
@@ -135,16 +185,44 @@ func idleDuration() time.Duration {
 	}
 	return 60 * time.Second
 }
+
 func runtimePlatform() string { return runtime.GOOS + "/" + runtime.GOARCH }
-func transcribeNative(stateDir string, pcm []int16, lang string) (string, error) {
-	if err := ensureEngine(stateDir); err != nil {
-		return "", err
+
+func cleanupOnSignal() {
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	<-sig
+	engine.Lock()
+	if engine.timer != nil {
+		engine.timer.Stop()
 	}
+	destroyEngineLocked()
+	engine.Unlock()
+	os.Exit(0)
+}
+
+func transcribeNative(stateDir string, pcm []int16, lang string) (string, error) {
 	engine.Lock()
 	defer engine.Unlock()
 	if engine.timer != nil {
-		engine.timer.Reset(idleDuration())
+		engine.timer.Stop()
+		engine.timer = nil
 	}
+	if err := ensureEngineLocked(stateDir, lang); err != nil {
+		return "", err
+	}
+	defer func() {
+		engine.gen++
+		gen := engine.gen
+		engine.timer = time.AfterFunc(idleDuration(), func() {
+			engine.Lock()
+			defer engine.Unlock()
+			if engine.gen == gen {
+				destroyEngineLocked()
+				engine.timer = nil
+			}
+		})
+	}()
 	if len(pcm) == 0 {
 		return "", nil
 	}
@@ -153,50 +231,65 @@ func transcribeNative(stateDir string, pcm []int16, lang string) (string, error)
 		f[i] = float32(v) / 32768
 	}
 	for i := 0; i < len(f); i += 512 {
-		end := i + 512
-		if end > len(f) {
-			end = len(f)
-		}
-		api.vadAccept(engine.vad, &f[i], int32(end-i))
+		api.vadAccept(engine.vad, &f[i], int32(min(len(f), i+512)-i))
 	}
 	api.vadFlush(engine.vad)
 	defer api.vadReset(engine.vad)
-	var out string
+	var out strings.Builder
+	segIndex := 0
 	for api.vadEmpty(engine.vad) == 0 {
 		seg := api.vadFront(engine.vad)
-		if seg == 0 {
+		if seg == nil {
 			break
 		}
-		s := (*speechSegment)(unsafe.Pointer(seg))
+		s := (*speechSegment)(seg)
 		if s.N > 0 {
+			start := int(s.Start)
+			end := start + int(s.N)
+			if segIndex == 0 {
+				start = max(0, start-onsetCompSamples)
+			}
+			start = max(0, start)
+			end = min(len(f), end)
+			samples, n := s.Samples, s.N
+			if start < end {
+				samples, n = &f[start], int32(end-start)
+			}
 			stream := api.createStream(engine.rec)
-			api.acceptWaveform(stream, 16000, s.Samples, s.N)
+			api.acceptWaveform(stream, 16000, samples, n)
+			runtime.KeepAlive(f)
+			runtime.KeepAlive(s)
 			api.decode(engine.rec, stream)
 			j := api.resultJSON(stream)
-			if j != 0 {
+			if j != nil {
 				var r struct {
 					Text string `json:"text"`
 				}
 				if err := json.Unmarshal([]byte(goString(j)), &r); err == nil {
-					out += strings.TrimSpace(r.Text)
+					out.WriteString(strings.TrimSpace(r.Text))
 				}
 				api.destroyJSON(j)
 			}
 			api.destroyStream(stream)
+			segIndex++
 		}
 		api.segmentDestroy(seg)
 		api.vadPop(engine.vad)
 	}
-	return out, nil
+	return out.String(), nil
 }
-func goString(p uintptr) string {
-	if p == 0 {
+
+func goString(p unsafe.Pointer) string {
+	if p == nil {
 		return ""
 	}
-	b := unsafe.Slice((*byte)(unsafe.Pointer(p)), 1<<20)
-	n := 0
-	for n < len(b) && b[n] != 0 {
-		n++
+	var b []byte
+	for n := 0; n < 1<<20; n++ {
+		c := *(*byte)(unsafe.Add(p, n))
+		if c == 0 {
+			break
+		}
+		b = append(b, c)
 	}
-	return string(b[:n])
+	return string(b)
 }

@@ -1,0 +1,84 @@
+name: Test voice-daemon
+
+on:
+  pull_request:
+    paths:
+      - "plugins/voice-input/**"
+      - ".github/workflows/test-voice-daemon.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: plugins/voice-input/go.mod
+          cache-dependency-path: plugins/voice-input/go.sum
+      - name: Vet and race tests
+        working-directory: plugins/voice-input
+        run: |
+          set -euo pipefail
+          go vet ./...
+          go test -race -count=1 ./...
+      - name: Cross compile six targets (CGO_ENABLED=0)
+        working-directory: plugins/voice-input
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for target in windows/amd64 windows/arm64 darwin/amd64 darwin/arm64 linux/amd64 linux/arm64; do
+            os="${target%/*}"
+            arch="${target#*/}"
+            ext=""
+            [ "$os" = "windows" ] && ext=".exe"
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -o "dist/voice-daemon-${os}-${arch}${ext}" ./cmd/voice-daemon
+          done
+          ls -l dist
+
+  native-smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            plat: windows-amd64
+            asset: sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-no-tts.tar.bz2
+            sha: 156c0bc9d11c2e487988af145b1884e52b407930e4fbe5f0ff16fb65c7a639a8
+            exe: voice-daemon.exe
+          - os: ubuntu-latest
+            plat: linux-amd64
+            asset: sherpa-onnx-v2.0.4-linux-x64-shared-no-tts.tar.bz2
+            sha: cfcec5d93bf52bd3d4653fe766a6cf6018ca2986563a4245617b9353c1eb1327
+            exe: voice-daemon
+          - os: macos-latest
+            plat: darwin-auto
+            asset: auto
+            sha: auto
+            exe: voice-daemon
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: plugins/voice-input/go.mod
+          cache-dependency-path: plugins/voice-input/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build daemon (CGO_ENABLED=0)
+        working-directory: plugins/voice-input
+        env:
+          CGO_ENABLED: "0"
+        run: go build -trimpath -o "dist/${{ matrix.exe }}" ./cmd/voice-daemon
+      - name: Prepare runtime, models and test wav
+        working-directory: plugins/voice-input
+        run: |
+          node scripts/ci_prepare.mjs --state ../../.voice-smoke-state --work ../../.voice-smoke-dl --platform "${{ matrix.plat }}" --asset "${{ matrix.asset }}" --sha "${{ matrix.sha }}"
+      - name: Native smoke (CGO_ENABLED=0, real models, idle release)
+        working-directory: plugins/voice-input
+        run: |
+          node scripts/native_smoke.mjs --daemon "dist/${{ matrix.exe }}" --state ../../.voice-smoke-state --zh-wav ../../.voice-smoke-state/zh.wav --work ../../.voice-smoke-work --idle-secs 2
