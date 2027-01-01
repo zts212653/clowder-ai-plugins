@@ -30,6 +30,8 @@ func loadSherpaPlatform(dir string, a *sherpaAPI) error {
 	purego.RegisterLibFunc(&a.vadFront, h, "SherpaOnnxVoiceActivityDetectorFront")
 	purego.RegisterLibFunc(&a.vadPop, h, "SherpaOnnxVoiceActivityDetectorPop")
 	purego.RegisterLibFunc(&a.segmentDestroy, h, "SherpaOnnxDestroySpeechSegment")
+	purego.RegisterLibFunc(&a.vadFlush, h, "SherpaOnnxVoiceActivityDetectorFlush")
+	purego.RegisterLibFunc(&a.vadReset, h, "SherpaOnnxVoiceActivityDetectorReset")
 	if a.recognizer == nil {
 		return fmt.Errorf("missing sherpa symbols")
 	}

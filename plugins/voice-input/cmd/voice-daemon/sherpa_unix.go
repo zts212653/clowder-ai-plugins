@@ -5,10 +5,15 @@ package main
 import (
 	"fmt"
 	"github.com/ebitengine/purego"
+	"runtime"
 )
 
 func loadSherpaPlatform(dir string, a *sherpaAPI) error {
-	h, e := purego.Dlopen(dir+"/libsherpa-onnx-c-api.so", purego.RTLD_NOW|purego.RTLD_GLOBAL)
+	ext := ".so"
+	if runtime.GOOS == "darwin" {
+		ext = ".dylib"
+	}
+	h, e := purego.Dlopen(dir+"/libsherpa-onnx-c-api"+ext, purego.RTLD_NOW|purego.RTLD_GLOBAL)
 	if e != nil {
 		return e
 	}
@@ -27,6 +32,8 @@ func loadSherpaPlatform(dir string, a *sherpaAPI) error {
 	purego.RegisterLibFunc(&a.vadFront, h, "SherpaOnnxVoiceActivityDetectorFront")
 	purego.RegisterLibFunc(&a.vadPop, h, "SherpaOnnxVoiceActivityDetectorPop")
 	purego.RegisterLibFunc(&a.segmentDestroy, h, "SherpaOnnxDestroySpeechSegment")
+	purego.RegisterLibFunc(&a.vadFlush, h, "SherpaOnnxVoiceActivityDetectorFlush")
+	purego.RegisterLibFunc(&a.vadReset, h, "SherpaOnnxVoiceActivityDetectorReset")
 	if a.recognizer == nil {
 		return fmt.Errorf("missing sherpa symbols")
 	}

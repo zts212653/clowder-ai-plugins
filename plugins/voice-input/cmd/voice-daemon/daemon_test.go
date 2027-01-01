@@ -14,6 +14,7 @@ import (
 	goruntime "runtime"
 	"strings"
 	"testing"
+	"unsafe"
 )
 
 func TestParseVADSegments(t *testing.T) {
@@ -23,6 +24,12 @@ func TestParseVADSegments(t *testing.T) {
 	}
 	if got := parseVADSegments("0.100 -- 0.500\n", 16000); len(got) != 1 || got[0][0] != 0 {
 		t.Fatalf("first segment must clamp at 0: %v", got)
+	}
+}
+
+func TestABIStructLayout(t *testing.T) {
+	if unsafe.Sizeof(offlineConfig{}) != 640 || unsafe.Sizeof(vadConfig{}) != 88 || unsafe.Sizeof(speechSegment{}) != 24 {
+		t.Fatal("ABI size mismatch")
 	}
 }
 

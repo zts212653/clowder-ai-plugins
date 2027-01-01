@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -63,6 +64,8 @@ type sherpaAPI struct {
 	vadEmpty          func(uintptr) int32
 	vadFront          func(uintptr) uintptr
 	vadPop            func(uintptr)
+	vadFlush          func(uintptr)
+	vadReset          func(uintptr)
 	segmentDestroy    func(uintptr)
 }
 
@@ -142,13 +145,24 @@ func transcribeNative(stateDir string, pcm []int16, lang string) (string, error)
 	if engine.timer != nil {
 		engine.timer.Reset(idleDuration())
 	}
+	if len(pcm) == 0 {
+		return "", nil
+	}
 	f := make([]float32, len(pcm))
 	for i, v := range pcm {
 		f[i] = float32(v) / 32768
 	}
-	api.vadAccept(engine.vad, &f[0], int32(len(f)))
+	for i := 0; i < len(f); i += 512 {
+		end := i + 512
+		if end > len(f) {
+			end = len(f)
+		}
+		api.vadAccept(engine.vad, &f[i], int32(end-i))
+	}
+	api.vadFlush(engine.vad)
+	defer api.vadReset(engine.vad)
 	var out string
-	for api.vadEmpty(engine.vad) != 0 {
+	for api.vadEmpty(engine.vad) == 0 {
 		seg := api.vadFront(engine.vad)
 		if seg == 0 {
 			break
@@ -160,7 +174,12 @@ func transcribeNative(stateDir string, pcm []int16, lang string) (string, error)
 			api.decode(engine.rec, stream)
 			j := api.resultJSON(stream)
 			if j != 0 {
-				out += goString(j)
+				var r struct {
+					Text string `json:"text"`
+				}
+				if err := json.Unmarshal([]byte(goString(j)), &r); err == nil {
+					out += strings.TrimSpace(r.Text)
+				}
 				api.destroyJSON(j)
 			}
 			api.destroyStream(stream)
