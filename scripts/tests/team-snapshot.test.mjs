@@ -1,7 +1,23 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { render } from '../../plugins/team-snapshot/skills/team-snapshot/board.mjs'
 
+test('linked skill invokes the CLI instead of silently succeeding outside Clowder', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'team-snapshot-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const skill = fileURLToPath(new URL('../../plugins/team-snapshot/skills/team-snapshot/', import.meta.url))
+  symlinkSync(skill, join(cwd, 'linked'), process.platform === 'win32' ? 'junction' : 'dir')
+  const result = spawnSync(process.execPath, ['linked/board.mjs'], {
+    cwd, windowsHide: true, encoding: 'utf8', env: { ...process.env, CLOWDER_BIN: '' },
+  })
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /无法生成快照/)
+})
 const now = Date.UTC(2027, 0, 1)
 const agent = { agentId: 'a', displayName: 'Alpha', channel: 'public', activity: 'private-marker', startedAt: new Date(now - 120000).toISOString() }
 

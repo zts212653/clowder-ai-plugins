@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { writeFileSync } from 'node:fs'
+import { realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -42,7 +42,7 @@ export function render(topics, now = Date.now()) {
   const people = [...loads.values()].sort((a,b) => b.count - a.count).map(a => tab(a.key, a.name, a.count)).join('')
   return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline'"><title>多猫协作快照</title>
 <style>
-:root{color-scheme:light dark;--accent:light-dark(#086966,#83d6cd);--line:light-dark(#d3deda,#394744)}body{font:14px/1.6 system-ui;margin:12px;color:CanvasText;background:Canvas;overflow-wrap:anywhere}h2{font-size:18px;margin:0}small,p{font-size:12px;opacity:.76}nav,article div{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}button,span{font:inherit;color:inherit;border:1px solid var(--line);background:none;padding:4px 9px;border-radius:9px;max-width:100%;overflow-wrap:anywhere}button{cursor:pointer}button[aria-pressed=true]{background:var(--accent);color:Canvas}i{font-style:normal;font-weight:700}article{padding:10px 0;border-top:1px solid var(--line)}b{color:var(--accent);margin-right:10px;font-size:12px}article[data-tags^=error] b,em{color:light-dark(#ac3817,#ffab8a);font-style:normal}span{font-size:12px}strong{font-size:15px}
+@layer fallback{:root{color-scheme:light dark}}:root{--accent:light-dark(#086966,#83d6cd);--line:var(--hairline-strong,light-dark(#d3deda,#394744))}body{font:14px/1.6 system-ui;margin:12px;color:var(--ink,CanvasText);background:var(--paper,Canvas);overflow-wrap:anywhere}h2{font-size:18px;margin:0}small,p{font-size:12px;opacity:.76}nav,article div{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}button,span{font:inherit;color:inherit;border:1px solid var(--line);background:none;padding:4px 9px;border-radius:9px;max-width:100%;overflow-wrap:anywhere}button{cursor:pointer}button[aria-pressed=true]{background:var(--accent);color:var(--paper,Canvas)}i{font-style:normal;font-weight:700}article{padding:10px 0;border-top:1px solid var(--line)}b{color:var(--accent);margin-right:10px;font-size:12px}article[data-tags^=error] b,em{color:var(--danger,light-dark(#ac3817,#ffab8a));font-style:normal}span{font-size:12px}strong{font-size:15px}
 </style><h2>多猫协作快照</h2><small>${new Date(now).toLocaleString('zh-CN')} · 非实时</small>
 <p>${loads.size} 名公屏成员 · ${active} 个运行话题 · ${quiet} 个静默席位</p>
 <nav>${tab('all','全部',rows.length)}${tab('error','出错',errors)}${tab('reply','等回复',replies)}</nav><nav>${people}</nav>
@@ -56,7 +56,7 @@ export function render(topics, now = Date.now()) {
 }</script></html>`
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (import.meta.main ?? (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href)) {
   const { CLOWDER_BIN, CLOWDER_VISUAL_DIR, CLOWDER_API_URL } = process.env
   try {
     if (!CLOWDER_BIN || !CLOWDER_VISUAL_DIR || !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+\/?$/.test(CLOWDER_API_URL)) throw Error()
