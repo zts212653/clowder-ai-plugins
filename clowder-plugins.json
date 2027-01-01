@@ -4,6 +4,12 @@
   "description": "Clowder Air CLI harnesses and standalone extension plugins.",
   "plugins": [
     {
+      "id": "team-snapshot",
+      "path": "plugins/team-snapshot",
+      "name": "多猫协作快照",
+      "description": "按需查看公屏成员负载、静默和待处理话题，不运行后台服务。"
+    },
+    {
       "id": "codearts",
       "path": "plugins/codearts",
       "name": "CodeArts",
