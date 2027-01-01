@@ -371,7 +371,7 @@ func runHelper(ctx context.Context, exe string, args []string) (string, string, 
 	return out.String(), errb.String(), err
 }
 
-func (d *daemon) transcribe(ctx context.Context, raw []byte, lang string) (string, error) {
+func (d *daemon) transcribeLegacy(ctx context.Context, raw []byte, lang string) (string, error) {
 	tmp := filepath.Join(d.stateDir, "tmp", fmt.Sprintf("job-%d", time.Now().UnixNano()))
 	_ = os.MkdirAll(tmp, 0o700)
 	defer os.RemoveAll(tmp)
@@ -409,6 +409,13 @@ func (d *daemon) transcribe(ctx context.Context, raw []byte, lang string) (strin
 	return strings.Join(parseOffline(out), ""), nil
 }
 
+func (d *daemon) transcribe(ctx context.Context, raw []byte, lang string) (string, error) {
+	pcm := make([]int16, (len(raw)-44)/2)
+	for i := range pcm {
+		pcm[i] = int16(binary.LittleEndian.Uint16(raw[44+i*2:]))
+	}
+	return transcribeNative(d.stateDir, pcm, lang)
+}
 func (d *daemon) handleTranscribe(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	state, msg := d.state, d.message
