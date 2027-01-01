@@ -15,10 +15,8 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -90,8 +88,6 @@ type daemon struct {
 	cancel                    context.CancelFunc
 }
 
-func exeName(n string) string { return n + map[bool]string{true: ".exe"}[goruntime.GOOS == "windows"] }
-
 func reply(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
@@ -122,8 +118,9 @@ func (d *daemon) setting(key, def string) string {
 }
 
 func (d *daemon) missing() (bool, []asset) {
-	b, err := os.ReadFile(filepath.Join(d.stateDir, "runtime", strings.ReplaceAll(d.platform, "/", "-"), ".verified"))
-	_, statErr := os.Stat(filepath.Join(d.stateDir, "runtime", strings.ReplaceAll(d.platform, "/", "-"), "bin", exeName("sherpa-onnx-offline")))
+	rtDir := filepath.Join(d.stateDir, "runtime", strings.ReplaceAll(d.platform, "/", "-"))
+	b, err := os.ReadFile(filepath.Join(rtDir, ".verified"))
+	_, statErr := os.Stat(filepath.Join(rtDir, "lib", sherpaLibName()))
 	rt := err == nil && statErr == nil && strings.TrimSpace(string(b)) == d.asset.SHA256
 	var miss []asset
 	for _, m := range modelAssets {
@@ -209,28 +206,24 @@ func extractTar(ctx context.Context, r io.Reader, dest string) error {
 		}
 		name := strings.ReplaceAll(h.Name, "\\", "/")
 		parts := strings.SplitN(name, "/", 3)
-		safe := len(parts) == 3 && (parts[1] == "bin" || parts[1] == "lib") && h.Typeflag == tar.TypeReg && !strings.Contains("/"+name+"/", "/../") && !filepath.IsAbs(name)
-		want := safe && (parts[1] == "lib" ||
-			parts[2] == "sherpa-onnx-offline" || parts[2] == "sherpa-onnx-offline.exe" ||
-			parts[2] == "sherpa-onnx-vad" || parts[2] == "sherpa-onnx-vad.exe" ||
-			strings.HasSuffix(strings.ToLower(parts[2]), ".dll"))
-		if want {
-			target := filepath.Join(dest, filepath.FromSlash(parts[1]+"/"+parts[2]))
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return err
-			}
-			f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
-			if err != nil {
-				return err
-			}
-			_, copyErr := io.Copy(f, tr)
-			closeErr := f.Close()
-			if copyErr != nil {
-				return copyErr
-			}
-			if closeErr != nil {
-				return closeErr
-			}
+		if len(parts) != 3 || parts[1] != "lib" || h.Typeflag != tar.TypeReg || strings.Contains("/"+name+"/", "/../") || filepath.IsAbs(name) {
+			continue
+		}
+		target := filepath.Join(dest, filepath.FromSlash(parts[1]+"/"+parts[2]))
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+		if err != nil {
+			return err
+		}
+		_, copyErr := io.Copy(f, tr)
+		closeErr := f.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		if closeErr != nil {
+			return closeErr
 		}
 	}
 	return nil
@@ -330,83 +323,12 @@ func (d *daemon) runPrepare(ctx context.Context) {
 	}
 }
 
-// First VAD segment gets up to 0.3s (4800 samples) onset compensation; later ones stay exact.
-func parseVADSegments(out string, total int) [][2]int {
-	var segs [][2]int
-	for _, line := range strings.Split(out, "\n") {
-		f := strings.Fields(line)
-		if len(f) != 3 || f[1] != "--" {
-			continue
-		}
-		s, _ := strconv.ParseFloat(f[0], 64)
-		e, _ := strconv.ParseFloat(f[2], 64)
-		start := max(0, int(s*16000+0.5)-map[bool]int{true: onsetCompSamples}[len(segs) == 0])
-		if end := min(total, int(e*16000+0.5)); end > start {
-			segs = append(segs, [2]int{start, end})
-		}
-	}
-	return segs
-}
-
-func parseOffline(stdout string) []string {
-	var texts []string
-	for _, line := range strings.Split(stdout, "\n") {
-		var r struct {
-			Text string `json:"text"`
-		}
-		if json.Unmarshal([]byte(line), &r) == nil {
-			texts = append(texts, strings.TrimSpace(r.Text))
-		}
-	}
-	return texts
-}
-
-func runHelper(ctx context.Context, exe string, args []string) (string, string, error) {
-	c := exec.CommandContext(ctx, exe, args...)
-	hideWindow(c)
-	c.WaitDelay = 2 * time.Second
-	var out, errb strings.Builder
-	c.Stdout, c.Stderr = &out, &errb
-	err := c.Run()
-	return out.String(), errb.String(), err
-}
-
 func (d *daemon) transcribe(ctx context.Context, raw []byte, lang string) (string, error) {
-	tmp := filepath.Join(d.stateDir, "tmp", fmt.Sprintf("job-%d", time.Now().UnixNano()))
-	_ = os.MkdirAll(tmp, 0o700)
-	defer os.RemoveAll(tmp)
-	bin := filepath.Join(d.stateDir, "runtime", strings.ReplaceAll(d.platform, "/", "-"), "bin")
-	input := filepath.Join(tmp, "in.wav")
-	_ = os.WriteFile(input, raw, 0o600)
-	args := []string{"--sense-voice-model=" + d.modelPath("model.int8.onnx"), "--tokens=" + d.modelPath("tokens.txt"), "--num-threads=2", "--sense-voice-language=" + lang, "--sense-voice-use-itn=true"}
-	paths := []string{input}
-	if float64(len(raw)-44)/32000 > 30 {
-		_, stderr, err := runHelper(ctx, filepath.Join(bin, exeName("sherpa-onnx-vad")), []string{"--silero-vad-model=" + d.modelPath("silero_vad.onnx"), "--silero-vad-max-speech-duration=20", input, filepath.Join(tmp, "vad.wav")})
-		if err != nil {
-			return "", fmt.Errorf("语音分段失败：%w", err)
-		}
-		pcm := raw[44:]
-		paths = nil
-		for i, s := range parseVADSegments(stderr, len(pcm)/2) {
-			p := filepath.Join(tmp, fmt.Sprintf("seg-%03d.wav", i))
-			seg := pcm[s[0]*2 : s[1]*2]
-			wav := make([]byte, 44+len(seg))
-			copy(wav, "RIFF\x00\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80\x3e\x00\x00\x00\x7d\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00")
-			binary.LittleEndian.PutUint32(wav[4:], uint32(36+len(seg)))
-			binary.LittleEndian.PutUint32(wav[40:], uint32(len(seg)))
-			copy(wav[44:], seg)
-			_ = os.WriteFile(p, wav, 0o600)
-			paths = append(paths, p)
-		}
-		if len(paths) == 0 {
-			return "", nil
-		}
+	pcm := make([]int16, (len(raw)-44)/2)
+	for i := range pcm {
+		pcm[i] = int16(binary.LittleEndian.Uint16(raw[44+i*2:]))
 	}
-	out, _, err := runHelper(ctx, filepath.Join(bin, exeName("sherpa-onnx-offline")), append(args, paths...))
-	if err != nil {
-		return "", fmt.Errorf("本地识别失败：%w", err)
-	}
-	return strings.Join(parseOffline(out), ""), nil
+	return transcribeNative(d.stateDir, pcm, lang)
 }
 
 func (d *daemon) handleTranscribe(w http.ResponseWriter, r *http.Request) {
@@ -489,6 +411,7 @@ func main() {
 		d.asset, d.state, d.message, d.total = ra, "not_ready", fmt.Sprintf("本地语音尚未准备（需下载约 %d MB 运行库与模型）", (total+524288)/1048576), total
 		if rt, miss := d.missing(); rt && len(miss) == 0 {
 			d.state, d.message, d.done = "ready", "本地语音模型已就绪", d.total
+			_ = os.RemoveAll(filepath.Join(stateDir, "runtime", strings.ReplaceAll(d.platform, "/", "-"), "bin"))
 		}
 	}
 	ep, _ := json.Marshal(map[string]any{"port": ln.Addr().(*net.TCPAddr).Port, "token": d.token, "pid": os.Getpid()})

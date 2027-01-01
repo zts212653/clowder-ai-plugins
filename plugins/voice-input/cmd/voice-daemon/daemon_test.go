@@ -14,15 +14,66 @@ import (
 	goruntime "runtime"
 	"strings"
 	"testing"
+	"unsafe"
 )
 
-func TestParseVADSegments(t *testing.T) {
-	segs := parseVADSegments("0.742 -- 5.132\n6.950 -- 11.308\n", 320000)
-	if len(segs) != 2 || segs[0] != [2]int{11872 - onsetCompSamples, 82112} || segs[1] != [2]int{111200, 180928} {
-		t.Fatalf("unexpected segments: %v", segs)
+func TestABIStructLayout(t *testing.T) {
+	var off offlineConfig
+	var vc vadConfig
+	var seg speechSegment
+	if unsafe.Sizeof(off) != 640 || unsafe.Sizeof(vc) != 88 || unsafe.Sizeof(seg) != 24 {
+		t.Fatalf("ABI size mismatch: offline=%d vad=%d segment=%d", unsafe.Sizeof(off), unsafe.Sizeof(vc), unsafe.Sizeof(seg))
 	}
-	if got := parseVADSegments("0.100 -- 0.500\n", 16000); len(got) != 1 || got[0][0] != 0 {
-		t.Fatalf("first segment must clamp at 0: %v", got)
+	checks := []struct {
+		name      string
+		got, want uintptr
+	}{
+		{"offline.sample_rate", unsafe.Offsetof(off.SampleRate), 0},
+		{"offline.feature_dim", unsafe.Offsetof(off.FeatureDim), 4},
+		{"offline.tokens", unsafe.Offsetof(off.Tokens), 104},
+		{"offline.num_threads", unsafe.Offsetof(off.NumThreads), 112},
+		{"offline.debug", unsafe.Offsetof(off.Debug), 116},
+		{"offline.provider", unsafe.Offsetof(off.Provider), 120},
+		{"offline.sv_model", unsafe.Offsetof(off.SVModel), 160},
+		{"offline.sv_language", unsafe.Offsetof(off.SVLanguage), 168},
+		{"offline.sv_use_itn", unsafe.Offsetof(off.SVUseITN), 176},
+		{"offline.decoding", unsafe.Offsetof(off.Decoding), 544},
+		{"vad.silero_model", unsafe.Offsetof(vc.SileroModel), 0},
+		{"vad.threshold", unsafe.Offsetof(vc.Threshold), 8},
+		{"vad.min_silence", unsafe.Offsetof(vc.MinSilence), 12},
+		{"vad.min_speech", unsafe.Offsetof(vc.MinSpeech), 16},
+		{"vad.window_size", unsafe.Offsetof(vc.WindowSize), 20},
+		{"vad.max_speech", unsafe.Offsetof(vc.MaxSpeech), 24},
+		{"vad.sample_rate", unsafe.Offsetof(vc.SampleRate), 32},
+		{"vad.num_threads", unsafe.Offsetof(vc.NumThreads), 36},
+		{"vad.provider", unsafe.Offsetof(vc.Provider), 40},
+		{"vad.debug", unsafe.Offsetof(vc.Debug), 48},
+		{"seg.start", unsafe.Offsetof(seg.Start), 0},
+		{"seg.samples", unsafe.Offsetof(seg.Samples), 8},
+		{"seg.n", unsafe.Offsetof(seg.N), 16},
+	}
+	for _, c := range checks {
+		if c.got != c.want {
+			t.Errorf("%s offset = %d, want %d", c.name, c.got, c.want)
+		}
+	}
+}
+
+func TestJoinSegments(t *testing.T) {
+	cases := []struct {
+		in   []string
+		want string
+	}{
+		{[]string{"开饭时间早上9点至下午5点。", "派饭时间早上9点至下午5点。"}, "开饭时间早上9点至下午5点。派饭时间早上9点至下午5点。"},
+		{[]string{"the boy.", "The chief"}, "the boy. The chief"},
+		{[]string{"code", "50"}, "code 50"},
+		{[]string{"中文", "English"}, "中文English"},
+		{[]string{"hello,", "world!"}, "hello, world!"},
+	}
+	for _, c := range cases {
+		if got := joinSegments(c.in); got != c.want {
+			t.Errorf("joinSegments(%q) = %q, want %q", c.in, got, c.want)
+		}
 	}
 }
 
@@ -59,7 +110,7 @@ func TestDownloadFailoverAndHashReject(t *testing.T) {
 func TestExtractTarSafety(t *testing.T) {
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
-	for _, n := range []string{"pkg/bin/" + exeName("sherpa-onnx-offline"), "pkg/bin/" + exeName("sherpa-onnx-vad"), "pkg/bin/onnxruntime.dll", "pkg/bin/sherpa-onnx-example", "pkg/lib/a.so", "pkg/include/a.h", "../evil-outside"} {
+	for _, n := range []string{"pkg/lib/sherpa-onnx-c-api.dll", "pkg/lib/libonnxruntime.so", "pkg/bin/sherpa-onnx-offline", "pkg/include/a.h", "../evil-outside"} {
 		body := []byte(n)
 		_ = tw.WriteHeader(&tar.Header{Name: n, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg})
 		_, _ = tw.Write(body)
@@ -69,17 +120,12 @@ func TestExtractTarSafety(t *testing.T) {
 	if err := extractTar(context.Background(), bytes.NewReader(buf.Bytes()), dest); err != nil {
 		t.Fatalf("extractTar: %v", err)
 	}
-	for _, p := range []string{
-		filepath.Join(dest, "bin", exeName("sherpa-onnx-offline")),
-		filepath.Join(dest, "bin", exeName("sherpa-onnx-vad")),
-		filepath.Join(dest, "bin", "onnxruntime.dll"),
-		filepath.Join(dest, "lib", "a.so"),
-	} {
+	for _, p := range []string{filepath.Join(dest, "lib", "sherpa-onnx-c-api.dll"), filepath.Join(dest, "lib", "libonnxruntime.so")} {
 		if _, err := os.Stat(p); err != nil {
-			t.Fatalf("required runtime file missing: %s (%v)", p, err)
+			t.Fatalf("required runtime lib missing: %s (%v)", p, err)
 		}
 	}
-	for _, p := range []string{filepath.Join(dest, "bin", "sherpa-onnx-example"), filepath.Join(dest, "include"), filepath.Join(filepath.Dir(dest), "evil-outside")} {
+	for _, p := range []string{filepath.Join(dest, "bin"), filepath.Join(dest, "include"), filepath.Join(filepath.Dir(dest), "evil-outside")} {
 		if _, err := os.Stat(p); !os.IsNotExist(err) {
 			t.Fatalf("unexpected or unsafe path extracted: %s", p)
 		}
@@ -135,11 +181,12 @@ func TestMissingDetectsOneByteTamper(t *testing.T) {
 	modelAssets = []asset{{"tokens.txt", "p", int64(len(data)), hex.EncodeToString(sum[:])}}
 	defer func() { modelAssets = original }()
 	dir := t.TempDir()
-	d := &daemon{stateDir: dir, platform: "windows/amd64", asset: asset{Size: 1, SHA256: "r"}}
-	rtDir := filepath.Join(dir, "runtime", "windows-amd64")
-	_ = os.MkdirAll(filepath.Join(rtDir, "bin"), 0o700)
+	plat := goruntime.GOOS + "/" + goruntime.GOARCH
+	d := &daemon{stateDir: dir, platform: plat, asset: asset{Size: 1, SHA256: "r"}}
+	rtDir := filepath.Join(dir, "runtime", strings.ReplaceAll(plat, "/", "-"))
+	_ = os.MkdirAll(filepath.Join(rtDir, "lib"), 0o700)
 	_ = os.WriteFile(filepath.Join(rtDir, ".verified"), []byte("r"), 0o600)
-	_ = os.WriteFile(filepath.Join(rtDir, "bin", exeName("sherpa-onnx-offline")), []byte("x"), 0o700)
+	_ = os.WriteFile(filepath.Join(rtDir, "lib", sherpaLibName()), []byte("x"), 0o700)
 	tok := d.modelPath("tokens.txt")
 	_ = os.MkdirAll(filepath.Dir(tok), 0o700)
 	_ = os.WriteFile(tok, data, 0o600)
@@ -150,5 +197,29 @@ func TestMissingDetectsOneByteTamper(t *testing.T) {
 	_ = os.WriteFile(tok, data, 0o600)
 	if rt, miss := d.missing(); !rt || len(miss) != 1 || miss[0].Name != "tokens.txt" {
 		t.Fatalf("tampered asset must be missing: rt=%v miss=%v", rt, miss)
+	}
+}
+
+func TestMissingRuntimeCompat(t *testing.T) {
+	original := modelAssets
+	modelAssets = nil
+	defer func() { modelAssets = original }()
+	dir := t.TempDir()
+	plat := goruntime.GOOS + "/" + goruntime.GOARCH
+	ra := runtimeAssets[plat]
+	d := &daemon{stateDir: dir, platform: plat, asset: ra}
+	rtDir := filepath.Join(dir, "runtime", strings.ReplaceAll(plat, "/", "-"))
+	_ = os.MkdirAll(filepath.Join(rtDir, "lib"), 0o700)
+	_ = os.WriteFile(filepath.Join(rtDir, ".verified"), []byte(ra.SHA256), 0o600)
+	if rt, miss := d.missing(); rt || len(miss) != 0 {
+		t.Fatalf("runtime without lib must be incomplete: rt=%v miss=%v", rt, miss)
+	}
+	_ = os.WriteFile(filepath.Join(rtDir, "lib", sherpaLibName()), []byte("x"), 0o600)
+	if rt, miss := d.missing(); !rt || len(miss) != 0 {
+		t.Fatalf("v1.0.1-compatible runtime cache must be reusable: rt=%v miss=%v", rt, miss)
+	}
+	_ = os.WriteFile(filepath.Join(rtDir, ".verified"), []byte("wrong"), 0o600)
+	if rt, _ := d.missing(); rt {
+		t.Fatal("wrong verified SHA256 must be incomplete")
 	}
 }
