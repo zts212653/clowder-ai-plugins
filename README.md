@@ -19,6 +19,7 @@ External CLI harnesses and standalone extensions for [Clowder AI](https://github
 | **[Qoder CN](plugins/qoder-cn)** | `qoder-cn` | ACP (`qodercn --acp`) | 接入 Qoder CN 协作成员 |
 | **[ChatGPT Dot](plugins/chatgpt-dot)** | `chatgpt-dot` | ACP Bridge (MCP server + https tunnel) | 接入 ChatGPT 云端的 dot 协作成员 |
 | [快捷用语](plugins/quick-phrases) | `quick-phrases` | Manifest v2 · composer_toolbar | 按分类管理和搜索常用语，插入当前草稿 |
+| [多猫协作快照](plugins/team-snapshot) | `team-snapshot` | Manifest v2 · skill | 按需查看公屏负载、静默和待处理话题，无后台服务 |
 | [GenOffice](plugins/genoffice) | `genoffice` | Manifest v2 · content provider | 离线阅读 Word、PowerPoint 和 Excel，另存带修订的 DOCX 副本 |
 | **[华为云](plugins/hcloud)** | `hcloud` | Manifest v2 · lifecycle + skill | 管理华为云资源 |
 | [语音听写](plugins/voice-input) | `voice-input` | Manifest v2 · service + speech | 离线本地 SenseVoice 语音识别，按需下载运行库与模型 |

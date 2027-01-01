@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 2,
+  "kind": "extension",
+  "id": "team-snapshot",
+  "version": "1.0.0",
+  "name": "多猫协作快照",
+  "description": "按需查看公屏成员负载、静默和待处理话题，不运行后台服务。",
+  "color": "#096F70",
+  "skills": ["skills/team-snapshot"]
+}
