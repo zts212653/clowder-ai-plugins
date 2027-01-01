@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "Clowder Plugins",
-  "description": "Clowder Air CLI harnesses and standalone extension plugins.",
+  "description": "Clowder AI 官方维护的外部 CLI 成员与独立功能扩展插件集合。",
   "plugins": [
     {
       "id": "team-snapshot",
